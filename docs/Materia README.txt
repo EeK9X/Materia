@@ -37,10 +37,11 @@ on first start or with Setup, DLSS folder. DLSS updates then come from there.
   Async Shader        nexusmods.com/finalfantasy7remake/mods/2130, main file        Mods\Async
   ReShade Async PSO   RenoDX Discord (Ritsu), dxgi.dll; instead of Async Shader     Mods\AsyncPSO
   RenoDX              github.com/clshortfuse/renodx/wiki/Mods, FF7 Remake snapshot  Mods\RenoDX
+                      (HDR only; DLAA, FG and DLSS 5 build: RenoDX Discord)
   Luma                github.com/Filoppi/Luma-Framework/releases, FF7 Remake zip     Mods\Luma
   OptiScaler          github.com/wilsjo2/OptiScaler-DLSSNR-PreSR-Multipass/releases  Mods\OptiScaler
                       (or Nexus 2255, "DLSS5 NR And FG")
-  DLSS-NR (DLSS 5)    RenoDX Discord (discord.gg/F6AUTeWJHM), #dlss5-downloads       Mods\DLSS-NR
+  DLSS-NR (DLSS 5)    github.com/RankFTW/rhi-repo/releases, newest dlssnr release   Mods\DLSS-NR
   DLSS updates        github.com/NVIDIA/DLSS/releases (or any NVIDIA-signed copy)   Mods\DLSS
   DLSS 5 add-on       nexusmods.com/finalfantasy7remake/mods/2231, main file        Mods\DLSS5
   Streamline          github.com/NVIDIA-RTX/Streamline/releases, SDK zip            Mods\Streamline
@@ -54,8 +55,8 @@ Recommended setup (RTX): DX11 + Luma + OptiScaler + DLSS-NR, then SCSKiller (Com
   Luma        Replaces TAA with DLSS (Super Resolution) and adds HDR. Get it from GitHub: the Nexus copy is outdated.
   OptiScaler  Takes Luma's DLSS and adds DLSS 5 and Frame Generation. Insert opens its menu. Materia sets DLSS as
               its upscaler, loads ReShade through it and turns its update check off. Its engine.ini is not used.
-  DLSS-NR     The DLSS 5 model, nvngx_dlssnr.dll, used by OptiScaler and the DLSS 5 add-on. RenoDX Discord,
-              #dlss5-downloads. RTX 20-40: the patched one. RTX 50: the normal one.
+  DLSS-NR     The DLSS 5 model, nvngx_dlssnr.dll, used by OptiScaler and the DLSS 5 add-on. RHI releases
+              (github.com/RankFTW/rhi-repo). RTX 20-40: the patched one. RTX 50: the normal one.
   DLSS        Newer DLSS files: nvngx_dlss.dll (SR), nvngx_dlssg.dll (FG), nvngx_dlssnr.dll (DLSS 5).
               Keep one subfolder per version if you like. The newest version is always used, from any mod;
               to go back, delete the newer one and Apply. Setup and Tools show the versions in use.
