@@ -1,8 +1,14 @@
-# Push a tag v<version> (the version in src/configurator/ff7r_configurator.cpp): builds, tests, creates the GitHub
-# release with the portable zip and SHA256SUMS.txt, and publishes latest.json + the zip on the builds branch, which
-# Materia's "Check for updates" reads. The release notes are the tagged commit's message.
+# Releases the version in src/configurator/ff7r_configurator.cpp: builds, tests, creates the GitHub release v<version>
+# (and its tag) with the portable zip and SHA256SUMS.txt, and publishes latest.json + the zip on the builds branch,
+# which Materia's "Check for updates" reads. Start it from Actions > Release > Run workflow (with release notes), or
+# by pushing a tag v<version> (notes: the tagged commit's message).
 name: Release
 on:
+  workflow_dispatch:
+    inputs:
+      notes:
+        description: Release notes (shown in Materia's update dialog)
+        required: true
   push:
     tags: ['v*']
 concurrency:
@@ -20,25 +26,28 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends mingw-w64 wine64 xvfb imagemagick
-      - name: Tag matches the app version
+      - name: Version and tag
         run: |
           V=$(grep -o 'define APP_VERSION L"[0-9.]*"' src/configurator/ff7r_configurator.cpp | grep -o '[0-9][0-9.]*')
-          [ "v$V" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME but APP_VERSION $V"; exit 1; }
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "v$V" != "$GITHUB_REF_NAME" ]; then echo "tag $GITHUB_REF_NAME but APP_VERSION $V"; exit 1; fi
+          echo "TAG=v$V" >> "$GITHUB_ENV"
       - run: bash tools/lint.sh
       - name: Build and test (stand-in game exe)
         run: GAME_EXE=stub WINE=/usr/lib/wine/wine64 bash src/build.sh out test 2>&1 | tail -n 80; exit ${PIPESTATUS[0]}
       - name: Package
         env:
-          TAG_MSG: ${{ github.event.head_commit.message }}
-        run: bash tools/package.sh out "$TAG_MSG"
+          NOTES: ${{ inputs.notes || github.event.head_commit.message }}
+        run: bash tools/package.sh out "$NOTES"
       - name: GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" out/release/*.zip out/release/SHA256SUMS.txt --title "Materia ${GITHUB_REF_NAME#v}" --notes-file <(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["notes"])' out/release/latest.json)
+        run: |
+          python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["notes"])' out/release/latest.json > out/notes.txt
+          gh release create "$TAG" out/release/*.zip out/release/SHA256SUMS.txt --target "$GITHUB_SHA" --title "Materia ${TAG#v}" --notes-file out/notes.txt
       - name: Publish to the builds branch
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
           mkdir ../builds && cp out/release/*.zip out/release/latest.json ../builds/
-          cd ../builds && git init -q -b builds && git add . && git commit -qm "Materia ${GITHUB_REF_NAME#v}"
+          cd ../builds && git init -q -b builds && git add . && git commit -qm "Materia ${TAG#v}"
           git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" builds
