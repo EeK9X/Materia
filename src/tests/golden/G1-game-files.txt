@@ -1,0 +1,11 @@
+./Movies/a.bk2
+./ff7_cvars.txt
+./ff7_cvars_dx11.txt
+./ff7_cvars_dx12.txt
+./ff7_cvars_user.txt
+./ff7r_loader.ini
+./ff7remake_.exe
+./materia/installed.txt
+./materia/materia.log
+./steam_api64.dll
+./xinput1_3.dll

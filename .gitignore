@@ -1,0 +1,16 @@
+# build output and test folders
+src/out/
+cfgtest/
+# never commit the game's files or third-party mod files
+*.exe
+*.zip
+*.addon
+*.addon64
+bundled/
+*.sav
+out/
+
+# user data and local files
+Data/
+dist/
+.env

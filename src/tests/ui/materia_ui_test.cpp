@@ -1,0 +1,369 @@
+// materia_ui_test.cpp -- UI tests for Materia.exe, driven from this separate process (never from inside the app).
+//
+//   materia_ui_test.exe <Materia.exe> <game Win64 folder> <docs folder> <version> [shots]
+//
+// Starts the real exe from a fresh portable folder, answers the first-run questions, then checks: the answers on
+// disk, the title, the default window size at every Text size, every tab's controls inside the window (and reachable
+// by scrolling), width scaling, that a dragged size is not kept, Light/Dark, the tooltip palette, About (version,
+// Ko-fi, credits) and that Uninstall's Cancel leaves everything. With "shots" it prints "SHOT <name>" and waits for
+// the file shot.ok next to Materia.exe, so the script can take a screenshot (Xvfb) at that moment.
+// Exit code: the number of failed checks. Test data is made up; every file stays in the test's own folders.
+#include <windows.h>
+#include <commctrl.h>
+#include <cstdio>
+#include <cwchar>
+#include <string>
+#include <vector>
+
+typedef std::wstring wstr;
+static int g_fail = 0, g_pass = 0;
+static wstr g_exe, g_dir, g_game, g_docs, g_version;
+static bool g_shots = false;
+static DWORD g_pid = 0;
+static HANDLE g_proc = nullptr;
+
+static void check(bool ok, const char* name, const wstr& detail = wstr()) {
+    if (ok) { ++g_pass; printf("PASS %s\n", name); }
+    else { ++g_fail; printf("FAIL %s %ls\n", name, detail.c_str()); }
+    fflush(stdout);
+}
+static wstr fmt(const wchar_t* f, ...) { wchar_t b[1024]; va_list a; va_start(a, f); vswprintf(b, 1024, f, a); va_end(a); return b; }
+static void pump(int ms) { Sleep(ms); }
+static wstr get_text(HWND h) {
+    wchar_t b[1024] = L""; DWORD_PTR r = 0;
+    SendMessageTimeoutW(h, WM_GETTEXT, 1024, (LPARAM)b, SMTO_ABORTIFHUNG, 5000, &r);
+    return b;
+}
+static wstr class_of(HWND h) { wchar_t b[64] = L""; GetClassNameW(h, b, 64); return b; }
+static wstr read_file(const wstr& p) {
+    HANDLE f = CreateFileW(p.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return wstr();
+    std::string d; char b[4096]; DWORD n;
+    while (ReadFile(f, b, sizeof(b), &n, nullptr) && n) d.append(b, n);
+    CloseHandle(f);
+    if (d.size() >= 2 && (unsigned char)d[0] == 0xFF && (unsigned char)d[1] == 0xFE) return wstr((const wchar_t*)(d.data() + 2), (d.size() - 2) / 2);
+    return wstr(d.begin(), d.end());
+}
+static bool exists(const wstr& p) { return GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES; }
+
+struct Find { DWORD pid; const wchar_t* cls; HWND out; };
+static BOOL CALLBACK find_top_cb(HWND h, LPARAM l) {
+    Find* f = (Find*)l; DWORD pid = 0; GetWindowThreadProcessId(h, &pid);
+    if (pid == f->pid && IsWindowVisible(h) && class_of(h) == f->cls) { f->out = h; return FALSE; }
+    return TRUE;
+}
+static HWND find_top(const wchar_t* cls, int timeout_ms = 15000) {
+    for (int t = 0; t < timeout_ms; t += 100) {
+        Find f = { g_pid, cls, nullptr }; EnumWindows(find_top_cb, (LPARAM)&f);
+        if (f.out) return f.out;
+        if (WaitForSingleObject(g_proc, 0) == WAIT_OBJECT_0) return nullptr;
+        Sleep(100);
+    }
+    return nullptr;
+}
+static std::vector<HWND> children(HWND parent, bool visible_only) {
+    std::vector<HWND> v;
+    for (HWND c = GetWindow(parent, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT)) if (!visible_only || IsWindowVisible(c)) v.push_back(c);
+    return v;
+}
+static HWND child_by_class(HWND parent, const wchar_t* cls) { for (HWND c : children(parent, false)) if (class_of(c) == cls) return c; return nullptr; }
+static HWND child_by_text(HWND parent, const wchar_t* text) { for (HWND c : children(parent, false)) if (get_text(c) == text) return c; return nullptr; }
+static wstr dialog_text(HWND td) {
+    if (!OpenClipboard(nullptr)) return wstr();
+    EmptyClipboard(); CloseClipboard();
+    DWORD_PTR r; SendMessageTimeoutW(td, WM_COPY, 0, 0, SMTO_ABORTIFHUNG, 5000, &r);
+    wstr t;
+    for (int i = 0; i < 20 && t.empty(); ++i) {
+        if (OpenClipboard(nullptr)) {
+            HANDLE h = GetClipboardData(CF_UNICODETEXT);
+            if (h) { const wchar_t* p = (const wchar_t*)GlobalLock(h); if (p) t = p; GlobalUnlock(h); }
+            CloseClipboard();
+        }
+        if (t.empty()) Sleep(100);
+    }
+    return t;
+}
+static void shot(const char* name) {
+    if (!g_shots) return;
+    wstr ok = g_dir + L"shot.ok";
+    DeleteFileW(ok.c_str());
+    pump(400);
+    printf("SHOT %s\n", name); fflush(stdout);
+    for (int i = 0; i < 300 && !exists(ok); ++i) Sleep(100);
+    DeleteFileW(ok.c_str());
+}
+static HANDLE start_other(const wstr& extra) {     // another copy of the same exe; returns its process
+    wstr cmd = L"\"" + g_exe + L"\" --dir \"" + g_game + L".\" --docs \"" + g_docs + L".\" " + extra;
+    STARTUPINFOW si = { sizeof(si) }; PROCESS_INFORMATION pi = {};
+    if (!CreateProcessW(g_exe.c_str(), &cmd[0], nullptr, nullptr, FALSE, 0, nullptr, g_dir.c_str(), &si, &pi)) return nullptr;
+    CloseHandle(pi.hThread);
+    return pi.hProcess;
+}
+static bool start() {
+    wstr cmd = L"\"" + g_exe + L"\" --dir \"" + g_game + L".\" --docs \"" + g_docs + L".\"";
+    STARTUPINFOW si = { sizeof(si) }; PROCESS_INFORMATION pi = {};
+    if (!CreateProcessW(g_exe.c_str(), &cmd[0], nullptr, nullptr, FALSE, 0, nullptr, g_dir.c_str(), &si, &pi)) return false;
+    CloseHandle(pi.hThread);
+    if (g_proc) CloseHandle(g_proc);
+    g_proc = pi.hProcess; g_pid = pi.dwProcessId;
+    return true;
+}
+// Closes the app; answers "save your changes?" with No.
+static bool close_app(HWND main) {
+    PostMessageW(main, WM_CLOSE, 0, 0);
+    for (int t = 0; t < 15000; t += 200) {
+        if (WaitForSingleObject(g_proc, 200) == WAIT_OBJECT_0) return true;
+        Find f = { g_pid, L"TDialog", nullptr }; EnumWindows(find_top_cb, (LPARAM)&f);
+        if (f.out) PostMessageW(f.out, WM_COMMAND, IDNO, 0);
+    }
+    TerminateProcess(g_proc, 1);
+    return false;
+}
+
+// ---- size oracle: Text size 100% = the design (1000 x 660 DU) at 0.9 x the Windows scale; never past the work area
+static int sys_dpi() { HDC dc = GetDC(nullptr); int d = GetDeviceCaps(dc, LOGPIXELSY); ReleaseDC(nullptr, dc); return d; }
+static SIZE expected_client(HWND main, int pct) {
+    RECT wr, cr; GetWindowRect(main, &wr); GetClientRect(main, &cr);
+    int fw = (wr.right - wr.left) - cr.right, fh = (wr.bottom - wr.top) - cr.bottom;
+    MONITORINFO mi = { sizeof(mi) }; GetMonitorInfoW(MonitorFromWindow(main, MONITOR_DEFAULTTONEAREST), &mi);
+    int aw = mi.rcWork.right - mi.rcWork.left, ah = mi.rcWork.bottom - mi.rcWork.top;
+    int d = sys_dpi() * 9 * pct / 1000, cw = MulDiv(1000, d, 96);
+    if (cw + fw > aw) { cw = aw - fw; d = MulDiv(cw, 96, 1000); }
+    int ch = MulDiv(660, d, 96);
+    if (ch + fh > ah) ch = ah - fh;
+    return { cw, ch };
+}
+static void check_default_size(HWND main, int pct, const char* name) {
+    pump(500);
+    RECT c; GetClientRect(main, &c);
+    SIZE e = expected_client(main, pct);
+    check(abs(c.right - e.cx) <= 2 && abs(c.bottom - e.cy) <= 2, name, fmt(L"client %dx%d, expected %dx%d", c.right, c.bottom, e.cx, e.cy));
+    RECT w; GetWindowRect(main, &w);
+    MONITORINFO mi = { sizeof(mi) }; GetMonitorInfoW(MonitorFromWindow(main, MONITOR_DEFAULTTONEAREST), &mi);
+    check(w.left >= mi.rcWork.left && w.top >= mi.rcWork.top && w.right <= mi.rcWork.right && w.bottom <= mi.rcWork.bottom,
+          (std::string(name) + ": inside the work area").c_str());
+}
+
+static HWND shown_page(HWND main) {
+    for (HWND c : children(main, true)) if (class_of(c) == L"MateriaPage") return c;
+    return nullptr;
+}
+static void select_tab(HWND main, int i) {
+    HWND tab = child_by_class(main, WC_TABCONTROLW);
+    DWORD_PTR r; SendMessageTimeoutW(tab, TCM_SETCURFOCUS, i, 0, SMTO_ABORTIFHUNG, 5000, &r);
+    pump(300);
+}
+static void wheel(HWND main, int notches) {
+    for (int i = 0; i < (notches < 0 ? -notches : notches); ++i) {
+        DWORD_PTR r; SendMessageTimeoutW(main, WM_MOUSEWHEEL, MAKEWPARAM(0, notches < 0 ? -WHEEL_DELTA : WHEEL_DELTA), 0, SMTO_ABORTIFHUNG, 5000, &r);
+    }
+    pump(200);
+}
+// Every visible control on every tab: inside the page horizontally, not overlapping another, and reachable by
+// scrolling (after scrolling to the end nothing is below the page).
+static void check_tabs(HWND main, const char* tag) {
+    HWND tab = child_by_class(main, WC_TABCONTROLW);
+    int n = (int)SendMessageW(tab, TCM_GETITEMCOUNT, 0, 0);
+    check(n == 7, (std::string(tag) + ": 7 tabs").c_str(), fmt(L"%d", n));
+    for (int i = 0; i < n; ++i) {
+        select_tab(main, i);
+        HWND pg = shown_page(main);
+        std::string nm = std::string(tag) + ": tab " + std::to_string(i);
+        if (!pg) { check(false, (nm + " shows a page").c_str()); continue; }
+        RECT pr; GetClientRect(pg, &pr);
+        wstr out, over;
+        std::vector<RECT> rs; std::vector<HWND> hs;
+        for (HWND c : children(pg, true)) {
+            RECT r; GetWindowRect(c, &r); MapWindowPoints(nullptr, pg, (POINT*)&r, 2);
+            if (r.left < -1 || r.right > pr.right + 1) out += get_text(c) + fmt(L"[%d..%d of %d] ", r.left, r.right, pr.right);
+            for (size_t k = 0; k < rs.size(); ++k) {
+                RECT x; if (IntersectRect(&x, &r, &rs[k]) && x.right - x.left > 2 && x.bottom - x.top > 2)
+                    over += L"'" + get_text(c) + L"' x '" + get_text(hs[k]) + L"' ";
+            }
+            rs.push_back(r); hs.push_back(c);
+        }
+        check(out.empty(), (nm + ": controls inside the window").c_str(), out);
+        check(over.empty(), (nm + ": no overlapping controls").c_str(), over);
+        wheel(main, -40);
+        int bottom = 0; wstr low;
+        for (HWND c : children(pg, true)) {
+            RECT r; GetWindowRect(c, &r); MapWindowPoints(nullptr, pg, (POINT*)&r, 2);
+            if (r.bottom > bottom) { bottom = r.bottom; low = get_text(c); }
+        }
+        check(bottom <= pr.bottom + 1, (nm + ": nothing cut off at the bottom").c_str(), fmt(L"'%ls' ends at %d, page %d", low.c_str(), bottom, pr.bottom));
+        wheel(main, 40);
+    }
+    select_tab(main, 0);
+}
+static int lum(COLORREF c) { return (GetRValue(c) * 3 + GetGValue(c) * 6 + GetBValue(c)) / 10; }
+static COLORREF page_pixel(HWND main) {
+    HWND pg = shown_page(main); POINT p = { 3, 3 }; ClientToScreen(pg, &p);
+    HDC dc = GetDC(nullptr); COLORREF c = GetPixel(dc, p.x, p.y); ReleaseDC(nullptr, dc);
+    return c;
+}
+struct Tips { DWORD pid; std::vector<HWND> v; };
+static BOOL CALLBACK tips_cb(HWND h, LPARAM l) {
+    Tips* t = (Tips*)l; DWORD pid = 0; GetWindowThreadProcessId(h, &pid);
+    if (pid == t->pid && class_of(h) == TOOLTIPS_CLASSW) t->v.push_back(h);
+    return TRUE;
+}
+
+int wmain(int argc, wchar_t** argv) {
+    if (argc < 5) { printf("usage: materia_ui_test.exe <Materia.exe> <game folder> <docs folder> <version> [shots]\n"); return 2; }
+    SetProcessDPIAware();
+    g_exe = argv[1]; g_game = argv[2]; g_docs = argv[3]; g_version = argv[4]; g_shots = argc > 5 && !wcscmp(argv[5], L"shots");
+    if (g_game.back() != L'\\') g_game += L'\\';
+    if (g_docs.back() != L'\\') g_docs += L'\\';
+    g_dir = g_exe.substr(0, g_exe.find_last_of(L'\\') + 1);
+    printf("screen dpi %d\n", sys_dpi());
+
+    // ---- first run: one "Set up Materia" screen, answered like a new user who keeps everything in the folder
+    check(start(), "starts");
+    HWND td = find_top(L"TDialog");
+    wstr t = td ? dialog_text(td) : wstr();
+    check(t.find(L"Set up Materia") != wstr::npos && t.find(L"Settings copy:") != wstr::npos && t.find(L"Mod downloads:") != wstr::npos &&
+          t.find(L"DLSS files:") != wstr::npos, "first run asks settings copy, Mods and DLSS folders on one screen", t);
+    check(t.find(L"(x) No copy") != wstr::npos && t.find(L"(x) Materia's own Mods folder") != wstr::npos &&
+          t.find(L"(x) In my Mods folder, or none") != wstr::npos, "first run defaults keep everything in the folder", t);
+    check(t.find(L"C:\\") == wstr::npos && t.find(L"AppData\\Roaming\\Materia Settings") != wstr::npos, "settings copy path is short", t);
+    shot("first-run");
+    if (td) PostMessageW(td, WM_COMMAND, 500, 0);                     // pick AppData: selects it, dialog stays open
+    pump(500);
+    t = td ? dialog_text(td) : wstr();
+    check(IsWindow(td) && t.find(L"(x) In AppData") != wstr::npos && t.find(L"(x) No copy") == wstr::npos, "an option selects within its group", t);
+    if (td) PostMessageW(td, WM_COMMAND, 502, 0);                     // back to No copy
+    pump(500);
+    check(td && dialog_text(td).find(L"(x) No copy") != wstr::npos, "selection can change back");
+    if (td) PostMessageW(td, WM_COMMAND, IDOK, 0);                    // Continue
+    HWND main = find_top(L"Materia", 30000);
+    check(main != nullptr, "main window opens");
+    if (!main) return g_fail + 1;
+    pump(1000);
+    wstr ini = read_file(g_dir + L"Data\\Materia.ini");
+    check(ini.find(L"Settings=Portable") != wstr::npos, "first-run answer saved in Data\\Materia.ini", ini);
+    check(ini.find(L"Copy=") == wstr::npos && ini.find(L"DLSS=") == wstr::npos, "first-run defaults: no copy, no DLSS folder", ini);
+    check(!exists(g_dir + L"Materia.ini"), "nothing written beside the exe");
+    check(get_text(main) == L"Materia " + g_version, "title shows the version", get_text(main));
+    check_default_size(main, 100, "opens at the default size (100%)");
+    {   // a second copy only brings this one to the front
+        HANDLE p2 = start_other(L"");
+        bool gone = p2 && WaitForSingleObject(p2, 20000) == WAIT_OBJECT_0;
+        if (p2 && !gone) TerminateProcess(p2, 1);
+        if (p2) CloseHandle(p2);
+        check(gone && IsWindow(main), "a second copy doesn't open a second window");
+    }
+    {   // dark by default: the tooltips use the app's dark palette
+        Tips tp = { g_pid, {} }; EnumWindows(tips_cb, (LPARAM)&tp);
+        bool dark = false; for (HWND h : tp.v) if (SendMessageW(h, TTM_GETTIPBKCOLOR, 0, 0) == RGB(45, 45, 45)) dark = true;
+        check(dark, "tooltips are dark", fmt(L"%d tooltips", (int)tp.v.size()));
+        check(lum(page_pixel(main)) < 80, "page is dark by default", fmt(L"%06x", page_pixel(main)));
+    }
+    shot("setup-100");
+    check_tabs(main, "100%");
+
+    // ---- Text size: each size opens at its default size, saved in the game's ff7r_loader.ini
+    select_tab(main, 6);
+    HWND pg = shown_page(main), seg = pg ? child_by_class(pg, L"MateriaSeg") : nullptr;
+    check(seg != nullptr, "Tools has a Text size control");
+    const int sizes[4] = { 100, 125, 150, 175 };
+    for (int i = 1; i < 4 && seg; ++i) {
+        DWORD_PTR r; SendMessageTimeoutW(seg, WM_APP + 41, i, 0, SMTO_ABORTIFHUNG, 10000, &r);
+        pump(600);
+        std::string nm = std::to_string(sizes[i]) + "%";
+        check(get_text(seg) == fmt(L"%d%%", sizes[i]), ("Text size shows " + nm).c_str(), get_text(seg));
+        check(read_file(g_game + L"ff7r_loader.ini").find(fmt(L"TextSize=%d", sizes[i])) != wstr::npos, ("Text size " + nm + " saved").c_str());
+        check_default_size(main, sizes[i], ("resized to the default size at " + nm).c_str());
+        check_tabs(main, nm.c_str());
+        if (i == 3) { shot("setup-175"); select_tab(main, 1); shot("display-175"); select_tab(main, 6); shot("tools-175"); }
+    }
+    if (seg) { DWORD_PTR r; SendMessageTimeoutW(seg, WM_APP + 41, 0, 0, SMTO_ABORTIFHUNG, 10000, &r); pump(600); }
+    check_default_size(main, 100, "back to the default size at 100%");
+
+    // ---- width scaling: a wider window makes the controls larger, in proportion
+    HWND apply = child_by_text(main, L"Apply");
+    pump(1000);
+    RECT a0, c0; GetWindowRect(apply, &a0); GetClientRect(main, &c0);
+    RECT w0; GetWindowRect(main, &w0);
+    MONITORINFO mi = { sizeof(mi) }; GetMonitorInfoW(MonitorFromWindow(main, MONITOR_DEFAULTTONEAREST), &mi);
+    int grow = (mi.rcWork.right - w0.right) + (w0.left - mi.rcWork.left) > c0.right / 4 ? c0.right / 4 : -c0.right / 5;
+    SetWindowPos(main, nullptr, mi.rcWork.left, w0.top, (w0.right - w0.left) + grow, w0.bottom - w0.top, SWP_NOZORDER);
+    pump(1500);
+    RECT a1, c1; GetWindowRect(apply, &a1); GetClientRect(main, &c1);
+    double want = (double)c1.right / c0.right, got = (double)(a1.right - a1.left) / (a0.right - a0.left);
+    check(got > want * 0.95 && got < want * 1.05, "controls scale with the window width",
+          fmt(L"width x%.2f, Apply x%.2f (client %d -> %d, window %d..%d, grow %d)", want, got, c0.right, c1.right, w0.left, w0.right, grow));
+    shot("setup-wider");
+
+    // ---- Light, then Dark again
+    HWND theme = nullptr;
+    select_tab(main, 6); pg = shown_page(main);
+    for (HWND c : children(pg, false)) if (class_of(c) == WC_COMBOBOXW && SendMessageW(c, CB_GETCOUNT, 0, 0) == 3) theme = c;
+    check(theme != nullptr, "Tools has the Theme list");
+    if (theme) {
+        int id = GetDlgCtrlID(theme);
+        SendMessageW(theme, CB_SETCURSEL, 1, 0);
+        SendMessageW(main, WM_COMMAND, MAKEWPARAM(id, CBN_SELCHANGE), (LPARAM)theme); pump(600);
+        check(lum(page_pixel(main)) > 200, "Light makes the page light", fmt(L"%06x", page_pixel(main)));
+        shot("tools-light");
+        SendMessageW(theme, CB_SETCURSEL, 2, 0);
+        SendMessageW(main, WM_COMMAND, MAKEWPARAM(id, CBN_SELCHANGE), (LPARAM)theme); pump(600);
+        check(lum(page_pixel(main)) < 80, "Dark makes the page dark", fmt(L"%06x", page_pixel(main)));
+    }
+
+    // ---- About: version, Ko-fi link, credits, license
+    HWND about = child_by_text(pg, L"About");
+    check(about != nullptr, "Tools has About");
+    if (about) {
+        PostMessageW(main, WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(about), STN_CLICKED), (LPARAM)about);
+        td = find_top(L"TDialog");
+        t = td ? dialog_text(td) : wstr();
+        check(t.find(L"Materia " + g_version) != wstr::npos, "About shows the version", t);
+        check(t.find(L"Developed by EeK9X") != wstr::npos, "About shows the developer", t);
+        check(t.find(L"Support me on Ko-fi: ko-fi.com/eek9x") != wstr::npos, "About shows the Ko-fi link", t);
+        check(t.find(L"MinHook") != wstr::npos && t.find(L"ReShade") != wstr::npos, "About shows the credits", t);
+        check(t.find(L"[Check for updates]") != wstr::npos, "About has Check for updates", t);
+        check(t.find(L"GNU GPL v3") != wstr::npos && t.find(L"rights reserved") == wstr::npos, "About shows the GPL license only", t);
+        check(t.find(L"token") == wstr::npos, "About has no access token (public repo)", t);
+        if (td) {
+            RECT r; GetWindowRect(td, &r);
+            check(r.left >= mi.rcWork.left && r.right <= mi.rcWork.right && r.bottom <= mi.rcWork.bottom, "About fits on the screen");
+        }
+        shot("about");
+        if (td) PostMessageW(td, WM_CLOSE, 0, 0);
+        pump(600);
+    }
+
+    // ---- Uninstall, Cancel: nothing changes
+    HWND un = child_by_text(pg, L"Uninstall all");
+    check(un != nullptr, "Tools has Uninstall all");
+    if (un) {
+        PostMessageW(main, WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(un), BN_CLICKED), (LPARAM)un);
+        td = find_top(L"TDialog");
+        check(td != nullptr, "Uninstall asks first");
+        shot("uninstall");
+        if (td) PostMessageW(td, WM_CLOSE, 0, 0);
+        pump(1000);
+        check(exists(g_exe) && exists(g_dir + L"Data\\Materia.ini") && IsWindow(main), "Uninstall Cancel leaves everything");
+    }
+
+    // ---- a dragged size is not kept
+    check(close_app(main), "closes");
+    check(start(), "starts again");
+    main = find_top(L"Materia", 30000);
+    check(main != nullptr, "opens again without questions");
+    if (main) {
+        check_default_size(main, 100, "reopens at the default size, not the dragged one");
+        // ---- Uninstall and delete everything while the window is open: it closes the window first
+        HANDLE un2 = start_other(L"--uninstall delete");
+        bool done = un2 && WaitForSingleObject(un2, 60000) == WAIT_OBJECT_0;
+        if (un2 && !done) TerminateProcess(un2, 1);
+        if (un2) CloseHandle(un2);
+        pump(500);
+        check(done && !IsWindow(main), "Uninstall closes the open window first");
+        check(!exists(g_dir + L"Data\\Materia.ini") && !exists(g_game + L"ff7r_loader.ini") && !exists(g_game + L"xinput1_3.dll"),
+              "Uninstall (delete everything) removes Materia's files");
+        if (IsWindow(main)) close_app(main);
+    }
+    printf("UI TESTS: %d passed, %d failed\n", g_pass, g_fail);
+    return g_fail;
+}

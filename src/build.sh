@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# build.sh -- builds FF7R Loader (version.dll), the loader's offline test harness (ff7r_test.exe) and
+# Materia.exe with MinGW-w64 (Linux, WSL or MSYS2). Everything is linked statically: no runtime DLLs.
+#
+#   bash build.sh [outdir]       build into outdir (default: ./out)
+#   bash build.sh [outdir] test  build, then run the offline tests under Wine. Needs wine64 and a copy of the
+#                                game's ff7remake_.exe at outdir/ff7remake_.exe (never shipped; copy it from your install)
+#   GAME_EXE=stub bash build.sh [outdir] test   without the game (public CI): a stand-in exe with the Steam build's
+#                                stamp; the loader's signature tests (ff7r_test.exe, golden G10) need the real exe
+#                                and are reported as NOT RUN
+#
+# Tests: ff7r_test.exe maps the game exe as an image (no game code runs) and checks every signature, patch and the
+# pure logic (payload parsing, stack choice, KeepIniResolution rule, CCD selection). tests/configurator_tests.sh drives
+# Materia.exe (--apply, --mod-install, --restore-vanilla, --uninstall...) through scenario checks in a fake game folder.
+# tests/golden_tests.sh checks the golden paths against exact results in tests/golden/.
+# tests/ui_tests.sh drives the real window from tests/ui/materia_ui_test.exe on Xvfb at 100% and 300% (needs Xvfb and
+# ImageMagick; UI_SHOTS=<dir> keeps screenshots).
+set -euo pipefail
+SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+OUT="${1:-$SRC/out}"
+mkdir -p "$OUT/obj"
+OUT="$(cd "$OUT" && pwd)"
+CC=x86_64-w64-mingw32-gcc
+CXX=x86_64-w64-mingw32-g++
+WINDRES=x86_64-w64-mingw32-windres
+
+# MinHook (BSD 2-clause, see minhook/LICENSE.txt)
+for f in buffer hook trampoline; do $CC -O2 -c "$SRC/minhook/$f.c" -o "$OUT/obj/$f.o"; done
+$CC -O2 -c "$SRC/minhook/hde/hde64.c" -o "$OUT/obj/hde64.o"
+MH=("$OUT/obj/buffer.o" "$OUT/obj/hook.o" "$OUT/obj/trampoline.o" "$OUT/obj/hde64.o")
+
+# FF7R Loader: version.dll proxy that forwards the 17 real exports and loads the features into the game
+$CXX -O2 -Wall -Wextra -Wno-unused-parameter -shared -s -static -static-libgcc -static-libstdc++ \
+    -o "$OUT/version.dll" "$SRC/ff7r_loader.cpp" "${MH[@]}" "$SRC/version.def" -luser32 -ldxguid
+# Offline test harness: ff7r_test.exe <path to ff7remake_.exe>  ->  ff7r_loader_test.log next to it
+$CXX -O2 -Wall -Wextra -Wno-unused-parameter -DFF7R_TEST -municode -static -static-libgcc -static-libstdc++ \
+    -o "$OUT/ff7r_test.exe" "$SRC/ff7r_loader.cpp" "${MH[@]}" -luser32 -ldxguid
+
+# Materia (settings and mod manager)
+C="$SRC/configurator"
+V=$(grep -o 'define APP_VERSION L"[0-9.]*"' "$C/ff7r_configurator.cpp" | grep -o '[0-9][0-9.]*')
+printf '#define VER_STR "%s"\n#define VER_NUM %s,0\n' "$V" "${V//./,}" > "$OUT/obj/materia_version.h"
+$WINDRES -I"$C" -I"$OUT/obj" "$C/ff7r_configurator.rc" -O coff -o "$OUT/obj/configurator_res.o"
+$CXX -O2 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -municode -mwindows -static \
+    -static-libgcc -static-libstdc++ -s -o "$OUT/Materia.exe" "$C/ff7r_configurator.cpp" "$C/tdialog.c" \
+    "$OUT/obj/configurator_res.o" -lcomctl32 -lshell32 -lole32 -luuid -lcomdlg32 -lshlwapi -luxtheme -lbcrypt -lwintrust -lcrypt32
+
+echo "built: $OUT/version.dll  $OUT/ff7r_test.exe  $OUT/Materia.exe"
+
+if [ "${2:-}" = "test" ]; then
+    rm -f "$OUT/stub-game"
+    if [ "${GAME_EXE:-}" = stub ]; then
+        echo 'int main(){return 0;}' > "$OUT/obj/stub.c"
+        $CC -s -o "$OUT/ff7remake_.exe" "$OUT/obj/stub.c"
+        python3 -I "$SRC/tests/set_pe_stamp.py" "$OUT/ff7remake_.exe" 0x698BA49C
+        touch "$OUT/stub-game"
+    fi
+    [ -f "$OUT/ff7remake_.exe" ] || { echo "copy the game's ff7remake_.exe to $OUT first (or GAME_EXE=stub)"; exit 1; }
+    # Fixtures: data-only DLLs with a version resource, standing in for DLSS runtimes of two versions
+    mkdir -p "$OUT/fixtures/ngx"
+    echo 'int x;' > "$OUT/obj/ngx.c"
+    for v in 310.5 310.6; do
+        printf '1 VERSIONINFO\nFILEVERSION %s,0,0\nPRODUCTVERSION %s,0,0\nBEGIN\nEND\n' "${v/./,}" "${v/./,}" > "$OUT/obj/ngx.rc"
+        $WINDRES "$OUT/obj/ngx.rc" -O coff -o "$OUT/obj/ngx_res.o"
+        $CC -shared -s -o "$OUT/fixtures/ngx/nvngx_dlss_$v.dll" "$OUT/obj/ngx.c" "$OUT/obj/ngx_res.o"
+    done
+    # A newer Materia (9.9.9) for the update tests
+    mkdir -p "$OUT/fixtures/update"
+    $CXX -O2 -municode -mwindows -static -static-libgcc -static-libstdc++ -s -DAPP_VERSION='L"9.9.9"' -o "$OUT/fixtures/update/Materia.exe" \
+        "$C/ff7r_configurator.cpp" "$C/tdialog.c" "$OUT/obj/configurator_res.o" -lcomctl32 -lshell32 -lole32 -luuid -lcomdlg32 -lshlwapi -luxtheme -lbcrypt -lwintrust -lcrypt32
+    export WINEDEBUG=-all
+    WINE="${WINE:-wine64}"; export WINE                # set WINE=/usr/lib/wine/wine64 if wine64 is not on PATH
+    WOUT="$("$WINE" winepath -w "$OUT" | tr -d '\r')"
+    if [ -f "$OUT/stub-game" ]; then rm -f "$OUT/ff7r_loader_test.log"; echo "NOT RUN: loader signature tests (need the game's ff7remake_.exe)"
+    else
+        ( cd "$OUT" && "$WINE" ff7r_test.exe "$WOUT\\ff7remake_.exe" )
+        grep -q "TEST RESULT: 0 failure" "$OUT/ff7r_loader_test.log" || { echo "loader tests FAILED, see $OUT/ff7r_loader_test.log"; exit 1; }
+    fi
+    $CXX -O2 -Wall -municode -static -static-libgcc -static-libstdc++ -s -o "$OUT/materia_ui_test.exe" "$SRC/tests/ui/materia_ui_test.cpp" -luser32 -lgdi32
+    bash "$SRC/tests/configurator_tests.sh" "$OUT" && CT=0 || CT=$?   # run every suite, then fail
+    bash "$SRC/tests/golden_tests.sh" "$OUT" && GT=0 || GT=$?
+    bash "$SRC/tests/ui_tests.sh" "$OUT" "${UI_SHOTS:-}" && UT=0 || UT=$?
+    [ $CT -eq 0 ] && [ $GT -eq 0 ] && [ $UT -eq 0 ]
+fi

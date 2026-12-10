@@ -1,0 +1,31 @@
+#include <winver.h>
+#include "materia_version.h"   // written by build.sh from APP_VERSION
+1 ICON "ff7r_configurator.ico"
+1 24 "ff7r_configurator.manifest"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION VER_NUM
+PRODUCTVERSION VER_NUM
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "FileDescription", "Materia"
+      VALUE "FileVersion", VER_STR
+      VALUE "InternalName", "materia"
+      VALUE "OriginalFilename", "Materia.exe"
+      VALUE "ProductName", "Materia"
+      VALUE "CompanyName", "EeK9X"
+      VALUE "LegalCopyright", "Copyright (c) 2026 EeK9X. GNU GPL v3."
+      VALUE "ProductVersion", VER_STR
+      VALUE "Comments", "Settings and mod manager for FINAL FANTASY VII REMAKE INTERGRADE"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0409, 1200
+  END
+END
