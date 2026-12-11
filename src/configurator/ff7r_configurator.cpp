@@ -70,7 +70,7 @@
 #include <cstdlib>
 
 #ifndef APP_VERSION                                // one place for the version (tests build a newer one with -D)
-#define APP_VERSION L"4.12.0"
+#define APP_VERSION L"4.12.1"
 #endif
 #define APP_TITLE   L"Materia " APP_VERSION
 
@@ -1066,43 +1066,64 @@ static bool reshade_depth_fix(wstr& notes) {
     notes += L" ReShade.ini: depth set to reversed for the DLSS 5 add-on (RESHADE_DEPTH_INPUT_IS_REVERSED=1).";
     return true;
 }
-// Sets (val != nullptr) or removes keys of one [section] in an ini text. Returns true when the text changed.
-static bool ini_text_set(str& d, const char* section, const std::vector<std::pair<str, const char*>>& kv) {
-    const char* nl = d.find("\r\n") != str::npos || d.empty() ? "\r\n" : "\n";
-    std::vector<str> lines;
-    for (size_t a = 0; a <= d.size();) {
-        size_t b = d.find('\n', a); if (b == str::npos) b = d.size();
-        str l = d.substr(a, b - a); if (!l.empty() && l.back() == '\r') l.pop_back();
-        if (b < d.size() || !l.empty()) lines.push_back(l);
-        a = b + 1;
-    }
-    str head = "[" + str(section) + "]";
-    bool changed = false;
-    for (const auto& p : kv) {
-        int sec = -1, end = (int)lines.size(), at = -1;
-        for (int i = 0; i < (int)lines.size(); ++i) {
-            const str& l = lines[i];
-            if (!l.empty() && l[0] == '[') { if (sec >= 0 && end == (int)lines.size()) end = i; if (_stricmp(l.c_str(), head.c_str()) == 0) { sec = i; end = (int)lines.size(); } continue; }
-            if (sec >= 0 && i > sec && i < end && _strnicmp(l.c_str(), (p.first + "=").c_str(), p.first.size() + 1) == 0) at = i;
-        }
-        str want = p.second ? p.first + "=" + p.second : str();
-        if (at >= 0) {
-            if (!p.second) { lines.erase(lines.begin() + at); changed = true; }
-            else if (lines[at] != want) { lines[at] = want; changed = true; }
-        } else if (p.second) {
-            if (sec < 0) {
-                if (!lines.empty() && !lines.back().empty()) lines.push_back("");
-                lines.push_back(head); lines.push_back(want);
-            } else {
-                int ins = end; while (ins > sec + 1 && lines[ins - 1].empty()) --ins;
-                lines.insert(lines.begin() + ins, want);
+// One "key = value" line of [sec] in ini text 't': where it and its value are, or where the key would go (the end
+// of the section; npos when the section is missing). Section and key names match without case, at the start of
+// a line, as OptiScaler reads them (its own ini spells LoadReshade, older packs LoadReShade).
+struct IniSpot { size_t at, len, val, vlen; bool found; };   // at/len: the line without its line end
+static IniSpot ini_text_find(const str& t, const char* sec, const char* key) {
+    str head = str("[") + sec + "]";
+    size_t klen = strlen(key);
+    bool in = false; IniSpot r = { str::npos, 0, 0, 0, false };
+    for (size_t p = 0; p < t.size();) {
+        size_t e = t.find('\n', p); if (e == str::npos) e = t.size();
+        size_t k = p; while (k < e && (t[k] == ' ' || t[k] == '\t')) ++k;
+        if (k < e && t[k] == '[') {
+            if (in) return r;                                              // the next section: the key goes before it
+            in = e - k >= head.size() && _strnicmp(t.c_str() + k, head.c_str(), head.size()) == 0;
+        } else if (in && e - k > klen && _strnicmp(t.c_str() + k, key, klen) == 0) {
+            size_t q = k + klen; while (q < e && (t[q] == ' ' || t[q] == '\t')) ++q;
+            if (q < e && t[q] == '=') {
+                ++q; while (q < e && (t[q] == ' ' || t[q] == '\t')) ++q;
+                size_t ve = e; while (ve > q && (t[ve - 1] == '\r' || t[ve - 1] == ' ' || t[ve - 1] == '\t')) --ve;
+                return { p, ve - p, q, ve - q, true };
             }
-            changed = true;
         }
+        p = e + 1;
+        if (in && k < e && t[k] != '\r') r.at = p < t.size() ? p : t.size();   // after the section's last line that isn't blank
     }
-    if (changed) { d.clear(); for (const str& l : lines) { d += l; d += nl; } }
+    return r;
+}
+static bool ini_text_get(const str& t, const char* sec, const char* key, str& val) {
+    IniSpot s = ini_text_find(t, sec, key);
+    if (s.found) val = t.substr(s.val, s.vlen);
+    return s.found;
+}
+// Sets (val != nullptr) or removes one key of [sec]; 'sep' goes between a new line's key and value. Returns true
+// when the text changed. The other lines, their line ends and a last line without one stay as they are.
+static bool ini_text_put(str& t, const char* sec, const char* key, const char* val, const char* sep) {
+    const char* nl = t.find("\r\n") != str::npos || t.empty() ? "\r\n" : "\n";
+    IniSpot s = ini_text_find(t, sec, key);
+    str want = val ? str(key) + sep + val : str();
+    if (s.found) {
+        if (!val) { size_t e = t.find('\n', s.at); t.erase(s.at, e == str::npos ? str::npos : e + 1 - s.at); return true; }
+        if (t.compare(s.at, s.len, want) == 0) return false;
+        t.replace(s.at, s.len, want);
+        return true;
+    }
+    if (!val) return false;
+    if (!t.empty() && t.back() != '\n') { if (s.at == t.size()) s.at += strlen(nl); t += nl; }
+    if (s.at != str::npos) { t.insert(s.at, want + nl); return true; }
+    auto ends = [&](const char* x) { size_t n = strlen(x); return t.size() >= n && t.compare(t.size() - n, n, x) == 0; };
+    bool gap = !t.empty() && !ends("\n\n") && !ends("\n\r\n");          // a blank line before a new section
+    t += str(gap ? nl : "") + "[" + sec + "]" + nl + want + nl;
+    return true;
+}
+static bool ini_text_set(str& d, const char* section, const std::vector<std::pair<str, const char*>>& kv) {   // ReShade.ini: key=value
+    bool changed = false;
+    for (const auto& p : kv) if (ini_text_put(d, section, p.first.c_str(), p.second, "=")) changed = true;
     return changed;
 }
+static void ini_text_set(str& t, const char* sec, const char* key, const char* val) { ini_text_put(t, sec, key, val, " = "); }   // OptiScaler.ini
 
 // ---------------------------------------------------------------- theme (light / dark)
 // "System" follows Windows' app mode (Settings, Personalization, Colors) and changes with it while the app is open.
@@ -2163,12 +2184,18 @@ static void scs_compile(HWND h) {
 static void refresh_info();
 static void restart_elevated();
 static wstr dlss_indicator_label();
+static bool is_link(const wstr& p) {
+    DWORD a = GetFileAttributesW(p.c_str()); return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_REPARSE_POINT);
+}
+// Deletes a folder and everything in it. A junction or symbolic link inside is removed as a link: what it points to
+// (a shared DLSS folder, another drive) is never touched.
 static void delete_tree(const wstr& dir) {
-    for (const wstr& n : list_dir(dir, L"*", true)) {
-        wstr p = with_slash(dir) + n;
-        if (is_dir(p)) delete_tree(p); else { SetFileAttributesW(p.c_str(), FILE_ATTRIBUTE_NORMAL); DeleteFileW(p.c_str()); }
-    }
-    RemoveDirectoryW(dir.c_str());
+    if (!is_link(dir))
+        for (const wstr& n : list_dir(dir, L"*", true)) {
+            wstr p = with_slash(dir) + n;
+            if (is_dir(p)) delete_tree(p); else { SetFileAttributesW(p.c_str(), FILE_ATTRIBUTE_NORMAL); DeleteFileW(p.c_str()); }
+        }
+    if (!RemoveDirectoryW(dir.c_str()) && is_link(dir)) DeleteFileW(dir.c_str());
 }
 // ---------------------------------------------------------------- driver shader cache location
 static void mlog(const wstr& line);
@@ -2184,9 +2211,6 @@ static wstr local_appdata() {
     DWORD n = GetEnvironmentVariableW(L"MATERIA_LOCALAPPDATA", b, MAX_PATH * 2);   // tests
     if (!n || n >= MAX_PATH * 2) n = GetEnvironmentVariableW(L"LOCALAPPDATA", b, MAX_PATH * 2);
     return (n && n < MAX_PATH * 2) ? with_slash(b) : wstr();
-}
-static bool is_link(const wstr& p) {
-    DWORD a = GetFileAttributesW(p.c_str()); return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_REPARSE_POINT);
 }
 // Where a junction points (empty when it's a plain folder or the target can't be read).
 static wstr link_target(const wstr& p) {
@@ -2820,6 +2844,7 @@ static ModScan scan_mod(int m) {
                 if (ieq(o.dest, (d.paks ? L"P\\" : L"G\\") + dr)) {
                     dup = true;                                  // several versions of one DLSS file: the newest is used
                     if (flat && ngx_feature(name) && file_version(it.src) > file_version(o.src)) o.src = it.src;
+                    if (ieq(name, L"OptiScaler.dll") && ieq(d.id, L"OptiScaler")) o.src = it.src;   // not an older pack's dxgi.dll left beside it
                 }
             if (dup) continue;
             it.dest = (d.paks ? L"P\\" : L"G\\") + dr;
@@ -2941,32 +2966,9 @@ static const wchar_t* const CONFIG_EXT[] = { L"*.ini", L"*.cfg", L"*.json", L"*.
 static bool is_config(const wstr& p) { return matches(file_part(p), CONFIG_EXT); }
 
 // ---- what the game folder should hold
-struct Want { wstr dest, src; int mod; };
+struct Want { wstr dest, src; int mod; bool held = false; };   // held: comes from a mod folder with files nobody checked
+struct Held { int mod; wstr root; std::vector<wstr> files; };   // files: the unchecked ones, as paths under root
 static const wchar_t* const RESHADE_PROFILE[] = { L"ReShade.ini", L"ReShade.ini.bak", L"ReShadePreset.ini", L"ReShade.log", L"ReShade64.log", L"dxgi.log", nullptr };
-// OptiScaler.ini with Materia's choices: DLSS as the upscaler (RTX), no update check, and ReShade loaded as a plug-in
-// when an add-on needs it. Written to <game>\\materia\\gen\\ and installed from there; the user's own edits in the game copy are kept.
-static void ini_text_set(str& t, const char* sec, const char* key, const char* val) {
-    str head = str("[") + sec + "]";
-    size_t s0 = t.find(head);
-    if (s0 == str::npos) { if (!t.empty() && t.back() != '\n') t += "\r\n"; t += "\r\n" + head + "\r\n" + key + " = " + val + "\r\n"; return; }
-    size_t body = t.find('\n', s0); body = body == str::npos ? t.size() : body + 1;
-    size_t end = t.find("\n[", body); end = end == str::npos ? t.size() : end + 1;
-    for (size_t p = body; p < end;) {
-        size_t e = t.find('\n', p); if (e == str::npos) e = t.size();
-        str line = t.substr(p, e - p);
-        size_t k = line.find_first_not_of(" \t");
-        if (k != str::npos && line.compare(k, strlen(key), key) == 0) {
-            size_t q = k + strlen(key); while (q < line.size() && (line[q] == ' ' || line[q] == '\t')) ++q;
-            if (q < line.size() && line[q] == '=') {
-                bool cr = !line.empty() && line.back() == '\r';
-                t.replace(p, e - p, str(key) + " = " + val + (cr ? "\r" : ""));
-                return;
-            }
-        }
-        p = e + 1;
-    }
-    t.insert(end, str(key) + " = " + val + "\r\n");
-}
 // OptiScaler frame generation from Materia's setting: 0 off, 1-3 = 2x/3x/4x (XeFG interpolated frames).
 static int opti_fg() {
     int o = opt_index(L"OptiFG");
@@ -2974,6 +2976,9 @@ static int opti_fg() {
     const char* l = OPTS[o].ch[g_sel[o]].lines;
     return strncmp(l, "fg ", 3) == 0 ? atoi(l + 3) : 1;
 }
+// OptiScaler.ini with Materia's choices: DLSS as the upscaler (RTX), no update check, and ReShade loaded as a plug-in
+// when an add-on needs it. Written to <game>\\materia\\gen\\ and installed from there.
+static wstr optiscaler_gen() { return state_dir() + L"gen\\OptiScaler.ini"; }
 static wstr optiscaler_ini(const wstr& src, bool reshade, int preset) {
     str t;
     if (!read_file(src, t)) return L"";
@@ -2984,6 +2989,7 @@ static wstr optiscaler_ini(const wstr& src, bool reshade, int preset) {
     int fg = opti_fg();
     ini_text_set(t, "FrameGen", "Enabled", fg > 0 ? "true" : "false");
     if (fg > 0) {
+        ini_text_set(t, "FrameGen", "FGInput", "upscaler");                // OptiScaler 0.10 ships it off ("nofg")
         ini_text_set(t, "FrameGen", "FGOutput", "XeFG");
         ini_text_set(t, "XeFG", "InterpolationCount", std::to_string(fg).c_str());
     }
@@ -2992,13 +2998,29 @@ static wstr optiscaler_ini(const wstr& src, bool reshade, int preset) {
     ini_text_set(t, "DlssNr", "RunBeforeSR", "true");                     // the model sees the frame before DLSS upscales it
     ini_text_set(t, "Hotfix", "CheckForUpdate", "false");                  // no update checks, like Materia
     if (reshade) ini_text_set(t, "Plugins", "LoadReShade", "true");
-    wstr out = state_dir() + L"gen\\OptiScaler.ini";
+    wstr out = optiscaler_gen();
     str cur;
     if (read_file(out, cur) && cur == t) return out;
     return mkdirs(parent_of(out)) && write_file(out, t) ? out : L"";
 }
+// OptiScaler.ini in the game holds the user's own values once they save from OptiScaler's overlay (or edit it). The
+// keys behind a Materia setting or its route (upscaler, DLSS model, frame generation, ReShade, update check) still
+// follow Materia: they are copied from the generated file 'gen'. Everything else, DLSS 5 tuning included, stays theirs.
+static bool optiscaler_merge(const wstr& gen, const wstr& game) {
+    static const char* const OWNED[][2] = { { "Upscalers", "Dx11Upscaler" }, { "Upscalers", "Dx12Upscaler" }, { "DLSS", "RenderPresetOverride" },
+        { "DLSS", "RenderPresetForAll" }, { "FrameGen", "Enabled" }, { "FrameGen", "FGInput" }, { "FrameGen", "FGOutput" },
+        { "XeFG", "InterpolationCount" }, { "Hotfix", "CheckForUpdate" }, { "Plugins", "LoadReShade" } };
+    str g, t;
+    if (!read_file(gen, g) || !read_file(game, t)) return false;
+    str was = t, v;
+    for (const auto& k : OWNED) if (ini_text_get(g, k[0], k[1], v)) ini_text_set(t, k[0], k[1], v.c_str());
+    return t == was || write_file(game, t);
+}
 static bool active_in(int m, int stack) { return (MODS[m].modes & STACK_MASK[stack]) && MODS[m].kind == K_FILES; }
-static std::vector<Want> wanted(int stack, bool vanilla, wstr& notes, std::vector<ModScan>* scans_out = nullptr) {
+// A mod's files go into the game only when each one is audited, NVIDIA-signed or trusted by the user (Install asks).
+// A download that changed since then is "held": its wants are marked, Apply asks again, and until the user says yes
+// sync_mods leaves what is installed as it is. The mod still counts for everything else (ReShade route, add-ons).
+static std::vector<Want> wanted(int stack, bool vanilla, wstr& notes, std::vector<ModScan>* scans_out = nullptr, std::vector<Held>* held_out = nullptr) {
     std::vector<Want> w;
     std::vector<ModScan> sc(MOD_COUNT);
     for (int m = 0; m < MOD_COUNT; ++m) sc[m] = scan_mod(m);
@@ -3063,7 +3085,25 @@ static std::vector<Want> wanted(int stack, bool vanilla, wstr& notes, std::vecto
             notes += is_file(g_game + L"d3d12.scskiller-next.dll") ? L" SCSKiller's recorder runs in front of Async Shader Compile."
                                                                    : L" SCSKiller's recorder uses d3d12.dll, so Async Shader Compile waits. Turn the recorder off and Apply, or use ReShade Async PSO.";
     }
+    std::vector<int> from(w.size(), -1);                                      // the mod folder each file comes from
+    std::vector<Held> held;
+    for (size_t k = 0; k < w.size(); ++k)
+        for (int m = 1; m < MOD_COUNT && from[k] < 0; ++m)
+            for (const ModItem& it : sc[m].items) if (ieq(it.src, w[k].src)) {
+                from[k] = m;
+                if (!it.checked || it.verified) break;
+                size_t h = 0; while (h < held.size() && held[h].mod != m) ++h;
+                if (h == held.size()) held.push_back({ m, sc[m].root, {} });
+                held[h].files.push_back(it.src.substr(sc[m].root.size()));
+                break;
+            }
+    for (size_t k = 0; k < w.size(); ++k)                                     // one unchecked file holds its whole folder: builds never mix
+        for (const Held& h : held) if (from[k] == h.mod) w[k].held = true;
+    if (held_out) *held_out = held;
     return w;
+}
+static void trust_files(const Held& h) {
+    for (const wstr& r : h.files) approve(h.root + r, wstr(MODS[h.mod].id) + L"\\" + r);
 }
 // Removes empty folders from 'dir' up to (not including) the game or ~mods folder.
 static void prune_dirs(wstr dir) {
@@ -3115,10 +3155,19 @@ static bool sync_mods(int stack, bool vanilla, bool undo_all, wstr& err, wstr& n
     if (game_running()) { err = L"Close the game first."; return false; }
     State st = read_state();
     std::vector<ModScan> sc;
-    std::vector<Want> w = wanted(stack, vanilla || undo_all, notes, &sc);
+    std::vector<Held> held;
+    std::vector<Want> w = wanted(stack, vanilla || undo_all, notes, &sc, &held);
+    auto is_held = [&](int m) { for (const Held& h : held) if (h.mod == m) return true; return false; };
     str srcsha;
     std::vector<str> want_sha(w.size());
     for (size_t i = 0; i < w.size(); ++i) if (!sha256_file(w[i].src, want_sha[i])) { err = L"Could not read " + w[i].src + L"."; return false; }
+    // Held files are not copied: where Materia has a file installed it stays as it is, otherwise nothing goes there.
+    for (size_t k = 0; k < w.size(); ++k) {
+        if (!w[k].held) continue;
+        int o = find_owned(st, w[k].dest);
+        if (o >= 0 && is_file(dest_path(w[k].dest))) want_sha[k] = st.files[o].sha;
+        else { w.erase(w.begin() + k); want_sha.erase(want_sha.begin() + k); --k; }
+    }
     int removed = 0, added = 0, restored = 0, failed = 0;
     // A mod that is on for this mode but has no usable copy in the Mods folder (Materia.exe run from another folder,
     // Mods folder moved or emptied) keeps what it has installed: only turning it off or changing mode removes it.
@@ -3130,8 +3179,8 @@ static bool sync_mods(int stack, bool vanilla, bool undo_all, wstr& err, wstr& n
         int wi = -1; for (size_t k = 0; k < w.size(); ++k) if (ieq(w[k].dest, f.dest)) wi = (int)k;
         if (wi >= 0 && want_sha[wi] == f.sha) { st.files[i].mod = MODS[w[wi].mod].id; continue; }   // same file, maybe a new owner
         int om = mod_index(f.mod);
-        if (wi < 0 && !vanilla && !undo_all && om > 0 && mod_on(om) && active_in(om, stack) && sc[om].state != SC_READY) {
-            kept[om] = true;
+        if (wi < 0 && !vanilla && !undo_all && om > 0 && mod_on(om) && active_in(om, stack) && (sc[om].state != SC_READY || is_held(om))) {
+            kept[om] = sc[om].state != SC_READY;
             if (ieq(f.dest, L"G\\dxgi.dll") || ieq(f.dest, L"G\\ReShade64.dll")) kept_reshade = true;
             continue;
         }
@@ -3194,10 +3243,15 @@ static bool sync_mods(int stack, bool vanilla, bool undo_all, wstr& err, wstr& n
         wstr kept = state_dir() + L"keep\\" + mid + L"\\" + x.dest;          // the user's edited copy from before
         if (is_file(kept)) { SetFileAttributesW(p.c_str(), FILE_ATTRIBUTE_NORMAL); DeleteFileW(p.c_str()); move_file(kept, p); prune_dirs(parent_of(kept)); }
     }
+    int op = mod_index(L"OptiScaler");
+    for (size_t k = 0; k < w.size(); ++k)                            // OptiScaler.ini with the user's own values: Materia's keys on top
+        if (w[k].mod == op && ieq(w[k].dest, L"G\\OptiScaler.ini") && ieq(w[k].src, optiscaler_gen())) {   // (not from the pack's own ini)
+            wstr p = dest_path(w[k].dest); str cur;
+            if (sha256_file(p, cur) && cur != want_sha[k] && !optiscaler_merge(w[k].src, p)) notes += L" Could not update OptiScaler.ini.";
+        }
     // 3. ReShade settings follow the mode.
     bool reshade = false, dlss5 = false;
     int d5 = mod_index(L"DLSS5");
-    int op = mod_index(L"OptiScaler");
     for (const Want& x : w) {
         if ((ieq(x.dest, L"G\\dxgi.dll") && x.mod != op) || ieq(x.dest, L"G\\ReShade64.dll")) reshade = true;
         if (x.mod == d5) dlss5 = true;
@@ -3218,6 +3272,9 @@ static bool sync_mods(int stack, bool vanilla, bool undo_all, wstr& err, wstr& n
     for (int m = 0; m < MOD_COUNT; ++m) if (kept[m]) kept_names += (kept_names.empty() ? L"" : L", ") + wstr(MODS[m].name);
     if (!kept_names.empty())
         notes += L" Left installed (not found in " + mods_dir() + L"): " + kept_names + L". Turn a mod off to remove it.";
+    wstr held_names;
+    for (const Held& h : held) held_names += (held_names.empty() ? L"" : L", ") + wstr(MODS[h.mod].name);
+    if (!held_names.empty()) notes += L" Skipped unverified files: " + held_names + L". Apply asks about them.";
     if (added || removed || restored) notes += fmt(L" Mod files: %d added, %d removed, %d originals put back.", added, removed, restored);
     return failed == 0;
 }
@@ -3324,6 +3381,7 @@ static bool migrate_legacy(wstr& msg) {
 
 // ---- Restore vanilla, Uninstall
 static bool remove_empty_tree(const wstr& dir) {
+    if (is_link(dir)) return false;                                      // a link is somebody's: it stays
     bool empty = true;
     for (const wstr& n : list_dir(dir, L"*", true)) {
         wstr p = with_slash(dir) + n;
@@ -3553,19 +3611,31 @@ static void refresh_mod_buttons() {
 
 // ---- install / remove one mod
 static bool apply_all(wstr& summary);
+// Files that are not audited: the user decides (owner null = command line: --allow-unverified).
+static bool ask_unverified(HWND owner, const Held& h) {
+    if (!owner) return g_allow_unverified;
+    wstr q = wstr(MODS[h.mod].name) + L": these files are not on Materia's audited list:\n\n" + list_text(h.files, 6) +
+             L"\n\nThey may be a newer build. Install anyway? Materia then trusts these exact files.";
+    return td_message_box(owner, q.c_str(), APP_TITLE, MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES;
+}
+// Before Apply: downloads that changed since they were installed (or a ReShade borrowed from a mod never installed).
+static void review_held(HWND owner) {
+    wstr notes; std::vector<Held> held;
+    wanted(g_stack, false, notes, nullptr, &held);
+    for (const Held& h : held) if (ask_unverified(owner, h)) trust_files(h);   // exactly the files shown
+}
 static bool mod_install(HWND owner, int m, wstr& msg) {
     const ModDef& d = MODS[m];
     if (d.kind == K_STATUS) { msg = L"FF7R Loader comes with Materia: Apply installs it."; return false; }
     ModScan s = scan_mod(m);
     if (s.state != SC_READY) { msg = scan_problem(m, s); return false; }
     if (!s.unverified.empty()) {
-        wstr q = wstr(d.name) + L": these files are not on Materia's audited list:\n\n" + list_text(s.unverified, 6) +
-                 L"\n\nThey may be a newer build. Install anyway? Materia then trusts these exact files.";
-        if (owner ? td_message_box(owner, q.c_str(), APP_TITLE, MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES : !g_allow_unverified) {
+        Held h = { m, s.root, s.unverified };
+        if (!ask_unverified(owner, h)) {
             msg = wstr(d.name) + L" not installed: unverified files (" + list_text(s.unverified) + L").";
             return false;
         }
-        for (const wstr& r : s.unverified) approve(s.root + r, wstr(d.id) + L"\\" + r);   // not asked again for these exact files
+        trust_files(h);                                                     // not asked again for these exact files
     }
     if (d.kind == K_INSTALLER) {
         wstr exe; for (const ModItem& it : s.items) if (wild(L"*.exe", it.src.c_str())) exe = it.src;
@@ -3930,6 +4000,7 @@ static bool do_apply(bool launch) {
         if (r == IDYES && !move_file(g_game + L"xinput1_3.dll", unique_path(state_dir() + L"set-aside\\xinput1_3.dll")))
             td_message_box(g_main, L"Could not move xinput1_3.dll.", APP_TITLE, MB_ICONWARNING);
     }
+    if (!game_running()) review_held(g_main);                             // (running: Apply stops with "Close the game first.")
     wstr summary;
     bool ok = apply_all(summary);
     if (ok) mirror_settings();
@@ -4736,6 +4807,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
                 cli_log(L"save-preset: " + (ok ? wstr(L"OK") : L"FAILED: " + e));
                 if (!ok) rc = 1;
             }
+            review_held(nullptr);
             wstr summary; bool ok = apply_all(summary);
             cli_log(fmt(L"result: %ls", ok ? L"OK" : L"FAILED"));
             cli_log(L"summary: " + summary);

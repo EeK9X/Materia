@@ -682,5 +682,109 @@ for i in $(seq 1 15); do [ ! -e "$M7/Materia.exe" ] && break; sleep 1; done
 if [ -e "$M7/Materia.exe" ]; then echo "NOTE T28 exe self-delete not seen under Wine (cmd/ping)"; fi
 unset MATERIA_SETTINGS_COPY
 
+# A fresh Materia copy and game folder for the scenarios below: fresh <name> sets MX, GX, GXW and mx().
+fresh(){ MX="$T/$1/Materia"; GX="$T/$1/game/End/Binaries/Win64"; mkdir -p "$MX" "$GX"; cp $M/Materia.exe $M/version.dll "$MX/"; cp $G2/ff7remake_.exe "$GX/"
+         GXW="$("$WINE" winepath -w "$GX" | tr -d '\r')"; }
+mx(){ ( cd "$MX" && timeout 120 "$WINE" "$MX/Materia.exe" --dir "$GXW" --docs "$DW" "$@" ); RC=$?; tr -d '\r' < "$MX/materia_cli.log" > $T/cli.log; }
+inisec(){ tr -d '\r' < "$1" | awk -v s="[$2]" '$0==s{p=1;next} /^\[/{p=0} p'; }      # inisec <file> <section>: its lines
+
+echo "== T29 OptiScaler 0.10 ini as shipped: frame generation input, key spelling, sections with the same keys, no final line end"
+fresh t29; mx --apply
+L="$MX/Mods/Luma"; printf luma > "$L/Luma-Final Fantasy VII Remake.addon"; printf LUMADXGI > "$L/dxgi.dll"
+O="$MX/Mods/OptiScaler"; mkdir -p "$O/OptiScaler"; printf OPTI10 > "$O/OptiScaler.dll"; printf OLD077 > "$O/dxgi.dll"; printf XESS > "$O/OptiScaler/libxess.dll"
+printf '%s\r\n' '[Upscalers]' '; dlss (native DX11), dlss_12 (DX12 bridge for DLSS with NR) - Default (auto) is fsr22' 'Dx11Upscaler=auto' 'Dx12Upscaler=auto' '' \
+    '[FrameGen]' '; true or false - Default (auto) is false' 'Enabled=auto' '; nofg, dlssg, upscaler - Default (auto) is nofg' 'FGInput=auto' 'FGOutput=auto' '' \
+    '[XeFG]' 'InterpolationCount=auto' '' '[FlipMeter]' 'InterpolationCount=auto' '' \
+    '[DLSS]' 'Enabled=auto' 'RenderPresetOverride=auto' 'RenderPresetForAll=auto' '' '[DLSSD]' 'RenderPresetOverride=auto' 'RenderPresetForAll=auto' '' \
+    '[Plugins]' 'Path=auto' 'LoadReshade=auto' '' '[Hotfix]' 'CheckForUpdate=auto' '' \
+    '[DlssNr]' 'SkinProtection=false' '; For native Vulkan, set Enabled=true under [DlssNr] before starting the game.' 'Enabled=auto' 'RunBeforeSR=auto' > "$O/OptiScaler.ini"
+printf 'Preset=auto' >> "$O/OptiScaler.ini"                               # the last line has no line end
+mx --mod-install Luma --allow-unverified --stack DX11
+mx --mod-install OptiScaler --allow-unverified --stack DX11
+I="$GX/OptiScaler.ini"
+check "T29 installed; OptiScaler.dll wins over an older pack's dxgi.dll beside it" '[ $RC -eq 0 -a "$(cat "$GX/dxgi.dll")" = OPTI10 ]'
+check "T29 frame generation 2x: on, input upscaler, output XeFG" 'inisec "$I" FrameGen > $T/s.txt && grep -qx "Enabled = true" $T/s.txt && grep -qx "FGInput = upscaler" $T/s.txt && grep -qx "FGOutput = XeFG" $T/s.txt'
+check "T29 multiplier only in [XeFG]" '[ "$(inisec "$I" XeFG)" = "InterpolationCount = 1" ] && inisec "$I" FlipMeter | grep -qx "InterpolationCount=auto"'
+check "T29 LoadReshade set once, whatever its spelling" '[ "$(inisec "$I" Plugins | grep -ci "^loadreshade")" = 1 ] && inisec "$I" Plugins | grep -qix "LoadReShade = true"'
+check "T29 DLSS model in [DLSS], not [DLSSD]" 'inisec "$I" DLSS | grep -qx "RenderPresetOverride = true" && inisec "$I" DLSSD | grep -qx "RenderPresetOverride=auto" && inisec "$I" DLSSD | grep -qx "RenderPresetForAll=auto"'
+check "T29 DLSS 5 on in [DlssNr]; the last line stays whole" 'inisec "$I" DlssNr > $T/s.txt && grep -qx "Enabled = true" $T/s.txt && grep -qx "RunBeforeSR = true" $T/s.txt && grep -qx "SkinProtection=false" $T/s.txt && grep -qx "Preset=auto" $T/s.txt'
+check "T29 no update check, DX11 bridge" 'inisec "$I" Hotfix | grep -qx "CheckForUpdate = false" && inisec "$I" Upscalers | grep -qx "Dx11Upscaler = dlss_12"'
+
+echo "== T30 OptiScaler.ini saved from its overlay: Materia's settings still reach it, the user's values stay"
+tr -d '\r' < "$I" | sed 's/^Enabled = true$/Enabled = false/; s/^Preset=auto$/Preset=2/' > $T/o.ini; printf '\n[Menu]\nScale = 1.5\n' >> $T/o.ini; sed 's/$/\r/' $T/o.ini > "$I"
+mx --apply --stack DX11 --set OptiFG=2
+check "T30 frame generation 3x reaches the edited file" '[ $RC -eq 0 ] && [ "$(inisec "$I" XeFG)" = "InterpolationCount = 2" ] && inisec "$I" FrameGen | grep -qx "Enabled = true"'
+check "T30 the user's values stay (DLSS 5 off, preset, menu scale)" 'inisec "$I" DlssNr > $T/s.txt && grep -qx "Enabled = false" $T/s.txt && grep -qx "Preset=2" $T/s.txt && inisec "$I" Menu | grep -qx "Scale = 1.5"'
+mx --apply --stack DX11 --set OptiFG=0
+check "T30 frame generation off reaches it" 'inisec "$I" FrameGen | grep -qx "Enabled = false"'
+mx --mod-remove Luma --stack DX11
+check "T30 no ReShade left to load: LoadReshade back to the pack's value" 'inisec "$I" Plugins | grep -qix "LoadReShade = auto" && inisec "$I" Menu | grep -qx "Scale = 1.5"'
+mx --mod-remove OptiScaler --stack DX11; mx --mod-install OptiScaler --stack DX11
+check "T30 remove and install again: the user's file comes back with Materia's keys" '[ $RC -eq 0 ] && inisec "$I" Menu | grep -qx "Scale = 1.5" && inisec "$I" Upscalers | grep -qx "Dx11Upscaler = dlss_12"'
+
+echo "== T31 a download that changed after Install is not installed until it is trusted again"
+fresh t31; mx --apply
+L="$MX/Mods/Luma"; printf luma > "$L/Luma-Final Fantasy VII Remake.addon"; printf LUMADXGI > "$L/dxgi.dll"
+mx --mod-install Luma --allow-unverified --stack DX11
+sleep 1; printf CHANGEDDXGI > "$L/dxgi.dll"
+mx --apply --stack DX11
+check "T31 Apply keeps the installed file and says why" '[ $RC -eq 0 -a "$(cat "$GX/dxgi.dll")" = LUMADXGI ] && grep -q "Skipped unverified files: Luma" $T/cli.log && [ -f "$GX/Luma-Final Fantasy VII Remake.addon" ]'
+mx --status
+check "T31 still listed as installed, files unverified" 'grep -q "^Luma: Unverified: dxgi.dll | Installed" $T/cli.log'
+mx --apply --stack DX11 --allow-unverified
+check "T31 trusted: the new file goes in" '[ $RC -eq 0 -a "$(cat "$GX/dxgi.dll")" = CHANGEDDXGI ] && ! grep -q "Skipped unverified" $T/cli.log'
+mx --apply --stack DX11
+check "T31 not asked again for the same file" '[ "$(cat "$GX/dxgi.dll")" = CHANGEDDXGI ] && ! grep -q "Skipped unverified" $T/cli.log'
+fresh t31b; mx --apply
+L="$MX/Mods/Luma"; printf luma > "$L/Luma-Final Fantasy VII Remake.addon"; printf LUMADXGI > "$L/dxgi.dll"; printf reno > "$MX/Mods/RenoDX/renodx-ff7remake.addon64"
+mx --mod-install RenoDX --allow-unverified --stack DX12
+check "T31 ReShade is not borrowed from a mod nobody checked" '[ $RC -eq 0 -a ! -e "$GX/dxgi.dll" -a -f "$GX/renodx-ff7remake.addon64" ] && grep -q "Skipped unverified files: Luma" $T/cli.log'
+mx --apply --stack DX12 --allow-unverified
+check "T31 trusted: borrowed" '[ "$(cat "$GX/dxgi.dll")" = LUMADXGI ]'
+mx --status
+check "T31 only the borrowed file was trusted, not the rest of that mod" 'grep -q "^Luma: Unverified: Luma-Final Fantasy VII Remake.addon" $T/cli.log'
+sleep 1; printf NEWERDXGI > "$L/dxgi.dll"
+mx --apply --stack DX12
+check "T31 the borrowed copy changes later: the installed ReShade stays for RenoDX" '[ $RC -eq 0 -a "$(cat "$GX/dxgi.dll")" = LUMADXGI -a -f "$GX/renodx-ff7remake.addon64" ] && grep -q "Skipped unverified files: Luma" $T/cli.log && ! grep -q "needs ReShade" $T/cli.log'
+
+echo "== T33 a held download leaves every other mod, and its own installed build, as they are"
+fresh t33; mx --apply
+L="$MX/Mods/Luma"; printf luma > "$L/Luma-Final Fantasy VII Remake.addon"; printf LUMADXGI > "$L/dxgi.dll"; printf RSDXGI > "$MX/Mods/ReShade/dxgi.dll"
+mx --mod-install Luma --allow-unverified --stack DX11; mx --mod-install ReShade --allow-unverified --stack DX11
+check "T33 set up: the ReShade mod's copy is the one installed" '[ $RC -eq 0 -a "$(cat "$GX/dxgi.dll")" = RSDXGI ]'
+sleep 1; printf luma2 > "$L/Luma-Final Fantasy VII Remake.addon"; printf extra > "$L/New-in-this-build.addon"
+mx --apply --stack DX11
+check "T33 Luma held: its old add-on and the ReShade that loads it stay" '[ $RC -eq 0 -a "$(cat "$GX/Luma-Final Fantasy VII Remake.addon")" = luma -a "$(cat "$GX/dxgi.dll")" = RSDXGI ] && grep -q "Skipped unverified files: Luma" $T/cli.log'
+sleep 1; printf RSNEWER > "$MX/Mods/ReShade/dxgi.dll"
+mx --apply --stack DX11
+check "T33 ReShade held: not swapped for another mod's copy" '[ $RC -eq 0 -a "$(cat "$GX/dxgi.dll")" = RSDXGI ] && grep -q "Skipped unverified files: .*ReShade" $T/cli.log'
+mx --apply --stack DX11 --allow-unverified
+check "T33 trusted: both new builds go in" '[ $RC -eq 0 -a "$(cat "$GX/Luma-Final Fantasy VII Remake.addon")" = luma2 -a "$(cat "$GX/dxgi.dll")" = RSNEWER ] && ! grep -q "Skipped unverified" $T/cli.log'
+mx --mod-remove Luma --stack DX11; mx --mod-remove ReShade --stack DX11
+check "T33 removed clean" '[ ! -e "$GX/dxgi.dll" -a ! -e "$GX/Luma-Final Fantasy VII Remake.addon" ]'
+fresh t33b; mx --apply
+L="$MX/Mods/Luma"; printf luma > "$L/Luma-Final Fantasy VII Remake.addon"; printf LUMADXGI > "$L/dxgi.dll"
+O="$MX/Mods/OptiScaler"; printf OPTI10 > "$O/OptiScaler.dll"; printf '[Upscalers]\nDx11Upscaler=auto\n\n[FrameGen]\nFGInput=auto\n' > "$O/OptiScaler.ini"
+mx --mod-install Luma --allow-unverified --stack DX11; mx --mod-install OptiScaler --allow-unverified --stack DX11
+check "T33 set up: OptiScaler in front, ReShade loaded by it" '[ $RC -eq 0 -a "$(cat "$GX/dxgi.dll")" = OPTI10 -a "$(cat "$GX/ReShade64.dll")" = LUMADXGI ]'
+check "T33 an ini with plain line ends keeps them" '! grep -q "$(printf "\r")" "$GX/OptiScaler.ini" && grep -qx "FGInput = upscaler" "$GX/OptiScaler.ini"'
+sleep 1; printf OPTI11 > "$O/OptiScaler.dll"
+mx --apply --stack DX11
+check "T33 OptiScaler held: its installed build and route stay" '[ $RC -eq 0 -a "$(cat "$GX/dxgi.dll")" = OPTI10 -a "$(cat "$GX/ReShade64.dll")" = LUMADXGI ] && grep -q "Skipped unverified files: OptiScaler" $T/cli.log'
+printf '\n[Menu]\nScale = 2\n' >> "$GX/OptiScaler.ini"; rm -rf "$GX/materia/gen"; printf x > "$GX/materia/gen"
+mx --apply --stack DX11 --allow-unverified
+check "T33 generated ini can't be written: the user's file keeps Materia's values" '[ "$(cat "$GX/dxgi.dll")" = OPTI11 ] && grep -qx "Dx11Upscaler = dlss_12" "$GX/OptiScaler.ini" && grep -qx "Scale = 2" "$GX/OptiScaler.ini"'
+
+echo "== T32 uninstall never deletes through a folder link (junction or symlink)"
+fresh t32; mx --apply
+OUT="$T/t32/outside"; mkdir -p "$OUT/sub" "$OUT/empty/deeper"; printf precious > "$OUT/sub/keep.txt"
+ln -s "$OUT" "$MX/Data/linked"; ln -s "$OUT/empty" "$MX/Mods/DLSS/linked"
+export MATERIA_SETTINGS_COPY="$("$WINE" winepath -w "$T/t32/copy" | tr -d '\r')"
+mx --uninstall delete
+# Windows removes the link itself; Wine can't remove a symlink that way, so there the link (and the folder holding it) stays.
+check "T32 uninstalled: no file of Materia's left" '[ $RC -eq 0 ] && grep -q "^full-uninstall: OK" $T/cli.log && [ -z "$(find "$MX/Data" "$MX/Mods" -type f 2>/dev/null)" -a ! -e "$MX/Mods/Luma" -a ! -e "$GX/materia" ]'
+check "T32 files behind the links are untouched" '[ "$(cat "$OUT/sub/keep.txt")" = precious -a -d "$OUT/empty/deeper" ]'
+unset MATERIA_SETTINGS_COPY
+
 echo; echo "TOTAL FAILURES: $FAIL"
 [ $FAIL -eq 0 ]

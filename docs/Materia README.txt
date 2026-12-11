@@ -1,4 +1,4 @@
-Materia 4.12.0  -  FINAL FANTASY VII REMAKE INTERGRADE (Steam and Epic)
+Materia 4.12.1  -  FINAL FANTASY VII REMAKE INTERGRADE (Steam and Epic)
 
 Settings, presets and a mod manager, with FF7R Loader (replaces FFVIIHook; goes into the game as xinput1_3.dll). Two setups:
 
@@ -25,6 +25,7 @@ Each mod has a folder in Mods. For each one you want:
 3. Press Install.
 Materia checks the folder first: files it recognizes are installed, anything else is left out and listed.
 "Verified" means the file matches a build that was security-checked; anything else asks before installing.
+A download you change later (a newer build) is asked about again on Apply; until then the installed one stays.
 NVIDIA files count as verified when NVIDIA's signature is valid. Remove takes a mod out and puts back any file
 it replaced. Mods of the other graphics mode wait and go in when you switch (Apply).
 Keep your downloads between Materia versions: pick a folder outside Materia's (e.g. D:\Mod Library) on first start,
@@ -72,6 +73,7 @@ DLSS model (Display): Auto (K; M at Performance; L at Ultra Performance), or a l
   Materia sets it in Luma (ReShade.ini [Luma]) and OptiScaler. Letters newer DLLs add (N, O) are listed already.
 OptiScaler: Materia runs its DLSS through D3D12 in DX11 (needed for its frame generation and DLSS 5) and sets
   Frame generation (Display): Off, 2x, 3x or 4x.
+  Settings you save in OptiScaler's menu stay; the ones Materia sets (upscaler, DLSS model, frame generation) follow Materia.
 DLSS indicator (Tools, App): NVIDIA's on-screen label with the DLSS version, preset and real render size. Asks for admin.
 SCSKiller: precompiles shaders, DX11 and DX12. Tools, Shaders: Compile shaders, Shader cache, Frame times.
   Portable SCSKiller works too: pick its SCSKiller.exe once. Materia never touches its recorder files.
