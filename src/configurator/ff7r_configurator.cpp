@@ -1744,7 +1744,7 @@ static wstr log_report() {
     wstr out = fmt(L"Last game start: %04d-%02d-%02d %02d:%02d\r\n", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute);
     static const char* keys[] = { "FF7R Loader v", "stack:", "mods:", "cpu:", "DevConsole ..", "ConsoleBlocksInput ..", "LooseFiles (",
                                   "KeepIniResolution ..", "MaxFPSIniPriority ..", "ExclusiveFullscreen ..", "console manager", "cvars:",
-                                  "FOV ....", "WARNING", "note:", "FATAL", "MISMATCH", "[miss]", "exit-guard", "KeepIniResolution: kept", "dev console:",
+                                  "FOV ....", "WARNING", "note:", "FATAL", "MISMATCH", "[miss]", "exit-guard", "KeepIniResolution: ", "dev console:",
                                   "SAFE MODE", "patch guard", "summary:", nullptr };
     int shown = 0;
     for (size_t pos = 0; pos < raw.size() && shown < 80;) {
