@@ -70,7 +70,7 @@
 #include <cstdlib>
 
 #ifndef APP_VERSION                                // one place for the version (tests build a newer one with -D)
-#define APP_VERSION L"4.12.1"
+#define APP_VERSION L"4.12.2"
 #endif
 #define APP_TITLE   L"Materia " APP_VERSION
 
@@ -2450,7 +2450,7 @@ static const ModDef MODS[] = {
     { L"DLSS", L"DLSS updates", L"Newer DLSS files (SR, FG, DLSS 5): the newest is used", M_DX11 | M_DX12, K_FILES, false,
       L"https://github.com/NVIDIA/DLSS/releases", L"the SDK zip (Materia takes lib\\Windows_x86_64\\rel: SR, FG; NR from Mods\\DLSS-NR)",
       L"nvngx_dlss.dll|nvngx_dlssg.dll|nvngx_dlssnr.dll", L"nvngx_dlss.dll;nvngx_dlssg.dll;nvngx_dlssnr.dll" },
-    { L"OptiScaler", L"OptiScaler (DLSS 5)", L"DLSS 5 and Frame Generation on Luma's DLSS", M_DX11 | M_DX12, K_FILES, false,
+    { L"OptiScaler", L"OptiScaler (DLSS 5)", L"DLSS 5 and Frame Generation on Luma's DLSS", M_DX11, K_FILES, false,   // needs an upscaler to hook: only Luma gives one
       L"https://github.com/wilsjo2/OptiScaler-DLSSNR-PreSR-Multipass/releases/latest", L"OptiScaler-NR-<version>.zip (the standard one)",
       L"OptiScaler.ini;OptiScaler.dll|dxgi.dll", L"OptiScaler.dll;dxgi.dll;OptiScaler.ini;OptiScaler\\*;libxess*.dll;amd_fidelityfx*.dll;D3D12_Optiscaler\\*;fakenvapi*;nvapi64.dll" },
     { L"ReShade", L"ReShade (newer copy)", L"Optional: Luma and DLSS 5 include it", M_DX11 | M_DX12, K_FILES, false,
@@ -2723,7 +2723,7 @@ static const wchar_t* ngx_feature(const wstr& name) {
     if (ieq(name, L"nvngx_dlssnr.dll")) return L"NR";
     return nullptr;
 }
-// 1 = Authenticode signature valid and the signer's name contains 'who'; 0 = unsigned, invalid or someone else.
+// 1 = Authenticode signature valid and the signer's name starts with 'who'; 0 = unsigned, invalid or someone else.
 static int signed_by_uncached(const wstr& file, const wchar_t* who);
 static std::map<wstr, std::pair<str, int>> g_sig_cache;              // by path: SHA-256 when checked, result
 static int signed_by(const wstr& file, const wchar_t* who) {
@@ -2748,7 +2748,7 @@ static int signed_by_uncached(const wstr& file, const wchar_t* who) {
         CRYPT_PROVIDER_CERT* pc = sg ? WTHelperGetProvCertFromChain(sg, 0) : nullptr;
         wchar_t name[256] = L"";
         if (pc && pc->pCert && CertGetNameStringW(pc->pCert, CERT_NAME_SIMPLE_DISPLAY_TYPE, 0, nullptr, name, 256) > 1)
-            ok = contains_i(name, who) ? 1 : 0;
+            ok = _wcsnicmp(name, who, wcslen(who)) == 0 ? 1 : 0;
     }
     wd.dwStateAction = WTD_STATEACTION_CLOSE;
     WinVerifyTrust((HWND)INVALID_HANDLE_VALUE, &action, &wd);
@@ -2798,7 +2798,18 @@ static bool dev_path(const wstr& r) {
             contains_i(part, L"arm64") || contains_i(part, L"aarch64")) return true;          // ARM builds don't load in an x64 game
     return false;
 }
+// One Apply scans (and hashes) each mod folder once: while a ScanOnce lives, scan_mod answers from it. It is
+// emptied after a question to the user (time passed) and by trust_files (a trusted file reads differently).
+static std::map<int, ModScan>* g_scans = nullptr;
+struct ScanOnce { std::map<int, ModScan> kept; ScanOnce() { g_scans = &kept; } ~ScanOnce() { g_scans = nullptr; } };
+static ModScan scan_mod_now(int m);
 static ModScan scan_mod(int m) {
+    if (!g_scans) return scan_mod_now(m);
+    auto it = g_scans->find(m);
+    if (it == g_scans->end()) it = g_scans->emplace(m, scan_mod_now(m)).first;
+    return it->second;
+}
+static ModScan scan_mod_now(int m) {
     ModScan s;
     const ModDef& d = MODS[m];
     wstr dir = mod_dir(m);
@@ -2886,7 +2897,7 @@ static ModScan scan_mod(int m) {
                 it.verified = true;
                 if (s.build.empty() && wild_any(d.main, name) && (!ieq(name, L"dxgi.dll") || ieq(d.id, L"OptiScaler"))) s.build = k.what;
             }
-        if (!it.verified && (wild(L"nvngx_*.dll", name.c_str()) || wild(L"sl.*.dll", name.c_str())) && signed_by(it.src, L"NVIDIA") == 1)
+        if (!it.verified && (wild(L"nvngx_*.dll", name.c_str()) || wild(L"sl.*.dll", name.c_str())) && signed_by(it.src, L"NVIDIA Corporation") == 1)
             it.verified = true;
         if (!it.verified && !h.empty() && approved(h)) { it.verified = true; ++s.approved; }
         if (it.verified) ++s.verified; else s.unverified.push_back(rel);
@@ -2936,8 +2947,11 @@ static bool write_state(const State& st) {
     for (const Owned& f : st.files) o += narrow(L"F\t" + f.mod + L"\t" + f.dest + L"\t") + f.sha + "\r\n";
     for (const Backed& b : st.backups) o += narrow(L"B\t" + b.dest + L"\t" + b.saved) + "\r\n";
     if (!st.profile.empty()) o += narrow(L"R\t" + st.profile) + "\r\n";
-    if (st.files.empty() && st.backups.empty() && st.profile.empty()) { DeleteFileW((state_dir() + L"installed.txt").c_str()); return true; }
-    return mkdirs(state_dir()) && write_file(state_dir() + L"installed.txt", o);
+    wstr p = state_dir() + L"installed.txt", tmp = p + L".tmp";       // written beside it, then swapped in: never half a file
+    if (st.files.empty() && st.backups.empty() && st.profile.empty()) { DeleteFileW(tmp.c_str()); DeleteFileW(p.c_str()); return true; }
+    if (mkdirs(state_dir()) && write_file(tmp, o) && MoveFileExW(tmp.c_str(), p.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
+    DeleteFileW(tmp.c_str());
+    return false;
 }
 static bool mod_installed(int m, const State& st) { for (const Owned& f : st.files) if (ieq(f.mod, MODS[m].id)) return true; return false; }
 static void mlog(const wstr& line) {
@@ -2957,10 +2971,23 @@ static bool copy_file(const wstr& src, const wstr& dst) {
     if (CopyFileW(src.c_str(), dst.c_str(), FALSE)) return true;
     note_error(); return false;
 }
+static bool test_stop(const wchar_t* at) {                              // tests: MATERIA_TEST_STOP names a point where the run ends, as a crash would
+    wchar_t e[64]; DWORD n = GetEnvironmentVariableW(L"MATERIA_TEST_STOP", e, 64);
+    return n && n < 64 && !wcscmp(e, at);
+}
 static bool move_file(const wstr& src, const wstr& dst) {
     if (!mkdirs(parent_of(dst))) return false;
     if (move_any(src, dst)) return true;
     note_error(); return false;
+}
+// Moves the game's file 'dest' (at 'p') into materia\\backup. It goes on record first, so a run that stops half way
+// still knows the original (a record whose file never arrived is dropped by the next sync).
+static bool keep_original(State& st, const wstr& dest, const wstr& p) {
+    wstr saved = unique_path(state_dir() + L"backup\\" + dest).substr(state_dir().size());
+    st.backups.push_back({ dest, saved });
+    if (write_state(st) && move_file(p, state_dir() + saved)) { mlog(L"kept original " + dest + L" -> materia\\" + saved); return true; }
+    st.backups.pop_back();
+    return false;
 }
 static const wchar_t* const CONFIG_EXT[] = { L"*.ini", L"*.cfg", L"*.json", L"*.yml", L"*.toml", nullptr };
 static bool is_config(const wstr& p) { return matches(file_part(p), CONFIG_EXT); }
@@ -3104,6 +3131,7 @@ static std::vector<Want> wanted(int stack, bool vanilla, wstr& notes, std::vecto
 }
 static void trust_files(const Held& h) {
     for (const wstr& r : h.files) approve(h.root + r, wstr(MODS[h.mod].id) + L"\\" + r);
+    if (g_scans) g_scans->clear();
 }
 // Removes empty folders from 'dir' up to (not including) the game or ~mods folder.
 static void prune_dirs(wstr dir) {
@@ -3115,15 +3143,26 @@ static void prune_dirs(wstr dir) {
 }
 // ReShade keeps its settings (ReShade.ini...) in the game folder. Each mode keeps its own copy: the copy of a mode not in
 // use, or of every mode when no ReShade is installed, waits in <game>\materia\reshade\<mode>.
+// Settings of a ReShade the user had before Materia are originals: kept in backup like any replaced file (sync_mods
+// puts them back when no ReShade of Materia's is left), and a mode's first profile starts as a copy of them.
 static void sync_profile(State& st, const wstr& target, bool dlss5, int dlss5_mod, wstr& notes) {
     if (!ieq(st.profile, target)) {
         if (!st.profile.empty())
             for (const wstr& n : list_dir(g_game, L"*", false))
                 if (matches(n, RESHADE_PROFILE)) move_file(g_game + n, state_dir() + L"reshade\\" + st.profile + L"\\" + n);
         if (!target.empty()) {
+            if (st.profile.empty())
+                for (const wchar_t* const* n = RESHADE_PROFILE; *n; ++n)
+                    if (is_file(g_game + *n) && find_backed(st, wstr(L"G\\") + *n) < 0) keep_original(st, wstr(L"G\\") + *n, g_game + *n);
             wstr from = state_dir() + L"reshade\\" + target + L"\\";
+            bool first = !is_dir(from);
             for (const wstr& n : list_dir(from, L"*", false)) if (!exists(g_game + n)) move_file(from + n, g_game + n);
             RemoveDirectoryW(from.c_str());
+            if (first)
+                for (const wchar_t* n : { L"ReShade.ini", L"ReShadePreset.ini" }) {
+                    int b = find_backed(st, wstr(L"G\\") + n);
+                    if (b >= 0 && !exists(g_game + n)) copy_file(state_dir() + st.backups[b].saved, g_game + n);
+                }
         }
         if (!st.profile.empty() || !target.empty()) mlog(L"ReShade settings: " + (st.profile.empty() ? wstr(L"-") : st.profile) + L" -> " + (target.empty() ? wstr(L"-") : target));
         st.profile = target;
@@ -3154,6 +3193,8 @@ static void sync_profile(State& st, const wstr& target, bool dlss5, int dlss5_mo
 static bool sync_mods(int stack, bool vanilla, bool undo_all, wstr& err, wstr& notes) {
     if (game_running()) { err = L"Close the game first."; return false; }
     State st = read_state();
+    for (size_t b = 0; b < st.backups.size(); ++b)                       // a record without its file (an earlier run stopped half way)
+        if (!exists(state_dir() + st.backups[b].saved)) { st.backups.erase(st.backups.begin() + b); --b; }
     std::vector<ModScan> sc;
     std::vector<Held> held;
     std::vector<Want> w = wanted(stack, vanilla || undo_all, notes, &sc, &held);
@@ -3201,12 +3242,7 @@ static bool sync_mods(int stack, bool vanilla, bool undo_all, wstr& err, wstr& n
         }
         if (wi < 0) prune_dirs(parent_of(p));
     }
-    // Uninstall: every original Materia kept goes back, even where its file was removed earlier.
-    if (undo_all)
-        for (size_t b = 0; b < st.backups.size(); ++b) {
-            wstr p = dest_path(st.backups[b].dest);
-            if (!exists(p) && move_file(state_dir() + st.backups[b].saved, p)) { st.backups.erase(st.backups.begin() + b); --b; ++restored; }
-        }
+    write_state(st);                                                     // saved as it goes: a stop half way loses nothing
     // An FF7R Loader version.dll that Materia does not track (FF7R Configurator 3.x) would run twice: remove it.
     for (const Want& x : w)
         if (x.mod == 0 && ieq(x.dest, wstr(L"G\\") + LOADER_FILE) && find_owned(st, L"G\\version.dll") < 0 && is_our_loader(g_game + L"version.dll")) {
@@ -3229,11 +3265,9 @@ static bool sync_mods(int stack, bool vanilla, bool undo_all, wstr& err, wstr& n
             wstr lv = ieq(x.dest, wstr(L"G\\") + LOADER_FILE) ? loader_version(p) : wstr();
             if (!lv.empty() && lv != L"other") {                             // an older FF7R Loader: just replace it
             } else {
-                wstr saved = unique_path(state_dir() + L"backup\\" + x.dest).substr(state_dir().size());
-                if (find_backed(st, x.dest) >= 0) saved = unique_path(state_dir() + L"set-aside\\" + x.dest).substr(state_dir().size());
-                if (!move_file(p, state_dir() + saved)) { ++failed; err = L"Could not move aside " + p + L"."; continue; }
-                if (find_backed(st, x.dest) < 0) st.backups.push_back({ x.dest, saved });
-                mlog(L"kept original " + x.dest + L" -> materia\\" + saved);
+                wstr aside = unique_path(state_dir() + L"set-aside\\" + x.dest);   // (an original of this file is kept already)
+                if (find_backed(st, x.dest) < 0 ? !keep_original(st, x.dest, p) : !move_file(p, aside)) { ++failed; err = L"Could not move aside " + p + L"."; continue; }
+                if (test_stop(L"after-backup")) { mlog(L"stopped by MATERIA_TEST_STOP"); ExitProcess(99); }
             }
         }
         if (!copy_file(x.src, p)) { ++failed; err = L"Could not copy " + x.src + L" to " + p + L"."; continue; }
@@ -3259,6 +3293,18 @@ static bool sync_mods(int stack, bool vanilla, bool undo_all, wstr& err, wstr& n
     if (kept_reshade) reshade = true;
     if (d5 >= 0 && kept[d5]) dlss5 = true;
     sync_profile(st, reshade ? wstr(STACKS[stack].id) : wstr(), dlss5, d5, notes);
+    // Originals whose place is free go back: every one on Uninstall, otherwise those no mod needs any more (also after
+    // a run that stopped half way). ReShade's own settings wait while a ReShade of Materia's is in the game.
+    if (undo_all || !vanilla)
+        for (size_t b = 0; b < st.backups.size(); ++b) {
+            const wstr& d = st.backups[b].dest;
+            bool needed = find_owned(st, d) >= 0 || (!st.profile.empty() && matches(d.substr(2), RESHADE_PROFILE));
+            for (const Want& x : w) if (ieq(x.dest, d)) needed = true;
+            wstr p = dest_path(d);
+            if (needed || exists(p) || !move_file(state_dir() + st.backups[b].saved, p)) continue;
+            mlog(L"put back " + d);
+            st.backups.erase(st.backups.begin() + b); --b; ++restored;
+        }
     int apso = mod_index(L"AsyncPSO");
     for (const Want& x : w) if (x.mod == apso) {                     // its ReShade would offer official builds (no async)
         wstr ini = g_game + L"ReShade.ini"; str d;
@@ -3425,7 +3471,7 @@ static bool uninstall_all(wstr& msg) {
     int n = 0; wstr failed;
     for (const wstr& f : list_dir(g_game, L"*", true))
         if (matches(f, APP_FILES)) remove_entry(g_game + f, n, failed);
-    for (const wchar_t* sub : { L"installed.txt", L"materia.log", L"reshade", L"keep", L"gen" }) remove_entry(state_dir() + sub, n, failed);
+    for (const wchar_t* sub : { L"installed.txt", L"installed.txt.tmp", L"materia.log", L"reshade", L"keep", L"gen" }) remove_entry(state_dir() + sub, n, failed);
     remove_empty_tree(state_dir());                                      // set-aside, old and unreturned originals stay
     if (!update_engine_ini({}, err)) failed += L"\n" + err;
     remove_entry(g_docs_cfg + L"Engine.ini.ff7r-backup", n, failed);
@@ -3622,7 +3668,11 @@ static bool ask_unverified(HWND owner, const Held& h) {
 static void review_held(HWND owner) {
     wstr notes; std::vector<Held> held;
     wanted(g_stack, false, notes, nullptr, &held);
-    for (const Held& h : held) if (ask_unverified(owner, h)) trust_files(h);   // exactly the files shown
+    for (const Held& h : held) {
+        bool yes = ask_unverified(owner, h);
+        if (g_scans) g_scans->clear();                                    // the question was open for a while: scan again
+        if (yes) trust_files(h);                                          // exactly the files shown
+    }
 }
 static bool mod_install(HWND owner, int m, wstr& msg) {
     const ModDef& d = MODS[m];
@@ -4000,9 +4050,13 @@ static bool do_apply(bool launch) {
         if (r == IDYES && !move_file(g_game + L"xinput1_3.dll", unique_path(state_dir() + L"set-aside\\xinput1_3.dll")))
             td_message_box(g_main, L"Could not move xinput1_3.dll.", APP_TITLE, MB_ICONWARNING);
     }
-    if (!game_running()) review_held(g_main);                             // (running: Apply stops with "Close the game first.")
     wstr summary;
-    bool ok = apply_all(summary);
+    bool ok;
+    {
+        ScanOnce once;                                                    // ends before the result is shown
+        if (!game_running()) review_held(g_main);                         // (running: Apply stops with "Close the game first.")
+        ok = apply_all(summary);
+    }
     if (ok) mirror_settings();
     refresh_info();
     wstr head = fmt(L"Saved for %ls.", STACKS[g_stack].label);
@@ -4807,6 +4861,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
                 cli_log(L"save-preset: " + (ok ? wstr(L"OK") : L"FAILED: " + e));
                 if (!ok) rc = 1;
             }
+            ScanOnce once;
             review_held(nullptr);
             wstr summary; bool ok = apply_all(summary);
             cli_log(fmt(L"result: %ls", ok ? L"OK" : L"FAILED"));
