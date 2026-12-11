@@ -6,11 +6,13 @@
 #   bash build.sh [outdir] test  build, then run the offline tests under Wine. Needs wine64 and a copy of the
 #                                game's ff7remake_.exe at outdir/ff7remake_.exe (never shipped; copy it from your install)
 #   GAME_EXE=stub bash build.sh [outdir] test   without the game (public CI): a stand-in exe with the Steam build's
-#                                stamp; the loader's signature tests (ff7r_test.exe, golden G10) need the real exe
-#                                and are reported as NOT RUN
+#                                stamp; the loader's checks against the game's own code (ff7r_test.exe with the exe,
+#                                golden G10) need the real exe and are reported as NOT RUN
 #
-# Tests: ff7r_test.exe maps the game exe as an image (no game code runs) and checks every signature, patch and the
-# pure logic (payload parsing, stack choice, KeepIniResolution rule, CCD selection). tests/configurator_tests.sh drives
+# Tests: ff7r_test.exe first lays out a stand-in game image from the loader's signature table and runs the scanner,
+# its checks and simulated game updates on it (moved code, changed prologues, missing functions, safe mode), then the
+# pure logic (payload parsing, stack choice, KeepIniResolution rule, CCD selection). Given the game exe, it also maps
+# it as an image (no game code runs) and checks every signature, fallback and patch. tests/configurator_tests.sh drives
 # Materia.exe (--apply, --mod-install, --restore-vanilla, --uninstall...) through scenario checks in a fake game folder.
 # tests/golden_tests.sh checks the golden paths against exact results in tests/golden/.
 # tests/ui_tests.sh drives the real window from tests/ui/materia_ui_test.exe on Xvfb at 100% and 300% (needs Xvfb and
@@ -32,7 +34,7 @@ MH=("$OUT/obj/buffer.o" "$OUT/obj/hook.o" "$OUT/obj/trampoline.o" "$OUT/obj/hde6
 # FF7R Loader: version.dll proxy that forwards the 17 real exports and loads the features into the game
 $CXX -O2 -Wall -Wextra -Wno-unused-parameter -shared -s -static -static-libgcc -static-libstdc++ \
     -o "$OUT/version.dll" "$SRC/ff7r_loader.cpp" "${MH[@]}" "$SRC/version.def" -luser32 -ldxguid
-# Offline test harness: ff7r_test.exe <path to ff7remake_.exe>  ->  ff7r_loader_test.log next to it
+# Offline test harness: ff7r_test.exe [path to ff7remake_.exe]  ->  ff7r_loader_test.log next to it
 $CXX -O2 -Wall -Wextra -Wno-unused-parameter -DFF7R_TEST -municode -static -static-libgcc -static-libstdc++ \
     -o "$OUT/ff7r_test.exe" "$SRC/ff7r_loader.cpp" "${MH[@]}" -luser32 -ldxguid
 
@@ -71,11 +73,14 @@ if [ "${2:-}" = "test" ]; then
     export WINEDEBUG=-all
     WINE="${WINE:-wine64}"; export WINE                # set WINE=/usr/lib/wine/wine64 if wine64 is not on PATH
     WOUT="$("$WINE" winepath -w "$OUT" | tr -d '\r')"
-    if [ -f "$OUT/stub-game" ]; then rm -f "$OUT/ff7r_loader_test.log"; echo "NOT RUN: loader signature tests (need the game's ff7remake_.exe)"
-    else
-        ( cd "$OUT" && "$WINE" ff7r_test.exe "$WOUT\\ff7remake_.exe" )
-        grep -q "TEST RESULT: 0 failure" "$OUT/ff7r_loader_test.log" || { echo "loader tests FAILED, see $OUT/ff7r_loader_test.log"; exit 1; }
+    rm -f "$OUT/ff7r_loader_test.log"
+    if [ -f "$OUT/stub-game" ]; then
+        ( cd "$OUT" && "$WINE" ff7r_test.exe ) || true
+        echo "NOT RUN: loader checks against the game's own code (need the game's ff7remake_.exe)"
+    else ( cd "$OUT" && "$WINE" ff7r_test.exe "$WOUT\\ff7remake_.exe" ) || true
     fi
+    echo "LOADER TESTS: $(grep -c ' PASS ' "$OUT/ff7r_loader_test.log") passed, $(grep -c ' FAIL ' "$OUT/ff7r_loader_test.log") failed"
+    grep -q "TEST RESULT: 0 failure" "$OUT/ff7r_loader_test.log" || { grep ' FAIL ' "$OUT/ff7r_loader_test.log"; echo "loader tests FAILED, see $OUT/ff7r_loader_test.log"; exit 1; }
     $CXX -O2 -Wall -municode -static -static-libgcc -static-libstdc++ -s -o "$OUT/materia_ui_test.exe" "$SRC/tests/ui/materia_ui_test.cpp" -luser32 -lgdi32
     bash "$SRC/tests/configurator_tests.sh" "$OUT" && CT=0 || CT=$?   # run every suite, then fail
     bash "$SRC/tests/golden_tests.sh" "$OUT" && GT=0 || GT=$?

@@ -70,7 +70,7 @@
 #include <cstdlib>
 
 #ifndef APP_VERSION                                // one place for the version (tests build a newer one with -D)
-#define APP_VERSION L"4.12.2"
+#define APP_VERSION L"4.13.0"
 #endif
 #define APP_TITLE   L"Materia " APP_VERSION
 
@@ -390,7 +390,7 @@ static void detect_store() {
     g_sys.tds = pe_timestamp(g_game + L"ff7remake_.exe");
     if (g_sys.tds == 0x698BA49C)      g_sys.build = L"Steam build of 10 Feb 2026";
     else if (g_sys.tds == 0x698C80FE) g_sys.build = L"Epic build of 11 Feb 2026";
-    else if (g_sys.tds)               g_sys.build = fmt(L"build 0x%08X (not one of the tested builds; the loader's signature scan decides)", g_sys.tds);
+    else if (g_sys.tds)               g_sys.build = fmt(L"build 0x%08X (not a tested build: the loader leaves off what it can't match)", g_sys.tds);
     else                              g_sys.build = L"ff7remake_.exe not found";
     g_sys.loader = installed_loader();
 }
@@ -969,7 +969,11 @@ static const char* LOADER_INI_TEMPLATE =     // same text as release\ff7r_loader
     "; Seconds the exit fix waits after the game window closed (1-60)\r\n"
     "ExitGuardSeconds=3\r\n"
     "; Seconds after startup during which settings are re-applied if the game overwrites them (0-600)\r\n"
-    "ReassertSeconds=20\r\n";
+    "ReassertSeconds=20\r\n"
+    "; Experimental, for a game version Materia does not know: 1 lets backup patterns stand in for game code that moved\r\n"
+    "Fallbacks=0\r\n"
+    "; On such a game version: after a start the game did not survive, the next one runs without the loader's game features\r\n"
+    "SafeMode=1\r\n";
 
 static wstr fov_key(int k) {
     if (g_key[k]) {
@@ -1405,6 +1409,10 @@ static int set_game_options(wstr& notes) {
     return done;
 }
 // ---------------------------------------------------------------- apply
+// The loader's safe-mode note after a game update (ff7r_loader.cpp, patch guard): next to its log.
+static std::vector<wstr> loader_state_files() {
+    return { g_game + L"ff7r_loader.state", with_slash(known_folder(FOLDERID_LocalAppData)) + L"FF7R Loader\\ff7r_loader.state" };
+}
 static bool sync_mods(int stack, bool vanilla, bool undo_all, wstr& err, wstr& notes);
 static void mode_notes(wstr& notes);
 static void luma_settings(wstr& notes);
@@ -1439,6 +1447,9 @@ static bool apply_all(wstr& summary) {
     else if (g_sys.loader == L"other") notes += L" The xinput1_3.dll in the game folder is another mod's, not FF7R Loader.";
     if (ffviihook_present()) notes += L" FFVIIHook (xinput1_3.dll) is still in the game folder: remove it, FF7R Loader replaces it.";
     if (is_file(g_game + L"dwmapi.dll") || is_dir(g_game + L"ue4ss")) notes += L" UE4SS (dwmapi.dll, ue4ss folder) is not needed with FF7R Loader.";
+    bool retry = false;                                                  // safe mode after a game update: Apply is "try again"
+    for (const wstr& f : loader_state_files()) { str st; if (read_file(f, st) && st.find("phase=ok") == str::npos) retry = DeleteFileW(f.c_str()) || retry; }
+    if (retry) notes += L" The loader tries its features again at the next game start.";
     summary = fmt(L"Saved for %ls.", STACKS[g_stack].label) + notes;
     return true;
 }
@@ -1639,6 +1650,28 @@ static bool loader_missed() {
     if (!GetFileAttributesExW(log_path().c_str(), GetFileExInfoStandard, &fa)) return true;
     return (((unsigned long long)fa.ftLastWriteTime.dwHighDateTime << 32) | fa.ftLastWriteTime.dwLowDateTime) < t;
 }
+// What the last game start says about a game version Materia does not know ("" = nothing to tell). Read from the
+// loader's "summary:" line; a log from another game build or loader than the ones in the game folder now is out of date.
+static wstr loader_note() {
+    str raw;
+    if (!read_file(log_path(), raw)) return L"";
+    size_t sp = raw.rfind("summary: build="), hp = raw.find("FF7R Loader v"), tp = raw.find("TimeDateStamp 0x");
+    if (sp == str::npos || hp == str::npos || tp == str::npos) return L"";
+    if (strtoul(raw.c_str() + tp + 16, nullptr, 16) != g_sys.tds) return L"";
+    size_t ve = hp + 13; while (ve < raw.size() && (isdigit((unsigned char)raw[ve]) || raw[ve] == '.')) ++ve;
+    if (widen(raw.substr(hp + 13, ve - hp - 13)) != installed_loader()) return L"";
+    str sum = raw.substr(sp, raw.find('\n', sp) - sp);
+    auto num = [&](const char* key) { size_t p = sum.find(key); return p == str::npos ? 0 : atoi(sum.c_str() + p + strlen(key)); };
+    if (num(" safe=")) {
+        bool kept = false; for (const wstr& f : loader_state_files()) kept = kept || is_file(f);
+        return kept ? L"The game failed to start with the loader (game update?), so the loader's features are off. Check for updates (Tools) or Apply to retry."
+                    : L"";
+    }
+    int off = num(" off=");
+    if (sum.find("build=unlisted") == str::npos || off <= 0) return L"";
+    return fmt(L"Materia doesn't know this game version (game update?): %d loader feature%ls off. Check for updates (Tools)%ls", off,
+               off == 1 ? L" is" : L"s are", num(" held=") ? L", or try After a game update (Fixes)." : L".");
+}
 // Steam's own launch options for the game ("" = none): userdata\<id>\config\localconfig.vdf, newest account first.
 static wstr steam_launch_options() {
     wchar_t sp[MAX_PATH] = L""; DWORD sz = sizeof(sp);
@@ -1711,7 +1744,8 @@ static wstr log_report() {
     wstr out = fmt(L"Last game start: %04d-%02d-%02d %02d:%02d\r\n", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute);
     static const char* keys[] = { "FF7R Loader v", "stack:", "mods:", "cpu:", "DevConsole ..", "ConsoleBlocksInput ..", "LooseFiles (",
                                   "KeepIniResolution ..", "MaxFPSIniPriority ..", "ExclusiveFullscreen ..", "console manager", "cvars:",
-                                  "WARNING", "note:", "FATAL", "MISMATCH", "[miss]", "exit-guard", "KeepIniResolution: kept", "dev console:", nullptr };
+                                  "FOV ....", "WARNING", "note:", "FATAL", "MISMATCH", "[miss]", "exit-guard", "KeepIniResolution: kept", "dev console:",
+                                  "SAFE MODE", "patch guard", "summary:", nullptr };
     int shown = 0;
     for (size_t pos = 0; pos < raw.size() && shown < 80;) {
         size_t e = raw.find('\n', pos); if (e == str::npos) e = raw.size();
@@ -4678,6 +4712,7 @@ static void build_ui(int initial_tab) {
     select_page(initial_tab);
     if (loader_missed() && g_startup_note.empty())
         g_startup_note = L"At the last launch the game didn't load FF7R Loader (no new log), so DX11 and the settings didn't apply. Tools: Copy report.";
+    if (g_startup_note.empty()) g_startup_note = loader_note();
     if (!g_startup_note.empty()) set_status(g_startup_note);
     else set_status(!ini_get(L"Configurator", L"Version", L"").empty() ? L"Loaded your saved choices."
                                                                        : L"First run: Recommended settings selected. Press Apply.");
@@ -4891,7 +4926,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         }
         if (status) { cli_log(mods_text()); wstr why; const wchar_t* f = launch_flag(why);
                       cli_log(L"launch flag: " + wstr(*f ? f : L"none") + L" (" + why + L")");
-                      cli_log(L"steam options: " + steam_launch_options()); }
+                      cli_log(L"steam options: " + steam_launch_options());
+                      wstr ln = loader_note(); cli_log(L"loader note: " + (ln.empty() ? wstr(L"none") : ln)); }
         if (!upd_note.empty()) cli_log(L"updated: " + upd_note);
         if (!copy_arg.empty()) cli_log(L"settings copy: " + (copy_dir().empty() ? wstr(L"none") : copy_dir()));
         if (!restore_from.empty()) cli_log(L"restored from: " + restore_from);

@@ -383,6 +383,11 @@ static const Opt OPTS[] = {
       T_LOADER, M_ALL, { 0, 0 }, {
         { L"On", "Features.CVarPayload=1\n" },
         { L"Off", "Features.CVarPayload=0\n" } } },
+    { L"Fallbacks", P_FIXES, L"After a game update",
+      L"Experimental. Until Materia is updated, backup patterns can find game code that a game update moved.",
+      T_LOADER, M_ALL, { 0, 0 }, {
+        { L"Exact matches only", "Advanced.Fallbacks=0\n" },
+        { L"Backup patterns (experimental)", "Advanced.Fallbacks=1\n" } } },
 };
 static const int OPT_COUNT = (int)(sizeof(OPTS) / sizeof(OPTS[0]));
 static_assert(sizeof(OPTS) / sizeof(OPTS[0]) <= 64, "raise the per-option arrays");

@@ -13,12 +13,12 @@ sig CameraGetView          found  RVA 0x2DC9770
 sig CineCameraGetView      found  RVA 0x29A11A0
 sig ConsoleState           found  RVA 0x334A670
 sig FindCVarCallSite       8 matching site(s)
-sig GEngine                found  RVA 0x13B068A
+sig GEngine                found  RVA 0x5831188
 sig InputA                 found  RVA 0x1436720
 sig InputB                 found  RVA 0x1438280
 sig MaxFPSPriority         found  RVA 0x331A4FB
 sig PakFileExists          found  RVA 0x3828030
-sig SetResCVar             found  RVA 0x16BECED
+sig SetResCVar             found  RVA 0x59CD3D8
 sig StaticConstructObject  found  RVA 0x1EBAD30
 sig ViewportInit           found  RVA 0x2F68140
-sig WindowModeStr          found  RVA 0x16BED00
+sig WindowModeStr          found  RVA 0x43D2544

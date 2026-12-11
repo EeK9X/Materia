@@ -1,4 +1,4 @@
-Materia 4.12.2  -  FINAL FANTASY VII REMAKE INTERGRADE (Steam and Epic)
+Materia 4.13.0  -  FINAL FANTASY VII REMAKE INTERGRADE (Steam and Epic)
 
 Settings, presets and a mod manager, with FF7R Loader (replaces FFVIIHook; goes into the game as xinput1_3.dll). Two setups:
 
@@ -125,6 +125,10 @@ TROUBLESHOOTING
 - DLSS 5 does nothing: DLSS-NR installed? OptiScaler: Insert, Neural Rendering on. Add-on: F6. RenoDX: tick Neural Rendering.
 - Settings change nothing: Apply again (Materia replaces FFVIIHook and old version.dll copies), then run the
   anti-placebo test. No ff7r_loader.log after a start = the loader did not run.
+- After a game update: the loader checks every place it changes in the game and leaves off any feature it can't
+  match safely; Materia tells you at its next start. If the game then fails to start, the start after that runs
+  without the loader's features (safe mode) until you update Materia or press Apply. Experimental, Fixes page,
+  After a game update: backup patterns can bring features back before Materia is updated.
 - What Materia changed: materia\materia.log in the game folder. Replaced files: materia\backup.
 - Asking for help: Tools, Copy report, paste it.
 
