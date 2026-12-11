@@ -40,7 +40,7 @@ on first start or with Setup, DLSS folder. DLSS updates then come from there.
                       (HDR only; DLAA, FG and DLSS 5 build: RenoDX Discord)
   Luma                github.com/Filoppi/Luma-Framework/releases, FF7 Remake zip     Mods\Luma
   OptiScaler          github.com/wilsjo2/OptiScaler-DLSSNR-PreSR-Multipass/releases  Mods\OptiScaler
-                      (or Nexus 2255, "DLSS5 NR And FG")
+                      (OptiScaler-NR-<version>.zip; its nvfp4 folder is optional)
   DLSS-NR (DLSS 5)    github.com/RankFTW/rhi-repo/releases, newest dlssnr release   Mods\DLSS-NR
   DLSS updates        github.com/NVIDIA/DLSS/releases (or any NVIDIA-signed copy)   Mods\DLSS
   DLSS 5 add-on       nexusmods.com/finalfantasy7remake/mods/2231, main file        Mods\DLSS5

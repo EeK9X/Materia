@@ -164,6 +164,18 @@ check "T7c removed: ReShade back as dxgi.dll" '[ -f $G/dxgi.dll -a ! -e $G/ReSha
 check "T7c RenoDX add-on back" '[ -f $G/renodx-dlss5.addon64 ]'
 run --mod-remove DLSS-NR --stack DX11
 
+echo "== T7f OptiScaler 0.10 layout: OptiScaler.dll becomes the dxgi.dll proxy, DLSS 5 (NR) turned on"
+rm -rf $MD/OptiScaler/*; O=$MD/OptiScaler/OptiScaler-NR-v0.10.3.3; mkdir -p $O/OptiScaler/D3D12_OptiScaler
+printf OPTI10 > $O/OptiScaler.dll; printf XESS > $O/OptiScaler/libxess.dll; printf D3D > $O/OptiScaler/D3D12_OptiScaler/D3D12Core.dll; printf '' > "$O/!! EXTRACT ALL FILES TO GAME FOLDER !!"; printf "@echo off" > $O/setup_windows.bat
+printf '[DlssNr]\r\nEnabled=auto\r\nRunBeforeSR=auto\r\n\r\n[Upscalers]\r\nDx11Upscaler=auto\r\n' > $O/OptiScaler.ini
+run --mod-install DLSS-NR --allow-unverified --stack DX11
+run --mod-install OptiScaler --allow-unverified --stack DX11
+check "T7f OptiScaler.dll installed as dxgi.dll" '[ "$(cat $G/dxgi.dll)" = OPTI10 -a "$(owned dxgi.dll)" = OptiScaler -a ! -e $G/OptiScaler.dll -a -f $G/OptiScaler/D3D12_OptiScaler/D3D12Core.dll ]'
+check "T7f ini: DLSS 5 (NR) on, before upscaling" 'tr -d "\r" < $G/OptiScaler.ini | awk "/^\\[/{p=0} /^\\[DlssNr\\]/{p=1} p" > $T/nr.txt && grep -qx "Enabled = true" $T/nr.txt && grep -qx "RunBeforeSR = true" $T/nr.txt && tr -d "\r" < $G/OptiScaler.ini | grep -qx "Dx11Upscaler = dlss_12"'
+run --mod-remove OptiScaler --stack DX11
+run --mod-remove DLSS-NR --stack DX11
+check "T7f removed" '[ ! -e $G/OptiScaler.ini -a ! -e $G/OptiScaler ] && [ "$(cat $G/dxgi.dll)" != OPTI10 ]'
+
 echo "== T7d DLSS SDK: release nvngx_dlss.dll wins over Luma's, dev build skipped"
 mkdir -p $MD/DLSS/DLSS-310.9/lib/Windows_x86_64/rel $MD/DLSS/DLSS-310.9/lib/Windows_x86_64/dev
 printf NEWDLSS > $MD/DLSS/DLSS-310.9/lib/Windows_x86_64/rel/nvngx_dlss.dll; printf DEVDLSS > $MD/DLSS/DLSS-310.9/lib/Windows_x86_64/dev/nvngx_dlss.dll

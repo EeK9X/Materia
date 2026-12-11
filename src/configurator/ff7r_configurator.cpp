@@ -2427,7 +2427,7 @@ static const ModDef MODS[] = {
       L"https://github.com/NVIDIA/DLSS/releases", L"the SDK zip (Materia takes lib\\Windows_x86_64\\rel: SR, FG; NR from Mods\\DLSS-NR)",
       L"nvngx_dlss.dll|nvngx_dlssg.dll|nvngx_dlssnr.dll", L"nvngx_dlss.dll;nvngx_dlssg.dll;nvngx_dlssnr.dll" },
     { L"OptiScaler", L"OptiScaler (DLSS 5)", L"DLSS 5 and Frame Generation on Luma's DLSS", M_DX11 | M_DX12, K_FILES, false,
-      L"https://github.com/wilsjo2/OptiScaler-DLSSNR-PreSR-Multipass/releases/latest", L"the release zip (not the source code), or Nexus 2255",
+      L"https://github.com/wilsjo2/OptiScaler-DLSSNR-PreSR-Multipass/releases/latest", L"OptiScaler-NR-<version>.zip (the standard one)",
       L"OptiScaler.ini;OptiScaler.dll|dxgi.dll", L"OptiScaler.dll;dxgi.dll;OptiScaler.ini;OptiScaler\\*;libxess*.dll;amd_fidelityfx*.dll;D3D12_Optiscaler\\*;fakenvapi*;nvapi64.dll" },
     { L"ReShade", L"ReShade (newer copy)", L"Optional: Luma and DLSS 5 include it", M_DX11 | M_DX12, K_FILES, false,
       L"https://reshade.me", L"the setup with full add-on support; open it with 7-Zip and take ReShade64.dll",
@@ -2465,6 +2465,8 @@ static const Known KNOWN[] = {
     { L"Luma", L"amd_fidelityfx_upscaler_dx12.dll", "aad4fccccb29084a655f9a4f9f613bd22c8c03fb4a0f8840148cc6543b4ccace", L"AMD FSR 4.1.2" },
     { L"Luma", L"libxess.dll", "251659dd84a3e84de67c886a4186e01f3eca49b00641906fe38bb6b807e5d5b7", L"Intel" },
     { L"Luma", L"libxess_dx11.dll", "c7cfe86f0c9d94e4fb3696d3cd5035e2bbb6a8b1b0572f8b7395a4cdfd0c625e", L"Intel" },
+    // Luma latest-840 (GitHub, 2026-11-16): new add-on; other DLLs as latest-780, DLSS 310.9.16 NVIDIA-signed
+    { L"Luma", L"Luma-Final Fantasy VII Remake.addon", "5856434465227316c98f7cab68acb11f4df3dd9b3b85426f14b92d77e8379c05", L"GitHub 2026-11-16" },
     { L"DLSS5", L"dxgi.dll", "0cee63f9c9f13f3ac909c5b4903f4dbb4b719a7ab3b4f13b0deaf83c814b94f7", L"ReShade 6.8.0.2155" },
     { L"DLSS5", L"renodx-dlss5.addon64", "d5adf82eb44b065f4c590ac91fe824bab07afea0eb9f994bde936710c8593952", L"Nexus 2231" },
     { L"DLSS5", L"dlss5-feed.addon64", "e5a90bebdee0cee92ae59648a2bf2fef68410562aa2bd2a6bdb0b116aebe48f5", L"0.14" },
@@ -2477,6 +2479,10 @@ static const Known KNOWN[] = {
     { L"OptiScaler", L"OptiScaler\\libxess_fg.dll", "ec5e0c65e075570c6ede72618bb666d0be0c2e10b2ea9762c0fe8cb8e375ab27", L"Intel" },
     { L"OptiScaler", L"OptiScaler\\libxell.dll", "d2030dcd694fda8f2ec7e044b13e6db8f0b56d4ba9113a5efad334e3f3ded8c7", L"Intel" },
     { L"OptiScaler", L"OptiScaler\\D3D12_OptiScaler\\D3D12Core.dll", "07d286c306f8117321422affd9e6388c12d0fb4be1c7fc689d9e899324feeb24", L"Microsoft" },
+    // OptiScaler-NR 0.10.3.3 (GitHub release, 2026-12-08): OptiScaler.dll (installed as dxgi.dll), no NR helper DLL
+    { L"OptiScaler", L"OptiScaler.dll", "1996027464559ea06b2428a4b4608f6ed1ea8f1d81a2e13dcdebe3c55c8b1239", L"0.10.3.3" },
+    { L"OptiScaler", L"OptiScaler\\amd_fidelityfx_loader_dx12.dll", "e2191d3c0828be45eb8affd4e3ec0378f2293adc345b772a7170edcf3b021ecb", L"AMD" },
+    { L"OptiScaler", L"OptiScaler\\amd_fidelityfx_upscaler_dx12.dll", "aad4fccccb29084a655f9a4f9f613bd22c8c03fb4a0f8840148cc6543b4ccace", L"AMD FSR 4.1.2" },
 };
 static const wchar_t* const PROGRAM_EXT[] = { L"*.exe", L"*.bat", L"*.cmd", L"*.ps1", L"*.vbs", L"*.js", L"*.msi", L"*.scr", L"*.com",
                                               L"*.reg", L"*.lnk", L"*.hta", L"*.jar", nullptr };
@@ -2980,6 +2986,8 @@ static wstr optiscaler_ini(const wstr& src, bool reshade, int preset) {
         ini_text_set(t, "XeFG", "InterpolationCount", std::to_string(fg).c_str());
     }
     ini_text_set(t, "Upscalers", "Dx12Upscaler", "dlss");
+    ini_text_set(t, "DlssNr", "Enabled", "true");                         // DLSS 5: OptiScaler 0.10+ ships it off
+    ini_text_set(t, "DlssNr", "RunBeforeSR", "true");                     // the model sees the frame before DLSS upscales it
     ini_text_set(t, "Hotfix", "CheckForUpdate", "false");                  // no update checks, like Materia
     if (reshade) ini_text_set(t, "Plugins", "LoadReShade", "true");
     wstr out = state_dir() + L"gen\\OptiScaler.ini";
