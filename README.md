@@ -17,8 +17,7 @@ replaces FFVIIHook.
 
 1. Download `Materia-<version>-portable.zip` from [Releases](../../releases).
 2. Unzip it to a folder of your own, for example `D:\Materia`. Don't use the game folder.
-3. Run `Materia.exe`. It finds the game. If Windows says "Windows protected your PC", click More info, then Run anyway
-   (the files aren't code-signed).
+3. Run `Materia.exe`. It finds the game. If Windows warns you, see First run on Windows below.
 
 The full guide is `Materia README.txt` in the zip ([docs/Materia README.txt](docs/Materia%20README.txt)).
 
@@ -29,6 +28,14 @@ repo's `builds` branch, checks its SHA-256 and keeps your settings.
 **Uninstall:** Tools, Uninstall all. It undoes every change and you choose whether to keep your settings.
 **Admin rights:** only when the game is in a protected folder such as Program Files, because Materia has to write
 there.
+
+## First run on Windows
+
+Materia isn't code-signed yet, so Windows may warn you the first time you run it.
+
+- **"Windows protected your PC"** (Microsoft Defender SmartScreen): click **More info**, then **Run anyway**.
+- **Smart App Control** (Windows 11): when it's on, Windows blocks apps that aren't signed. There's no Run anyway button and no way to allow a single app, so Materia can't run on a PC with Smart App Control on.
+- **Administrator prompt** (games in a protected folder): it shows "Publisher: Unknown". That's expected for an app that isn't signed.
 
 ## Build from source
 
