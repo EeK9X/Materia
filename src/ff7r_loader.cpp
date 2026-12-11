@@ -1586,7 +1586,7 @@ static void report_mods() {
     if (g_mods.luma && !g_mods.dxgi) logln("WARNING: Luma add-on found but no dxgi.dll (ReShade); Luma will not load");
     if (g_mods.luma && g_mods.renodx) logln("WARNING: Luma and RenoDX are both present. Both replace the HDR output; keep one.");
     if (g_mods.dlss5 && !g_mods.luma)   logln("WARNING: DLSS 5 add-on found but no Luma; it works on top of Luma's DLSS (DX11)");
-    if (g_mods.dlss5 && !g_mods.dlssnr) logln("WARNING: DLSS 5 add-on found but no nvngx_dlssnr.dll; copy the DLSS 310.8 files");
+    if (g_mods.dlss5 && !g_mods.dlssnr) logln("WARNING: DLSS 5 add-on found but no nvngx_dlssnr.dll; put it in Materia's Mods\\DLSS-NR folder and press Install");
     if (g_mods.renodx) logln("RenoDX: Streamline %s, nvngx_dlssnr.dll %s (needed for its DLAA / Frame Generation / Neural Rendering)",
                              g_mods.streamline ? "yes" : "NO", g_mods.dlssnr ? "yes" : "NO");
     if (g_mods.scskiller && g_mods.scs_chain) logln("note: SCSKiller's recorder runs alongside d3d12.scskiller-next.dll (the d3d12.dll mod it renamed)");
@@ -1602,9 +1602,9 @@ static void apply_stack() {
     logln("stack: %s (%s) -> %s", g_stack == STACK_DX12 ? "DX12" : "DX11", g_stack_why,
           ok ? "launch flag forced" : "IAT patch FAILED, set the flag in the launcher instead");
     if (g_stack == STACK_DX12 && g_mods.luma)
-        logln("WARNING: Luma only works in DX11 but the stack is DX12. Switch stacks in FF7R Configurator.");
+        logln("WARNING: Luma only works in DX11 but the stack is DX12. Switch the graphics mode in Materia.");
     if (g_stack == STACK_DX12 && g_mods.dlss5)
-        logln("WARNING: the DLSS 5 add-on needs Luma (DX11) but the stack is DX12. Switch stacks in FF7R Configurator.");
+        logln("WARNING: the DLSS 5 add-on needs Luma (DX11) but the stack is DX12. Switch the graphics mode in Materia.");
     if (g_stack == STACK_DX11 && g_mods.d3d12)
         logln(g_mods.scskiller ? "note: SCSKiller's recorder (d3d12.dll) records DX12 sessions only; in DX11 it does nothing."
                                : "note: d3d12.dll (Async Shader Compile) has no effect in DX11.");

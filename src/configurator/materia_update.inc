@@ -3,7 +3,7 @@
 // Nothing here runs on its own: only About > Check for updates (or the Tools link) starts a check.
 // Channel: the `builds` branch of APP_REPO holds latest.json {"version","notes","zip","sha256"} and the newest
 // Materia-<version>-portable.zip. Both are read through the GitHub contents API (raw media type, no sign-in: the
-// repo is public); redirects to GitHub's CDN are followed.
+// repo is public); redirects to GitHub's CDN are followed, never from https to http.
 //
 // Install: download into Data\update\, verify SHA-256, unpack into Data\update\new\, back up settings to
 // Data\settings.pre-update.*, rename Materia.exe to Materia.old.exe (and keep each other replaced file in
@@ -155,7 +155,9 @@ static HttpResult http_get(wstr url, size_t limit) {
             w->CloseHandle(q); w->CloseHandle(c);
             if (!have) { r.net = NET_HTTP; r.status = st; break; }
             wstr next = loc;
-            if (next.compare(0, 1, L"/") == 0) next = (https ? L"https://" : L"http://") + wstr(host) + (u.nPort != (https ? 443 : 80) ? fmt(L":%u", u.nPort) : wstr()) + next;
+            if (https && _wcsnicmp(next.c_str(), L"http:", 5) == 0) { r.net = NET_OK; r.status = st; break; }   // never from https down to http: reported as that answer
+            if (next.compare(0, 2, L"//") == 0) next = (https ? L"https:" : L"http:") + next;               // another host, same scheme
+            else if (next.compare(0, 1, L"/") == 0) next = (https ? L"https://" : L"http://") + wstr(host) + (u.nPort != (https ? 443 : 80) ? fmt(L":%u", u.nPort) : wstr()) + next;
             url = next;
             continue;
         }
@@ -195,7 +197,9 @@ static UpdInfo update_check() {
     if (u.zip.empty() || u.zip.find_first_of(L"\\/:") != wstr::npos || u.zip.find(L"..") != wstr::npos || !wild(L"*.zip", u.zip.c_str())) {
         u.err = L"This release has no portable zip."; return u;
     }
-    if (!u.sha.empty() && (u.sha.size() != 64 || u.sha.find_first_not_of("0123456789abcdef") != str::npos)) { u.err = L"The update's checksum is unreadable."; return u; }
+    if (u.sha.size() != 64 || u.sha.find_first_not_of("0123456789abcdef") != str::npos) {   // no checksum, no install
+        u.err = u.sha.empty() ? L"This release has no checksum, so Materia won't install it." : L"The update's checksum is unreadable."; return u;
+    }
     u.result = UPD_NEWER;
     return u;
 }
@@ -388,7 +392,7 @@ static bool update_download(const UpdInfo& u, Staged& st, wstr& err) {
     if (h.net != NET_OK) { err = L"The download failed. Check your internet connection."; return false; }
     if (h.status == 404) { err = L"This release has no portable zip."; return false; }
     if (h.status != 200) { err = fmt(L"The download failed (GitHub answered %lu).", h.status); return false; }
-    if (!u.sha.empty() && sha256_hex(h.body) != u.sha) { err = L"The download doesn't match its checksum. Nothing was changed."; return false; }
+    if (sha256_hex(h.body) != u.sha) { err = L"The download doesn't match its checksum. Nothing was changed."; return false; }
     delete_tree(update_dir().substr(0, update_dir().size() - 1));
     if (!mkdirs(update_dir())) { err = L"Materia's folder is read-only, so it can't update itself here. Move Materia to a folder you can write to."; return false; }
     if (!write_file(update_dir() + u.zip, h.body)) { err = L"Could not save the download in " + update_dir() + L"."; return false; }
@@ -536,7 +540,6 @@ static void on_update_msg(HWND h, UpdMsg* m) {
         } else {
             set_status(L"Materia " + u.version + L" is available.");
             wstr body = L"You have " APP_VERSION L"." + (u.notes.empty() ? wstr() : L"\r\n\r\n" + u.notes);
-            if (u.sha.empty()) body += L"\r\n\r\nThis release has no checksum to verify.";
             TASKDIALOG_BUTTON b[] = { { 310, L"Install update" }, { 311, L"Not now" } };
             wstr title = L"Materia " + u.version + L" is available.";
             if (task_dialog(h, title.c_str(), body, b, 2, 0, TD_INFORMATION_ICON, 310) == 310) {

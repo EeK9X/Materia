@@ -614,10 +614,17 @@ latest $U $OLD Materia-$OLD-portable.zip ""
 run --check-update --update-base $B1
 check "T26 older version ($OLD): up to date" 'grep -q "^update: up to date" $T/cli.log'
 NEW=$VMAJ.$((VMIN + 1)).0
-latest $U $NEW Materia-$NEW-portable.zip ""
+latest $U $NEW Materia-$NEW-portable.zip $SHA
 run --check-update --update-base $B1
 check "T26 $NEW is newer than $V" 'grep -q "^update: available $NEW" $T/cli.log'
-latest $U 9.9.9 "" ""
+latest $U $NEW Materia-$NEW-portable.zip ""
+run --check-update --update-base $B1
+check "T26 a release without a checksum is not offered" '[ $RC -ne 0 ] && grep -q "has no checksum" $T/cli.log && ! grep -q "^update: available" $T/cli.log'
+cp $M/Materia.exe $T/Materia-cur.exe
+latest $U 9.9.9 Materia-9.9.9-portable.zip ""
+run --install-update --update-base $B1
+check "T26 ...and not installed" '[ $RC -ne 0 ] && grep -q "has no checksum" $T/cli.log && cmp -s $M/Materia.exe $T/Materia-cur.exe && [ ! -e $M/Materia.old.exe -a ! -e $M/Data/update ]'
+latest $U 9.9.9 "" $SHA
 run --check-update --update-base $B1
 check "T26 no zip named" '[ $RC -ne 0 ] && grep -q "has no portable zip" $T/cli.log'
 run --check-update --update-base http://127.0.0.1:18439/
@@ -633,7 +640,7 @@ python3 -I - $U/Materia-9.9.9-portable.zip $T/evil/x <<'PY'
 import sys, zipfile
 z = zipfile.ZipFile(sys.argv[1], "w"); z.write(sys.argv[2], "../evil.txt"); z.write(sys.argv[2], "Materia.exe")
 PY
-latest $U 9.9.9 Materia-9.9.9-portable.zip ""
+latest $U 9.9.9 Materia-9.9.9-portable.zip $(sha256sum $U/Materia-9.9.9-portable.zip | cut -c1-64)
 run --install-update --update-base $B1
 check "T26 unsafe zip refused" '[ $RC -ne 0 ] && grep -q "unsafe file name" $T/cli.log && [ ! -e $T/evil.txt -a ! -e $M/../evil.txt ] && cmp -s $M/Materia.exe $T/Materia-cur.exe'
 cp $T/Materia-9.9.9-good.zip $U/Materia-9.9.9-portable.zip
@@ -785,6 +792,54 @@ mx --uninstall delete
 check "T32 uninstalled: no file of Materia's left" '[ $RC -eq 0 ] && grep -q "^full-uninstall: OK" $T/cli.log && [ -z "$(find "$MX/Data" "$MX/Mods" -type f 2>/dev/null)" -a ! -e "$MX/Mods/Luma" -a ! -e "$GX/materia" ]'
 check "T32 files behind the links are untouched" '[ "$(cat "$OUT/sub/keep.txt")" = precious -a -d "$OUT/empty/deeper" ]'
 unset MATERIA_SETTINGS_COPY
+
+echo "== T34 a run that stops in the middle of an install loses no original file"
+fresh t34; mx --apply
+printf ORIGINAL > "$GX/dxgi.dll"
+L="$MX/Mods/Luma"; printf luma > "$L/Luma-Final Fantasy VII Remake.addon"; printf LUMADXGI > "$L/dxgi.dll"
+export MATERIA_TEST_STOP=after-backup                                    # ends the run right after the original is moved aside
+mx --mod-install Luma --allow-unverified --stack DX11
+unset MATERIA_TEST_STOP
+check "T34 stopped half way: the original is on record" '[ $RC -eq 99 -a ! -e "$GX/dxgi.dll" ] && tr -d "\r" < "$GX/materia/installed.txt" | grep -q "^B.G.dxgi.dll" && [ ! -e "$GX/materia/installed.txt.tmp" ]'
+mx --apply --stack DX11
+check "T34 the next Apply finishes the install" '[ $RC -eq 0 -a "$(cat "$GX/dxgi.dll")" = LUMADXGI ]'
+mx --mod-remove Luma --stack DX11
+check "T34 Remove puts the original back" '[ $RC -eq 0 -a "$(cat "$GX/dxgi.dll")" = ORIGINAL ] && [ -z "$(find "$GX/materia/backup" -type f 2>/dev/null)" ]'
+printf ORIGINAL2 > "$GX/Luma-Final Fantasy VII Remake.addon"
+export MATERIA_TEST_STOP=after-backup; mx --mod-install Luma --stack DX11; unset MATERIA_TEST_STOP
+mx --mod-remove Luma --stack DX11
+check "T34 stopped, then the mod turned off: the original still goes back" '[ "$(cat "$GX/dxgi.dll")" = ORIGINAL -a "$(cat "$GX/Luma-Final Fantasy VII Remake.addon")" = ORIGINAL2 ]'
+
+echo "== T35 settings of a ReShade the user had before Materia come back on Remove and on Uninstall"
+fresh t35; mx --apply
+printf '[GENERAL]\r\nPresetPath=.\\Mine.ini\r\n[INPUT]\r\nKeyOverlay=36,0,0,0\r\n' > "$GX/ReShade.ini"; cp "$GX/ReShade.ini" $T/own-reshade.ini
+printf MYPRESET > "$GX/ReShadePreset.ini"; printf OWNDXGI > "$GX/dxgi.dll"
+L="$MX/Mods/Luma"; printf luma > "$L/Luma-Final Fantasy VII Remake.addon"; printf LUMADXGI > "$L/dxgi.dll"
+mx --mod-install Luma --allow-unverified --stack DX11
+check "T35 Luma's ReShade starts from the user's settings" '[ $RC -eq 0 -a "$(cat "$GX/dxgi.dll")" = LUMADXGI ] && grep -q "KeyOverlay=36,0,0,0" "$GX/ReShade.ini"'
+printf '\r\n[Luma]\r\nChangedWhileMateria=1\r\n' >> "$GX/ReShade.ini"
+mx --apply --stack DX12
+check "T35 other mode without ReShade: the user's ReShade and settings are back" 'cmp -s "$GX/ReShade.ini" $T/own-reshade.ini && [ "$(cat "$GX/ReShadePreset.ini")" = MYPRESET -a "$(cat "$GX/dxgi.dll")" = OWNDXGI ]'
+mx --apply --stack DX11
+check "T35 back to DX11: Materia's profile again" 'grep -q "ChangedWhileMateria=1" "$GX/ReShade.ini" && [ "$(cat "$GX/dxgi.dll")" = LUMADXGI ]'
+export MATERIA_SETTINGS_COPY="$("$WINE" winepath -w "$T/t35/copy" | tr -d '\r')"
+mx --uninstall delete
+check "T35 Uninstall: the user's ReShade settings are back, untouched" '[ $RC -eq 0 ] && cmp -s "$GX/ReShade.ini" $T/own-reshade.ini && [ "$(cat "$GX/ReShadePreset.ini")" = MYPRESET -a "$(cat "$GX/dxgi.dll")" = OWNDXGI -a ! -e "$GX/materia" ]'
+unset MATERIA_SETTINGS_COPY
+
+echo "== T36 OptiScaler waits in DX12: nothing there gives it an upscaler to work on"
+fresh t36; mx --apply
+L="$MX/Mods/Luma"; printf luma > "$L/Luma-Final Fantasy VII Remake.addon"; printf LUMADXGI > "$L/dxgi.dll"
+O="$MX/Mods/OptiScaler"; printf OPTI10 > "$O/OptiScaler.dll"; printf '[Upscalers]\r\nDx11Upscaler=auto\r\n' > "$O/OptiScaler.ini"
+printf reno > "$MX/Mods/RenoDX/renodx-ff7remake.addon64"
+mx --mod-install Luma --allow-unverified --stack DX11; mx --mod-install OptiScaler --allow-unverified --stack DX11; mx --mod-install RenoDX --allow-unverified --stack DX11
+check "T36 DX11: OptiScaler in front" '[ "$(cat "$GX/dxgi.dll")" = OPTI10 -a -f "$GX/OptiScaler.ini" ]'
+mx --apply --stack DX12
+check "T36 DX12: OptiScaler out, RenoDX with plain ReShade" '[ $RC -eq 0 -a "$(cat "$GX/dxgi.dll")" = LUMADXGI -a ! -e "$GX/OptiScaler.ini" -a ! -e "$GX/ReShade64.dll" -a -f "$GX/renodx-ff7remake.addon64" ]'
+mx --status
+check "T36 DX12: listed as waiting for its mode" 'grep -q "^OptiScaler: .*DX11" $T/cli.log'
+mx --apply --stack DX11
+check "T36 back in DX11: OptiScaler in again" '[ "$(cat "$GX/dxgi.dll")" = OPTI10 -a "$(cat "$GX/ReShade64.dll")" = LUMADXGI ]'
 
 echo; echo "TOTAL FAILURES: $FAIL"
 [ $FAIL -eq 0 ]

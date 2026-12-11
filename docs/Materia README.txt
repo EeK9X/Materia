@@ -1,4 +1,4 @@
-Materia 4.12.1  -  FINAL FANTASY VII REMAKE INTERGRADE (Steam and Epic)
+Materia 4.12.2  -  FINAL FANTASY VII REMAKE INTERGRADE (Steam and Epic)
 
 Settings, presets and a mod manager, with FF7R Loader (replaces FFVIIHook; goes into the game as xinput1_3.dll). Two setups:
 
@@ -54,7 +54,7 @@ on first start or with Setup, DLSS folder. DLSS updates then come from there.
 Recommended setup (RTX): DX11 + Luma + OptiScaler + DLSS-NR, then SCSKiller (Compile shaders).
   Each mod does one job; shared files are installed once:
   Luma        Replaces TAA with DLSS (Super Resolution) and adds HDR. Get it from GitHub: the Nexus copy is outdated.
-  OptiScaler  Takes Luma's DLSS and adds DLSS 5 and Frame Generation. Insert opens its menu. Materia sets DLSS as
+  OptiScaler  DX11 only. Takes Luma's DLSS and adds DLSS 5 and Frame Generation. Insert opens its menu. Materia sets DLSS as
               its upscaler, loads ReShade through it and turns its update check off. Its engine.ini is not used.
   DLSS-NR     The DLSS 5 model, nvngx_dlssnr.dll, used by OptiScaler and the DLSS 5 add-on. RHI releases
               (github.com/RankFTW/rhi-repo). RTX 20-40: the patched one. RTX 50: the normal one.
