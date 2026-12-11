@@ -45,6 +45,11 @@ static wstr read_file(const wstr& p) {
     return wstr(d.begin(), d.end());
 }
 static bool exists(const wstr& p) { return GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES; }
+static void put_file(const wstr& p, const char* text) {
+    HANDLE h = CreateFileW(p.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return;
+    DWORD n; WriteFile(h, text, (DWORD)strlen(text), &n, nullptr); CloseHandle(h);
+}
 
 struct Find { DWORD pid; const wchar_t* cls; HWND out; };
 static BOOL CALLBACK find_top_cb(HWND h, LPARAM l) {
@@ -118,6 +123,28 @@ static bool close_app(HWND main) {
     }
     TerminateProcess(g_proc, 1);
     return false;
+}
+
+// Runs a command-line copy to its end (true = exit code 0).
+static bool run_cli(const wstr& args) {
+    HANDLE p = start_other(args);
+    if (!p) return false;
+    DWORD rc = 1;
+    if (WaitForSingleObject(p, 60000) == WAIT_OBJECT_0) GetExitCodeProcess(p, &rc); else TerminateProcess(p, 1);
+    CloseHandle(p);
+    return rc == 0;
+}
+// The app's dialog whose text holds 'needle' (empty = any dialog), or null after the timeout.
+static HWND wait_dialog(const wchar_t* needle, int timeout_ms, wstr* text = nullptr) {
+    for (int t = 0; t < timeout_ms; t += 250) {
+        Find f = { g_pid, L"TDialog", nullptr }; EnumWindows(find_top_cb, (LPARAM)&f);
+        if (f.out) {
+            wstr d = dialog_text(f.out);
+            if (!*needle || d.find(needle) != wstr::npos) { if (text) *text = d; return f.out; }
+        }
+        Sleep(250);
+    }
+    return nullptr;
 }
 
 // ---- size oracle: Text size 100% = the design (1000 x 660 DU) at 0.9 x the Windows scale; never past the work area
@@ -346,6 +373,11 @@ int wmain(int argc, wchar_t** argv) {
         check(exists(g_exe) && exists(g_dir + L"Data\\Materia.ini") && IsWindow(main), "Uninstall Cancel leaves everything");
     }
 
+    // ---- Luma installed and DX11 + Luma saved from the command line, for the changed-download check after the restart
+    CreateDirectoryW((g_dir + L"Mods").c_str(), nullptr); CreateDirectoryW((g_dir + L"Mods\\Luma").c_str(), nullptr);
+    put_file(g_dir + L"Mods\\Luma\\Luma-Final Fantasy VII Remake.addon", "luma"); put_file(g_dir + L"Mods\\Luma\\dxgi.dll", "LUMADXGI");
+    bool luma_ok = run_cli(L"--mod-install Luma --allow-unverified --stack DX11") && run_cli(L"--apply --stack DX11");
+
     // ---- a dragged size is not kept
     check(close_app(main), "closes");
     check(start(), "starts again");
@@ -353,6 +385,35 @@ int wmain(int argc, wchar_t** argv) {
     check(main != nullptr, "opens again without questions");
     if (main) {
         check_default_size(main, 100, "reopens at the default size, not the dragged one");
+        // ---- Apply asks before it installs a download that changed since Install; No keeps the installed file
+        HWND apply = child_by_text(main, L"Apply");
+        check(luma_ok && apply != nullptr, "Luma installed for the changed-download check");
+        if (luma_ok && apply) {
+            wstr src = g_dir + L"Mods\\Luma\\dxgi.dll", dst = g_game + L"dxgi.dll";
+            Sleep(1100); put_file(src, "CHANGEDDXGI");
+            auto click_apply = [&] { PostMessageW(main, WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(apply), BN_CLICKED), (LPARAM)apply); };
+            auto close_summary = [&](int ms) { wstr t; HWND d = wait_dialog(L"Saved for", ms, &t); if (d) { PostMessageW(d, WM_COMMAND, IDOK, 0); pump(600); } return t; };
+            click_apply();
+            wstr q;
+            HWND ask = wait_dialog(L"audited list", 15000, &q);
+            check(ask != nullptr && q.find(L"Luma") != wstr::npos && q.find(L"dxgi.dll") != wstr::npos, "Apply asks about a changed download", q);
+            shot("apply-unverified");
+            if (ask) PostMessageW(ask, WM_COMMAND, IDNO, 0);
+            wstr sum = close_summary(30000);
+            check(read_file(dst) == L"LUMADXGI" && sum.find(L"Skipped unverified files: Luma") != wstr::npos, "No keeps the installed file and says so", sum);
+            click_apply();
+            ask = wait_dialog(L"audited list", 15000);
+            if (ask) PostMessageW(ask, WM_COMMAND, IDYES, 0);
+            for (int t = 0; t < 30000 && read_file(dst) != L"CHANGEDDXGI"; t += 250) Sleep(250);
+            check(ask != nullptr && read_file(dst) == L"CHANGEDDXGI", "Yes installs the new file");
+            sum = close_summary(30000);                                       // (this folder always has a note to show)
+            check(!sum.empty() && sum.find(L"Skipped") == wstr::npos, "Nothing skipped after Yes", sum);
+            click_apply();
+            wstr next;
+            HWND d = wait_dialog(L"", 30000, &next);                          // the first dialog to show is the summary, not the question
+            check(d != nullptr && next.find(L"Saved for") != wstr::npos && next.find(L"audited list") == wstr::npos, "Not asked again once trusted", next);
+            if (d) { PostMessageW(d, WM_COMMAND, IDOK, 0); pump(600); }
+        }
         // ---- Uninstall and delete everything while the window is open: it closes the window first
         HANDLE un2 = start_other(L"--uninstall delete");
         bool done = un2 && WaitForSingleObject(un2, 60000) == WAIT_OBJECT_0;
