@@ -997,7 +997,8 @@ static void hk_ViewportInit(void* vc, void* a2) {
         void* cls = readable(pcls, sizeof(void*)) ? *pcls : nullptr;
         if (!valid_obj(cls, 0)) skip = "the engine's console class is not where it was";
         else if (!readable(slot, sizeof(void*))) skip = "the viewport is not readable";
-        else if (*slot) { if (*slot != g_console_last) skip = "the viewport already has a console"; }
+        else if (*slot == g_console_last && *slot) {}                    // this viewport again: its console stays
+        else if (*slot && !g_listed) skip = "the viewport already has a console";   // unknown build: the slot may be something else
         else {
             void* con = p_StaticConstructObject(cls, vc, 0, 0, 0, nullptr, 0, nullptr, 0);
             if (!valid_obj(con, 0)) skip = "the engine did not build a console object";
@@ -2467,7 +2468,11 @@ static void synthetic_tests() {
         CHECK(g_built == 1 && g_console_skips == 0, "second init of the same viewport: the console stays, nothing built");
         *(void**)(vc + P->viewport_console) = engine;                    // somebody else's console
         hk_ViewportInit(vc, nullptr);
-        CHECK(g_built == 1 && *(void**)(vc + P->viewport_console) == engine && g_console_skips == 1, "a slot that is not empty is left alone");
+        CHECK(g_built == 2 && *(void**)(vc + P->viewport_console) == con && g_console_skips == 0, "listed build: the console goes in as it always did");
+        *(void**)(vc + P->viewport_console) = engine; g_listed = false; g_built = 1;
+        hk_ViewportInit(vc, nullptr);
+        g_listed = true;
+        CHECK(g_built == 1 && *(void**)(vc + P->viewport_console) == engine && g_console_skips == 1, "unlisted build: a slot that is not empty is left alone");
         *(void**)(vc + P->viewport_console) = nullptr; *(uintptr_t*)cls = va(DATA);   // not an object: the layout moved
         hk_ViewportInit(vc, nullptr);
         CHECK(g_built == 1 && *(void**)(vc + P->viewport_console) == nullptr && g_console_skips == 2, "console class that is not an object: nothing built, nothing written");
