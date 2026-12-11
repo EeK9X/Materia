@@ -1,4 +1,4 @@
-Materia 4.11.0  -  FINAL FANTASY VII REMAKE INTERGRADE (Steam and Epic)
+Materia 4.12.0  -  FINAL FANTASY VII REMAKE INTERGRADE (Steam and Epic)
 
 Settings, presets and a mod manager, with FF7R Loader (replaces FFVIIHook; goes into the game as xinput1_3.dll). Two setups:
 

@@ -70,7 +70,7 @@
 #include <cstdlib>
 
 #ifndef APP_VERSION                                // one place for the version (tests build a newer one with -D)
-#define APP_VERSION L"4.11.0"
+#define APP_VERSION L"4.12.0"
 #endif
 #define APP_TITLE   L"Materia " APP_VERSION
 
@@ -2483,6 +2483,8 @@ static const Known KNOWN[] = {
     { L"OptiScaler", L"OptiScaler.dll", "1996027464559ea06b2428a4b4608f6ed1ea8f1d81a2e13dcdebe3c55c8b1239", L"0.10.3.3" },
     { L"OptiScaler", L"OptiScaler\\amd_fidelityfx_loader_dx12.dll", "e2191d3c0828be45eb8affd4e3ec0378f2293adc345b772a7170edcf3b021ecb", L"AMD" },
     { L"OptiScaler", L"OptiScaler\\amd_fidelityfx_upscaler_dx12.dll", "aad4fccccb29084a655f9a4f9f613bd22c8c03fb4a0f8840148cc6543b4ccace", L"AMD FSR 4.1.2" },
+    { L"OptiScaler", L"OptiScaler\\amd_fidelityfx_framegeneration_dx12.dll", "e6843252f58b0341a0d80f6a20bc0d840643ee95bc48c22cac08745344577bb6", L"AMD" },
+    { L"OptiScaler", L"OptiScaler\\amd_fidelityfx_vk.dll", "a1624cc4238fef046f30c4d80ce3f47be63fc5f5373f49e3ee9edb9960f54c78", L"AMD" },
 };
 static const wchar_t* const PROGRAM_EXT[] = { L"*.exe", L"*.bat", L"*.cmd", L"*.ps1", L"*.vbs", L"*.js", L"*.msi", L"*.scr", L"*.com",
                                               L"*.reg", L"*.lnk", L"*.hta", L"*.jar", nullptr };
