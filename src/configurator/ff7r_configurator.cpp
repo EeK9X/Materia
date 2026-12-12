@@ -72,7 +72,7 @@
 #include <cstdlib>
 
 #ifndef APP_VERSION                                // one place for the version (tests build a newer one with -D)
-#define APP_VERSION L"4.14.0"
+#define APP_VERSION L"4.14.1"
 #endif
 #define APP_TITLE   L"Materia " APP_VERSION
 #define APP_REPO    L"EeK9X/Materia"                   // updates (the builds branch) and About's links
