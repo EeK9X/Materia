@@ -45,7 +45,7 @@ printf '#define VER_STR "%s"\n#define VER_NUM %s,0\n' "$V" "${V//./,}" > "$OUT/o
 $WINDRES -I"$C" -I"$OUT/obj" "$C/ff7r_configurator.rc" -O coff -o "$OUT/obj/configurator_res.o"
 $CXX -O2 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -municode -mwindows -static \
     -static-libgcc -static-libstdc++ -s -o "$OUT/Materia.exe" "$C/ff7r_configurator.cpp" "$C/tdialog.c" \
-    "$OUT/obj/configurator_res.o" -lcomctl32 -lshell32 -lole32 -luuid -lcomdlg32 -lshlwapi -luxtheme -lbcrypt -lwintrust -lcrypt32
+    "$OUT/obj/configurator_res.o" -lcomctl32 -lshell32 -lole32 -luuid -lcomdlg32 -lshlwapi -luxtheme -lbcrypt -lwintrust -lcrypt32 -lgdiplus
 
 echo "built: $OUT/version.dll  $OUT/ff7r_test.exe  $OUT/Materia.exe"
 
@@ -69,7 +69,7 @@ if [ "${2:-}" = "test" ]; then
     # A newer Materia (9.9.9) for the update tests
     mkdir -p "$OUT/fixtures/update"
     $CXX -O2 -municode -mwindows -static -static-libgcc -static-libstdc++ -s -DAPP_VERSION='L"9.9.9"' -o "$OUT/fixtures/update/Materia.exe" \
-        "$C/ff7r_configurator.cpp" "$C/tdialog.c" "$OUT/obj/configurator_res.o" -lcomctl32 -lshell32 -lole32 -luuid -lcomdlg32 -lshlwapi -luxtheme -lbcrypt -lwintrust -lcrypt32
+        "$C/ff7r_configurator.cpp" "$C/tdialog.c" "$OUT/obj/configurator_res.o" -lcomctl32 -lshell32 -lole32 -luuid -lcomdlg32 -lshlwapi -luxtheme -lbcrypt -lwintrust -lcrypt32 -lgdiplus
     export WINEDEBUG=-all
     WINE="${WINE:-wine64}"; export WINE                # set WINE=/usr/lib/wine/wine64 if wine64 is not on PATH
     WOUT="$("$WINE" winepath -w "$OUT" | tr -d '\r')"

@@ -58,6 +58,8 @@
 #include <softpub.h>
 #include <tlhelp32.h>
 #include <dxgi.h>
+#include <objidl.h>
+#include <gdiplus.h>
 #include <cpuid.h>
 #include <string>
 #include <vector>
@@ -70,9 +72,13 @@
 #include <cstdlib>
 
 #ifndef APP_VERSION                                // one place for the version (tests build a newer one with -D)
-#define APP_VERSION L"4.13.0"
+#define APP_VERSION L"4.14.0"
 #endif
 #define APP_TITLE   L"Materia " APP_VERSION
+#define APP_REPO    L"EeK9X/Materia"                   // updates (the builds branch) and About's links
+static const wchar_t* const KOFI_TEXT = L"Support me on Ko-fi: ko-fi.com/eek9x";
+static const wchar_t* const KOFI_URL = L"https://ko-fi.com/eek9x";
+static const wchar_t* const LICENSE_URL = L"https://github.com/" APP_REPO L"/blob/main/LICENSE";
 
 typedef std::wstring wstr;
 typedef std::string  str;
@@ -90,14 +96,14 @@ static const wchar_t* const SHARED_FILES[] = { L"dxgi.dll", L"dxgi.ini", L"dxgi.
 
 // ---------------------------------------------------------------- globals
 static HINSTANCE g_inst;
-static HWND  g_main, g_tab, g_help, g_status, g_tip;
+static HWND  g_main, g_nav, g_status, g_tip, g_play_btn, g_help_pg[16], g_subnav[16], g_mods_head, g_mod_help, g_copy_state, g_theme_seg;
 static HWND  g_pages[P_COUNT];
 static HWND  g_combo[64], g_label[64];
 static HWND  g_radio[ST_COUNT];
 static HWND  g_preset, g_sys_text, g_report_edit, g_custom_res, g_test_btn, g_scale_edit, g_scale_bar;
 // Preset defaults: g_base is the preset the settings start from; a setting that differs from it is "changed".
 static int   g_base = PR_RECOMMENDED;
-static HWND  g_reset[64], g_page_state[16], g_page_reset[16], g_reset_all, g_preset_state, g_best_label, g_mod_summary, g_install_missing, g_fix_btn;
+static HWND  g_reset[64], g_page_state[16], g_page_reset[16], g_reset_all, g_preset_state, g_mod_summary, g_install_missing, g_fix_btn;
 static int   g_marked_base[64];             // preset whose default each combo marks now (-1: none yet)
 static int   g_mod_need[32], g_mod_tone[32], g_mod_ftone[32];  // per mod: 2 required / 1 optional / 0 not used; text tone (see TONE_*)
 static int   g_summary_tone = 0, g_preset_tone = 0, g_page_tone[16];
@@ -117,11 +123,10 @@ static const wchar_t* const FOV_KEY_IDS[4] = { L"KeyDown", L"KeyUp", L"KeyToggle
 static const wchar_t* const FOV_KEY_DEF[4] = { L"F7", L"F8", L"F9", L"F10" };
 static HWND  g_key[4];
 static wstr  g_key_cli[4];
-static HWND  g_mods_list, g_preset_desc, g_theme_combo, g_textsize, g_apply_btn, g_mod_buttons[6];
+static HWND  g_mods_list, g_preset_desc, g_textsize, g_apply_btn, g_mod_buttons[6];
 static bool  g_dirty = false;          // choices changed since the last Apply or load
 static bool  g_scale_sync = false;     // the slider is writing the scale box
-static HFONT g_font, g_bold, g_small;
-static HBRUSH g_page_brush;
+static HFONT g_font, g_bold, g_small, g_head, g_title, g_link;
 static int   g_dpi = 96;                // pixels per inch the UI is laid out at now: Windows scale x Text size x window width
 static int   g_sys_dpi = 96;            // the monitor's (Windows scale)
 static int   g_text_pct = 100;          // Text size: 100, 125, 150 or 175
@@ -153,14 +158,14 @@ static int monitor_dpi(HMONITOR mon) {
 }
 
 // ---------------------------------------------------------------- scaling window
-// Every control on the main window and the pages is recorded with its rect in design units (DU: pixels at 96 dpi
-// with the 10 pt design font) and a rule for each axis. The whole UI scales with the window's width: g_dpi follows
-// the client width (within limits around the Text size), so wider = larger. Past the upper limit the extra width
-// goes to the layout: option grids keep their labels and each column's combos grow by up to 188 DU. Height is free:
-// a taller window shows more of the stretching lists, a shorter one scrolls the page under the fixed tabs.
-enum { H_FIX, H_END, H_STRETCH, H_PROP, H_COL, H_COLGROW, H_COLEND };   // keep; move with the right edge; grow; scale;
-enum { V_FIX, V_END, V_STRETCH };                                         // grid column: shift, grow, shift by own growth
-enum { F_TEXT, F_BOLD, F_SMALL };
+// Every control on the main window and the pages is recorded with its rect in design units (DU: DIPs at Text size
+// 100%) and a rule for each axis; so are the cards drawn behind them (Deco). The whole UI scales with the window's
+// width: g_dpi follows the client width (within limits around the Text size), so wider = larger. Past the upper limit
+// the extra width goes to the layout in proportion (H_PROP). Height is free: a taller window shows more of the
+// stretching lists, a shorter one scrolls the page under the fixed tab strip.
+enum { H_FIX, H_END, H_STRETCH, H_PROP };   // keep; move with the right edge; grow with it; scale between the margins
+enum { V_FIX, V_END, V_STRETCH };
+enum { F_TEXT, F_BOLD, F_SMALL, F_HEAD, F_TITLE };
 struct Lay { HWND h, parent; RECT r; int ah, av, font; };
 static std::vector<Lay> g_lay;
 static bool g_laying = false;                // recording while build_ui runs
@@ -171,12 +176,12 @@ static int  g_scroll = 0;                    // DU the shown page is scrolled do
 static int  g_scroll_max = 0;
 
 enum {
-    ID_TAB = 100, ID_HELP, ID_STATUS, ID_APPLY, ID_APPLY_LAUNCH, ID_CLOSE,
+    ID_TAB = 100, ID_STATUS, ID_APPLY, ID_APPLY_LAUNCH,
     ID_RADIO0 = 200, ID_PRESET = 210, ID_REFRESH, ID_OPEN_STACKS, ID_OPEN_GAME,
     ID_T_LAUNCH = 300, ID_T_GAME, ID_T_ENGINEINI, ID_T_LOG, ID_T_COPY, ID_T_USER, ID_T_FIX, ID_T_TEST,
     ID_T_UNINSTALL, ID_T_VANILLA, ID_T_SCS_COMPILE, ID_T_SCS_CACHE, ID_T_SCS_OPEN, ID_T_BACKUP, ID_T_RESTORE, ID_T_DLSSIND,
-    ID_T_INGAME, ID_THEME, ID_MODS_LIST, ID_MOD_INSTALL, ID_MOD_REMOVE, ID_MOD_FOLDER, ID_MOD_PAGE, ID_T_ABOUT, ID_T_UPDATE, ID_T_COPYSET,
-    ID_TEXTSIZE = 260,
+    ID_T_INGAME, ID_THEME, ID_MODS_LIST, ID_MOD_INSTALL, ID_MOD_REMOVE, ID_MOD_FOLDER, ID_MOD_PAGE, ID_T_UPDATE, ID_T_COPYSET,
+    ID_TEXTSIZE = 260, ID_SUBNAV0 = 240, ID_MANAGE_MODS = 270, ID_LINK_REPO, ID_LINK_LICENSE, ID_LINK_KOFI,
     ID_RESET_ALL = 220, ID_INSTALL_MISSING, ID_MODS_PICK, ID_DLSS_PICK, ID_SAVE_PRESET, ID_DEL_PRESET, ID_REN_PRESET, ID_PAGE_RESET0 = 230,
     ID_CUSTOM_RES = 400, ID_SCALE_EDIT, ID_SCALE_BAR, ID_KEY0 = 410, ID_COMBO0 = 1000, ID_RESET0 = 2000,
 };
@@ -1130,19 +1135,45 @@ static bool ini_text_set(str& d, const char* section, const std::vector<std::pai
 static void ini_text_set(str& t, const char* sec, const char* key, const char* val) { ini_text_put(t, sec, key, val, " = "); }   // OptiScaler.ini
 
 // ---------------------------------------------------------------- theme (light / dark)
-// "System" follows Windows' app mode (Settings, Personalization, Colors) and changes with it while the app is open.
-// Dark mode uses Windows' own dark control themes (DarkMode_Explorer, DarkMode_CFD: Windows 10 1809 and later) plus
-// WM_CTLCOLOR* colors; the tab strip and the radio buttons are painted here because they have no dark theme.
-// Light mode leaves every control exactly as Windows draws it.
+// Dark (the default), Light, or Match Windows (follows Windows' app mode while the app is open). The main window is
+// painted in the app's own palette, the same as Phosphor and Flatline: the tab strip, cards, buttons, the closed
+// dropdowns, the slider and the list colors (see "drawing" below). Windows' dark control themes (DarkMode_Explorer,
+// DarkMode_CFD, Windows 10 1809 and later) still draw the scrollbars and the open dropdown lists.
 enum { TH_SYSTEM, TH_LIGHT, TH_DARK };
 static int  g_theme_pref = TH_DARK;
 static bool g_dark = false;
-static HBRUSH g_br_main_dk, g_br_page_dk, g_br_edit_dk;
-static const COLORREF DK_MAIN = RGB(32, 32, 32), DK_PAGE = RGB(43, 43, 43), DK_EDIT = RGB(25, 25, 25), DK_TEXT = RGB(235, 235, 235),
-                      DK_DIM = RGB(160, 160, 160), DK_BORDER = RGB(70, 70, 70), DK_TAB = RGB(38, 38, 38), DK_ACCENT = RGB(96, 165, 250),
-                      DK_HEAD = RGB(170, 170, 170);
-static const wchar_t* THEME_NAMES[] = { L"System", L"Light", L"Dark" };          // as saved
-static const wchar_t* THEME_LABELS[] = { L"Match Windows", L"Light", L"Dark" };
+static const wchar_t* THEME_NAMES[] = { L"System", L"Light", L"Dark" };          // as saved (TH_*)
+namespace col {
+static COLORREF page, surface, hover, pressed, text, muted, disabled, border, divider, selected, accent, accent_fill, accent_hot,
+                on_accent, ok, warn, bad, field;
+}
+static HBRUSH g_br_page, g_br_surface, g_br_field;
+// Text 4.5:1 and borders 3:1 against page, surface and field in both themes (checked by the UI tests' contrast oracle).
+static bool high_contrast() { HIGHCONTRASTW hc = { sizeof(hc) }; return SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(hc), &hc, 0) && (hc.dwFlags & HCF_HIGHCONTRASTON); }
+static void set_palette(bool dark) {
+    using namespace col;
+    if (high_contrast()) {                                               // Windows' high contrast colors, nothing of ours
+        page = surface = hover = pressed = selected = field = GetSysColor(COLOR_WINDOW);
+        text = muted = border = divider = ok = warn = bad = GetSysColor(COLOR_WINDOWTEXT);
+        disabled = GetSysColor(COLOR_GRAYTEXT); accent = GetSysColor(COLOR_HOTLIGHT);
+        accent_fill = accent_hot = GetSysColor(COLOR_HIGHLIGHT); on_accent = GetSysColor(COLOR_HIGHLIGHTTEXT);
+    } else if (dark) {
+        page = RGB(30, 33, 39); surface = RGB(40, 44, 52); hover = RGB(52, 57, 67); pressed = RGB(34, 38, 45);
+        text = RGB(238, 241, 245); muted = RGB(166, 174, 187); disabled = RGB(122, 129, 140); border = RGB(118, 127, 141);
+        divider = RGB(58, 63, 74); selected = RGB(52, 64, 84); accent = RGB(74, 166, 255); accent_fill = RGB(36, 113, 204);
+        accent_hot = RGB(48, 128, 222); on_accent = RGB(255, 255, 255); ok = RGB(71, 201, 120); warn = RGB(245, 194, 66);
+        bad = RGB(245, 120, 120); field = RGB(33, 37, 44);
+    } else {
+        page = RGB(243, 244, 247); surface = RGB(255, 255, 255); hover = RGB(232, 235, 240); pressed = RGB(220, 224, 230);
+        text = RGB(24, 28, 34); muted = RGB(84, 91, 103); disabled = RGB(128, 134, 144); border = RGB(128, 136, 150);
+        divider = RGB(222, 226, 233); selected = RGB(214, 226, 245); accent = RGB(0, 103, 201); accent_fill = RGB(0, 103, 201);
+        accent_hot = RGB(0, 90, 178); on_accent = RGB(255, 255, 255); ok = RGB(22, 128, 62); warn = RGB(150, 98, 0);
+        bad = RGB(190, 36, 36); field = RGB(255, 255, 255);
+    }
+    for (HBRUSH* b : { &g_br_page, &g_br_surface, &g_br_field }) if (*b) DeleteObject(*b);
+    g_br_page = CreateSolidBrush(page); g_br_surface = CreateSolidBrush(surface); g_br_field = CreateSolidBrush(field);
+}
+static HBRUSH brush_for(COLORREF c) { return c == col::surface ? g_br_surface : c == col::field ? g_br_field : g_br_page; }
 
 static DWORD win_build() {
     typedef LONG (WINAPI *RtlGetVersion_t)(OSVERSIONINFOW*);
@@ -1151,17 +1182,13 @@ static DWORD win_build() {
     if (!f || f(&v) != 0 || v.dwMajorVersion < 10) return 0;
     return v.dwBuildNumber;
 }
-static bool high_contrast() { HIGHCONTRASTW hc = { sizeof(hc) }; return SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(hc), &hc, 0) && (hc.dwFlags & HCF_HIGHCONTRASTON); }
 static bool windows_dark() {
     DWORD v = 1, n = sizeof(v);
     if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"AppsUseLightTheme",
                      RRF_RT_REG_DWORD, nullptr, &v, &n) != ERROR_SUCCESS) return false;
     return v == 0;
 }
-static bool want_dark() {
-    if (high_contrast() || win_build() < 17763) return false;          // before Windows 10 1809 there are no dark control themes
-    return g_theme_pref == TH_DARK || (g_theme_pref == TH_SYSTEM && windows_dark());
-}
+static bool want_dark() { return !high_contrast() && (g_theme_pref == TH_DARK || (g_theme_pref == TH_SYSTEM && windows_dark())); }
 // uxtheme's unnamed exports (ordinals) that let menus and scrollbars of this process go dark.
 static void set_app_dark(bool dark) {
     HMODULE ux = GetModuleHandleW(L"uxtheme.dll");
@@ -1170,7 +1197,7 @@ static void set_app_dark(bool dark) {
     DWORD b = win_build();
     typedef int (WINAPI *SetPreferredAppMode_t)(int);
     typedef void (WINAPI *Void_t)();
-    SetPreferredAppMode_t mode = (SetPreferredAppMode_t)(void*)GetProcAddress(ux, MAKEINTRESOURCEA(135));
+    SetPreferredAppMode_t mode = b >= 17763 ? (SetPreferredAppMode_t)(void*)GetProcAddress(ux, MAKEINTRESOURCEA(135)) : nullptr;
     if (mode) mode(b >= 18362 ? (dark ? 2 : 3) : (dark ? 1 : 0));      // 1903+: ForceDark / ForceLight; 1809: AllowDarkModeForApp(bool)
     Void_t refresh = (Void_t)(void*)GetProcAddress(ux, MAKEINTRESOURCEA(104));   // RefreshImmersiveColorPolicyState
     if (refresh) refresh();
@@ -1180,35 +1207,54 @@ static void set_app_dark(bool dark) {
 static void allow_dark_window(HWND h, bool dark) {
     HMODULE ux = GetModuleHandleW(L"uxtheme.dll");
     typedef BOOL (WINAPI *AllowDark_t)(HWND, BOOL);
-    AllowDark_t f = ux ? (AllowDark_t)(void*)GetProcAddress(ux, MAKEINTRESOURCEA(133)) : nullptr;
+    AllowDark_t f = ux && win_build() >= 17763 ? (AllowDark_t)(void*)GetProcAddress(ux, MAKEINTRESOURCEA(133)) : nullptr;
     if (f) f(h, dark);
 }
-static void dark_title_bar(HWND h, bool dark) {
-    HMODULE dwm = LoadLibraryExW(L"dwmapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-    if (!dwm) return;
+static void dwm_set(HWND h, DWORD attr, const void* v, DWORD n) {
+    static HMODULE dwm = LoadLibraryExW(L"dwmapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     typedef HRESULT (WINAPI *Set_t)(HWND, DWORD, LPCVOID, DWORD);
-    Set_t f = (Set_t)(void*)GetProcAddress(dwm, "DwmSetWindowAttribute");
-    BOOL v = dark;
-    if (f && FAILED(f(h, 20, &v, sizeof(v)))) f(h, 19, &v, sizeof(v));   // DWMWA_USE_IMMERSIVE_DARK_MODE (19 before 20H1)
+    Set_t f = dwm ? (Set_t)(void*)GetProcAddress(dwm, "DwmSetWindowAttribute") : nullptr;
+    if (f) f(h, attr, v, n);
 }
-// Column names: the dark header theme draws them black on some Windows builds, so they are colored here.
+// Dark title bar (DWMWA_USE_IMMERSIVE_DARK_MODE, 19 before 20H1) and, on Windows 11, a caption in the page color.
+static void dark_title_bar(HWND h, bool dark) {
+    BOOL v = dark;
+    dwm_set(h, 19, &v, sizeof(v)); dwm_set(h, 20, &v, sizeof(v));
+    COLORREF cap = col::page; dwm_set(h, 35, &cap, sizeof(cap));
+}
+// The mods list's column names: the list's own palette, muted, with a divider under them.
 static LRESULT CALLBACK list_header_proc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
-    if (m == WM_NOTIFY && g_dark && ((NMHDR*)l)->hwndFrom == ListView_GetHeader(h) && ((NMHDR*)l)->code == NM_CUSTOMDRAW) {
+    if (m == WM_NOTIFY && ((NMHDR*)l)->hwndFrom == ListView_GetHeader(h) && ((NMHDR*)l)->code == NM_CUSTOMDRAW) {
         NMCUSTOMDRAW* cd = (NMCUSTOMDRAW*)l;
-        if (cd->dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
-        if (cd->dwDrawStage == CDDS_ITEMPREPAINT) { SetTextColor(cd->hdc, DK_HEAD); return CDRF_NEWFONT; }
+        if (cd->dwDrawStage == CDDS_PREPAINT) {
+            RECT r; GetClientRect(cd->hdr.hwndFrom, &r); FillRect(cd->hdc, &r, g_br_field);
+            return CDRF_NOTIFYITEMDRAW | CDRF_NOTIFYPOSTPAINT;
+        }
+        if (cd->dwDrawStage == CDDS_ITEMPREPAINT) {
+            RECT r = cd->rc; FillRect(cd->hdc, &r, g_br_field);
+            wchar_t t[64] = L""; HDITEMW hi = {}; hi.mask = HDI_TEXT; hi.pszText = t; hi.cchTextMax = 64;
+            Header_GetItem(cd->hdr.hwndFrom, (int)cd->dwItemSpec, &hi);
+            r.left += S(10); r.right -= S(6);
+            HGDIOBJ of = SelectObject(cd->hdc, g_bold);
+            SetBkMode(cd->hdc, TRANSPARENT); SetTextColor(cd->hdc, col::muted);
+            DrawTextW(cd->hdc, t, -1, &r, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+            SelectObject(cd->hdc, of);
+            return CDRF_SKIPDEFAULT;
+        }
+        if (cd->dwDrawStage == CDDS_POSTPAINT) {
+            RECT r; GetClientRect(cd->hdr.hwndFrom, &r); r.top = r.bottom - 1;
+            HBRUSH b = CreateSolidBrush(col::divider); FillRect(cd->hdc, &r, b); DeleteObject(b);
+        }
+        return CDRF_DODEFAULT;
     }
     return DefSubclassProc(h, m, w, l);
 }
+// Scrollbars, open dropdown lists and the list's header follow the theme; everything else is drawn by Materia.
 static BOOL CALLBACK theme_child(HWND c, LPARAM) {
     wchar_t cls[64] = L""; GetClassNameW(c, cls, 64);
     LONG st = GetWindowLongW(c, GWL_STYLE);
     const wchar_t* th = nullptr;
-    if (!_wcsicmp(cls, L"Button")) {
-        LONG t = st & BS_TYPEMASK;
-        if (t == BS_PUSHBUTTON || t == BS_DEFPUSHBUTTON) th = L"Explorer";
-        else return TRUE;                                                // radios: painted in NM_CUSTOMDRAW
-    } else if (!_wcsicmp(cls, WC_COMBOBOXW)) th = L"CFD";
+    if (!_wcsicmp(cls, WC_COMBOBOXW)) th = L"CFD";
     else if (!_wcsicmp(cls, L"Edit")) th = (st & ES_MULTILINE) ? L"Explorer" : L"CFD";
     else if (!_wcsicmp(cls, WC_LISTVIEWW) || !_wcsicmp(cls, L"ScrollBar")) th = L"Explorer";
     else return TRUE;
@@ -1216,9 +1262,9 @@ static BOOL CALLBACK theme_child(HWND c, LPARAM) {
     wstr name = wstr(L"DarkMode_") + th;
     SetWindowTheme(c, g_dark ? name.c_str() : nullptr, nullptr);
     if (!_wcsicmp(cls, WC_LISTVIEWW)) {
-        ListView_SetBkColor(c, g_dark ? DK_EDIT : GetSysColor(COLOR_WINDOW));
-        ListView_SetTextBkColor(c, g_dark ? DK_EDIT : GetSysColor(COLOR_WINDOW));
-        ListView_SetTextColor(c, g_dark ? DK_TEXT : GetSysColor(COLOR_WINDOWTEXT));
+        ListView_SetBkColor(c, col::field);
+        ListView_SetTextBkColor(c, col::field);
+        ListView_SetTextColor(c, col::text);
         HWND hd = ListView_GetHeader(c);
         if (hd) { allow_dark_window(hd, g_dark); SetWindowTheme(hd, g_dark ? L"DarkMode_ItemsView" : nullptr, nullptr); }
         SetWindowSubclass(c, list_header_proc, 7, 0);
@@ -1226,13 +1272,13 @@ static BOOL CALLBACK theme_child(HWND c, LPARAM) {
     SendMessageW(c, WM_THEMECHANGED, 0, 0);
     return TRUE;
 }
+static void style_tips();
 static void apply_theme(bool force) {
     bool dark = want_dark();
-    if (dark == g_dark && !force) return;
+    if (dark == g_dark && !force && g_br_page) return;
     g_dark = dark;
+    set_palette(g_dark);
     td_set_style(g_dark, g_text_pct / 100.0f);
-    if (!g_br_main_dk) { g_br_main_dk = CreateSolidBrush(DK_MAIN); g_br_page_dk = CreateSolidBrush(DK_PAGE); g_br_edit_dk = CreateSolidBrush(DK_EDIT); }
-    g_page_brush = g_dark ? g_br_page_dk : GetSysColorBrush(COLOR_WINDOW);
     set_app_dark(g_dark);
     if (!g_main) return;
     allow_dark_window(g_main, g_dark);
@@ -1242,13 +1288,12 @@ static void apply_theme(bool force) {
     RedrawWindow(g_main, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME);
 }
 // ---- tooltips: the app's palette and font, a 1 px border and small round corners (Windows 11), shown under the
-// control after 0.5 s and gone after 6 s. Windows high contrast keeps Windows' own tooltip.
-static COLORREF tip_border() { return g_dark ? RGB(120, 120, 120) : RGB(138, 138, 138); }
+// control after 0.5 s and gone after 6 s.
 static LRESULT CALLBACK tip_frame(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
     if (m == WM_NCPAINT && !high_contrast()) {
         HDC dc = GetWindowDC(h);
         RECT r; GetWindowRect(h, &r); OffsetRect(&r, -r.left, -r.top);
-        HBRUSH b = CreateSolidBrush(tip_border()); FrameRect(dc, &r, b); DeleteObject(b);
+        HBRUSH b = CreateSolidBrush(col::border); FrameRect(dc, &r, b); DeleteObject(b);
         ReleaseDC(h, dc);
         return 0;
     }
@@ -1260,18 +1305,13 @@ static void style_tip(HWND t) {
     SendMessageW(t, TTM_SETDELAYTIME, TTDT_INITIAL, 500);
     SendMessageW(t, TTM_SETDELAYTIME, TTDT_AUTOPOP, 6000);
     if (g_font) SendMessageW(t, WM_SETFONT, (WPARAM)g_font, FALSE);
-    if (high_contrast()) { SetWindowTheme(t, nullptr, nullptr); return; }
+    if (high_contrast()) { SetWindowTheme(t, nullptr, nullptr); return; }  // Windows' own tooltip
     SetWindowTheme(t, L"", L"");
-    SendMessageW(t, TTM_SETTIPBKCOLOR, g_dark ? RGB(45, 45, 45) : RGB(255, 255, 255), 0);
-    SendMessageW(t, TTM_SETTIPTEXTCOLOR, g_dark ? RGB(240, 240, 240) : RGB(26, 26, 26), 0);
-    RECT mg = { S(8), S(5), S(8), S(5) }; SendMessageW(t, TTM_SETMARGIN, 0, (LPARAM)&mg);
-    HMODULE dwm = LoadLibraryExW(L"dwmapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-    typedef HRESULT (WINAPI *Set_t)(HWND, DWORD, LPCVOID, DWORD);
-    Set_t f = dwm ? (Set_t)(void*)GetProcAddress(dwm, "DwmSetWindowAttribute") : nullptr;
-    if (f) {
-        int corner = 3; COLORREF line = tip_border();                      // DWMWCP_ROUNDSMALL, DWMWA_BORDER_COLOR
-        f(t, 33, &corner, sizeof(corner)); f(t, 34, &line, sizeof(line));
-    }
+    SendMessageW(t, TTM_SETTIPBKCOLOR, col::surface, 0);
+    SendMessageW(t, TTM_SETTIPTEXTCOLOR, col::text, 0);
+    RECT mg = { S(8), S(6), S(8), S(6) }; SendMessageW(t, TTM_SETMARGIN, 0, (LPARAM)&mg);
+    int corner = 3; COLORREF line = col::border;                          // DWMWCP_ROUNDSMALL, DWMWA_BORDER_COLOR
+    dwm_set(t, 33, &corner, sizeof(corner)); dwm_set(t, 34, &line, sizeof(line));
     SetWindowSubclass(t, tip_frame, 9, 0);
 }
 static void style_tips() {
@@ -1290,88 +1330,409 @@ static void place_tip(HWND ctl) {
     if (y < m.top) y = m.top;
     SetWindowPos(g_tip, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
-// Text and background colors for statics, read-only edits, edits and combo lists (dark mode only).
-static LRESULT dark_ctlcolor(UINT m, HDC dc, HWND ctl, HBRUSH bg) {
-    SetTextColor(dc, IsWindowEnabled(ctl) ? DK_TEXT : DK_DIM);
-    if (m == WM_CTLCOLOREDIT || m == WM_CTLCOLORLISTBOX || ctl == g_report_edit) { SetBkColor(dc, DK_EDIT); return (LRESULT)g_br_edit_dk; }
-    SetBkMode(dc, TRANSPARENT);
-    LOGBRUSH lb; GetObject(bg, sizeof(lb), &lb); SetBkColor(dc, lb.lbColor);
-    return (LRESULT)bg;
+
+// ---------------------------------------------------------------- drawing
+// Shapes are drawn with GDI+ (anti-aliased), text with GDI (ClearType). Every paint goes to a memory bitmap first and
+// is copied to the window in one step, so nothing flickers. Controls that Materia draws:
+//   MateriaNav   the tab strip (TCM_GETITEMCOUNT, TCM_GETCURSEL, TCM_SETCURFOCUS like a tab control; tests use them)
+//   MateriaSeg   segmented choice (Text size, Theme, the Settings sub-pages)
+//   buttons      BS_OWNERDRAW: normal, primary (accent fill), danger (red), link, reset icon and the graphics-mode rows
+//   dropdowns    the closed field (the open list is Windows' own, in the theme's colors)
+//   cards        rounded panels behind the controls of a page, with their titles (Deco below)
+static ULONG_PTR g_gdip;
+static Gdiplus::Color gp_color(COLORREF c) { return Gdiplus::Color(255, GetRValue(c), GetGValue(c), GetBValue(c)); }
+static void round_path(Gdiplus::GraphicsPath& p, float x, float y, float w, float h, float r) {
+    float d = r * 2; if (d > w) d = w; if (d > h) d = h;
+    if (d < 1) { p.AddRectangle(Gdiplus::RectF(x, y, w, h)); return; }
+    p.AddArc(x, y, d, d, 180, 90); p.AddArc(x + w - d, y, d, d, 270, 90);
+    p.AddArc(x + w - d, y + h - d, d, d, 0, 90); p.AddArc(x, y + h - d, d, d, 90, 90);
+    p.CloseFigure();
 }
-// Radio buttons keep their themed glyph; only the label is drawn here, in the dark text color.
-static LRESULT dark_button_draw(NMCUSTOMDRAW* cd) {
-    if (!g_dark || cd->dwDrawStage != CDDS_PREPAINT) return CDRF_DODEFAULT;
-    HWND b = cd->hdr.hwndFrom;
-    LONG t = GetWindowLongW(b, GWL_STYLE) & BS_TYPEMASK;
-    if (t != BS_AUTORADIOBUTTON && t != BS_RADIOBUTTON && t != BS_AUTOCHECKBOX && t != BS_CHECKBOX) return CDRF_DODEFAULT;
-    HDC dc = cd->hdc; RECT rc = cd->rc;
-    FillRect(dc, &rc, g_page_brush);
-    bool radio = t == BS_AUTORADIOBUTTON || t == BS_RADIOBUTTON;
-    bool checked = SendMessageW(b, BM_GETCHECK, 0, 0) == BST_CHECKED, dis = !IsWindowEnabled(b);
-    bool hot = (cd->uItemState & CDIS_HOT) != 0, pressed = (cd->uItemState & CDIS_SELECTED) != 0;
-    HTHEME th = OpenThemeData(b, L"Button");
-    int part = radio ? BP_RADIOBUTTON : BP_CHECKBOX;
-    int base = checked ? (radio ? (int)RBS_CHECKEDNORMAL : (int)CBS_CHECKEDNORMAL) : (radio ? (int)RBS_UNCHECKEDNORMAL : (int)CBS_UNCHECKEDNORMAL);
-    int state = base + (dis ? 3 : pressed ? 2 : hot ? 1 : 0);
-    SIZE gs = { S(13), S(13) };
-    if (th) GetThemePartSize(th, dc, part, state, nullptr, TS_DRAW, &gs);
-    RECT g = { rc.left, rc.top + (rc.bottom - rc.top - gs.cy) / 2, rc.left + gs.cx, 0 }; g.bottom = g.top + gs.cy;
-    if (th) { DrawThemeBackground(th, dc, part, state, &g, nullptr); CloseThemeData(th); }
-    else DrawFrameControl(dc, &g, DFC_BUTTON, (radio ? DFCS_BUTTONRADIO : DFCS_BUTTONCHECK) | (checked ? DFCS_CHECKED : 0));
-    wchar_t text[256] = L""; GetWindowTextW(b, text, 256);
-    RECT tr = rc; tr.left = g.right + S(5);
-    HFONT of = (HFONT)SelectObject(dc, (HFONT)SendMessageW(b, WM_GETFONT, 0, 0));
-    SetBkMode(dc, TRANSPARENT); SetTextColor(dc, dis ? DK_DIM : DK_TEXT);
-    RECT meas = tr; DrawTextW(dc, text, -1, &meas, DT_SINGLELINE | DT_VCENTER | DT_CALCRECT);
-    DrawTextW(dc, text, -1, &tr, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
-    if ((cd->uItemState & CDIS_FOCUS) && !(SendMessageW(b, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS)) {
-        RECT f = { tr.left - 1, tr.top + (tr.bottom - tr.top - (meas.bottom - meas.top)) / 2 - 1, tr.left + (meas.right - meas.left) + 1, 0 };
-        f.bottom = f.top + (meas.bottom - meas.top) + 2;
-        DrawFocusRect(dc, &f);
+struct Gfx {
+    Gdiplus::Graphics g;
+    explicit Gfx(HDC dc) : g(dc) { g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias); g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf); }
+    void fill(const RECT& r, float rad, COLORREF c) {
+        Gdiplus::GraphicsPath p; round_path(p, (float)r.left, (float)r.top, (float)(r.right - r.left), (float)(r.bottom - r.top), rad);
+        Gdiplus::SolidBrush b(gp_color(c)); g.FillPath(&b, &p);
     }
+    void frame(const RECT& r, float rad, COLORREF c, float w) {           // a line of width w inside r
+        Gdiplus::GraphicsPath p; float in = w / 2;
+        round_path(p, r.left + in, r.top + in, r.right - r.left - w, r.bottom - r.top - w, rad - in > 0 ? rad - in : 0);
+        Gdiplus::Pen pen(gp_color(c), w); g.DrawPath(&pen, &p);
+    }
+    void line(float x1, float y1, float x2, float y2, COLORREF c, float w) {
+        Gdiplus::Pen pen(gp_color(c), w); pen.SetStartCap(Gdiplus::LineCapRound); pen.SetEndCap(Gdiplus::LineCapRound);
+        g.DrawLine(&pen, x1, y1, x2, y2);
+    }
+    void circle(float cx, float cy, float r, COLORREF c) { Gdiplus::SolidBrush b(gp_color(c)); g.FillEllipse(&b, cx - r, cy - r, 2 * r, 2 * r); }
+    void ring(float cx, float cy, float r, COLORREF c, float w) { Gdiplus::Pen pen(gp_color(c), w); g.DrawEllipse(&pen, cx - r + w / 2, cy - r + w / 2, 2 * r - w, 2 * r - w); }
+};
+static float SF(float v) { return v * g_dpi / 96.0f; }
+static void draw_text(HDC dc, const wchar_t* t, RECT r, HFONT f, COLORREF c, UINT flags) {
+    HGDIOBJ of = SelectObject(dc, f);
+    SetBkMode(dc, TRANSPARENT); SetTextColor(dc, c);
+    DrawTextW(dc, t, -1, &r, flags | DT_NOPREFIX);
     SelectObject(dc, of);
-    return CDRF_SKIPDEFAULT;
 }
-// The tab strip: Windows has no dark theme for it, so in dark mode it is painted here.
-static LRESULT CALLBACK tab_subclass(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
-    if (g_dark && m == WM_ERASEBKGND) return 1;
-    if (g_dark && m == WM_PAINT) {
-        PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps);
-        RECT cr; GetClientRect(h, &cr);
-        FillRect(dc, &cr, g_br_main_dk);
-        RECT body = cr; TabCtrl_AdjustRect(h, FALSE, &body);
-        RECT frame = { body.left - 1, body.top - 1, body.right + 1, body.bottom + 1 };
-        HBRUSH bb = CreateSolidBrush(DK_BORDER); FrameRect(dc, &frame, bb);
-        HFONT of = (HFONT)SelectObject(dc, g_font);
-        SetBkMode(dc, TRANSPARENT);
-        int sel = TabCtrl_GetCurSel(h), n = TabCtrl_GetItemCount(h);
-        POINT pt; GetCursorPos(&pt); ScreenToClient(h, &pt);
-        for (int i = 0; i < n; ++i) {
-            RECT r; TabCtrl_GetItemRect(h, i, &r);
-            bool s = i == sel, hot = PtInRect(&r, pt);
-            if (s) { r.top -= S(2); r.bottom += 1; }
-            HBRUSH fb = CreateSolidBrush(s ? DK_PAGE : hot ? RGB(52, 52, 52) : DK_TAB);
-            FillRect(dc, &r, fb); DeleteObject(fb);
-            FrameRect(dc, &r, bb);
-            if (s) { RECT a = { r.left + 1, r.top, r.right - 1, r.top + S(2) }; HBRUSH ab = CreateSolidBrush(DK_ACCENT); FillRect(dc, &a, ab); DeleteObject(ab);
-                     RECT gap = { r.left + 1, r.bottom - 1, r.right - 1, r.bottom + 1 }; FillRect(dc, &gap, g_br_page_dk); }
-            wchar_t text[64] = L""; TCITEMW ti = {}; ti.mask = TCIF_TEXT; ti.pszText = text; ti.cchTextMax = 64; TabCtrl_GetItem(h, i, &ti);
-            SetTextColor(dc, s ? RGB(255, 255, 255) : DK_TEXT);
-            DrawTextW(dc, text, -1, &r, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+static int text_width(HFONT f, const wchar_t* t) {
+    HDC dc = GetDC(nullptr); HGDIOBJ of = SelectObject(dc, f);
+    RECT r = {}; DrawTextW(dc, t, -1, &r, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+    SelectObject(dc, of); ReleaseDC(nullptr, dc);
+    return r.right;
+}
+// A memory bitmap the size of a window's client area: draw into dc, then the destructor copies it to the window.
+struct Buffered {
+    HDC out, dc; HBITMAP bm; HGDIOBJ old; RECT rc;
+    Buffered(HDC target, const RECT& r) : out(target), rc(r) {
+        dc = CreateCompatibleDC(out); bm = CreateCompatibleBitmap(out, r.right - r.left > 0 ? r.right - r.left : 1, r.bottom - r.top > 0 ? r.bottom - r.top : 1);
+        old = SelectObject(dc, bm); SetViewportOrgEx(dc, -r.left, -r.top, nullptr);
+    }
+    ~Buffered() {
+        SetViewportOrgEx(dc, 0, 0, nullptr);
+        BitBlt(out, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, dc, 0, 0, SRCCOPY);
+        SelectObject(dc, old); DeleteObject(bm); DeleteDC(dc);
+    }
+};
+// A line width that scales but never drops below v pixels.
+static float hair(float v = 1) { float s = SF(v); return s < v ? v : s; }
+static void focus_ring(Gfx& g, RECT r, float rad) { g.frame(r, rad, col::accent, hair(2)); }
+static bool keyboard_cues(HWND h) { return !(SendMessageW(h, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS); }
+
+// ---- the tab strip at the top: the open tab in the strong font over an accent bar, hover in a rounded fill
+enum { TAB_SETUP, TAB_MODS, TAB_SETTINGS, TAB_TOOLS, TAB_OPTIONS, TAB_ABOUT, TAB_COUNT };
+static const wchar_t* const TAB_NAMES[TAB_COUNT] = { L"Setup", L"Mods", L"Settings", L"Tools", L"Options", L"About" };
+static int g_nav_sel = 0, g_nav_hot = -1, g_nav_paints = 0;
+static const UINT NAV_PAINTS = WM_APP + 42;          // tests: how often the strip has painted (hover must not repaint it)
+// Tab i's rectangle. Measured once per font, scale and strip height (hover and paint only look them up).
+static RECT nav_item(HWND h, int i) {
+    static RECT r[TAB_COUNT]; static HFONT font; static int scale = -1, height = -1;
+    RECT c; GetClientRect(h, &c);
+    if (font != g_bold || scale != S(1000) || height != c.bottom) {
+        font = g_bold; scale = S(1000); height = c.bottom;
+        int x = S(12);
+        for (int k = 0; k < TAB_COUNT; ++k) { int w = text_width(g_bold, TAB_NAMES[k]) + S(32); r[k] = { x, 0, x + w, c.bottom }; x += w; }
+    }
+    return i >= 0 && i < TAB_COUNT ? r[i] : RECT{};
+}
+static int nav_hit(HWND h, int x, int y) {
+    for (int i = 0; i < TAB_COUNT; ++i) { RECT r = nav_item(h, i); POINT p = { x, y }; if (PtInRect(&r, p)) return i; }
+    return -1;
+}
+static void nav_select(HWND h, int i, bool notify) {
+    if (i < 0 || i >= TAB_COUNT) return;
+    g_nav_sel = i;
+    InvalidateRect(h, nullptr, FALSE);
+    if (notify) { NMHDR n = { h, (UINT_PTR)GetDlgCtrlID(h), (UINT)TCN_SELCHANGE }; SendMessageW(GetParent(h), WM_NOTIFY, n.idFrom, (LPARAM)&n); }
+}
+static LRESULT CALLBACK nav_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    switch (m) {
+    case TCM_GETITEMCOUNT: return TAB_COUNT;
+    case NAV_PAINTS: return g_nav_paints;
+    case TCM_GETCURSEL: return g_nav_sel;
+    case TCM_SETCURSEL: { int was = g_nav_sel; nav_select(h, (int)w, false); return was; }
+    case TCM_SETCURFOCUS: if ((int)w != g_nav_sel) nav_select(h, (int)w, true); return 0;
+    case WM_GETDLGCODE: return DLGC_WANTARROWS;
+    case WM_SETFOCUS: case WM_KILLFOCUS: InvalidateRect(h, nullptr, FALSE); return 0;
+    case WM_LBUTTONDOWN: { SetFocus(h); int i = nav_hit(h, (short)LOWORD(l), (short)HIWORD(l)); if (i >= 0 && i != g_nav_sel) nav_select(h, i, true); return 0; }
+    case WM_KEYDOWN:
+        if (w == VK_LEFT && g_nav_sel > 0) nav_select(h, g_nav_sel - 1, true);
+        if (w == VK_RIGHT && g_nav_sel < TAB_COUNT - 1) nav_select(h, g_nav_sel + 1, true);
+        return 0;
+    case WM_MOUSEMOVE: {
+        int i = nav_hit(h, (short)LOWORD(l), (short)HIWORD(l));
+        if (i != g_nav_hot) { g_nav_hot = i; InvalidateRect(h, nullptr, FALSE); }   // repaint only when the hovered tab changes
+        TRACKMOUSEEVENT te = { sizeof(te), TME_LEAVE, h, 0 }; TrackMouseEvent(&te);
+        return 0;
+    }
+    case WM_MOUSELEAVE: if (g_nav_hot >= 0) { g_nav_hot = -1; InvalidateRect(h, nullptr, FALSE); } return 0;
+    case WM_SETCURSOR: {
+        POINT p; GetCursorPos(&p); ScreenToClient(h, &p);
+        if (nav_hit(h, p.x, p.y) >= 0) { SetCursor(LoadCursor(nullptr, IDC_HAND)); return TRUE; }
+        break;
+    }
+    case WM_ERASEBKGND: return 1;
+    case WM_PAINT: {
+        PAINTSTRUCT ps; HDC target = BeginPaint(h, &ps);
+        RECT c; GetClientRect(h, &c);
+        ++g_nav_paints;
+        {
+            Buffered b(target, c);
+            FillRect(b.dc, &c, g_br_page);
+            {
+                Gfx g(b.dc);
+                g.line(0, c.bottom - SF(0.5f), (float)c.right, c.bottom - SF(0.5f), col::divider, hair());
+                for (int i = 0; i < TAB_COUNT; ++i) {
+                    RECT r = nav_item(h, i);
+                    if (i == g_nav_hot && i != g_nav_sel) { RECT in = { r.left + S(4), r.top + S(6), r.right - S(4), r.bottom - S(6) }; g.fill(in, SF(6), col::hover); }
+                    if (i == g_nav_sel) { RECT bar = { r.left + S(14), r.bottom - S(3), r.right - S(14), r.bottom }; g.fill(bar, SF(1.5f), col::accent); }
+                    if (i == g_nav_sel && GetFocus() == h && keyboard_cues(h)) { RECT f = { r.left + S(4), r.top + S(5), r.right - S(4), r.bottom - S(5) }; focus_ring(g, f, SF(6)); }
+                }
+            }
+            for (int i = 0; i < TAB_COUNT; ++i)
+                draw_text(b.dc, TAB_NAMES[i], nav_item(h, i), i == g_nav_sel ? g_bold : g_font, i == g_nav_sel ? col::text : col::muted,
+                          DT_SINGLELINE | DT_CENTER | DT_VCENTER);
         }
-        DeleteObject(bb);
-        SelectObject(dc, of);
         EndPaint(h, &ps);
         return 0;
     }
-    if (g_dark && m == WM_MOUSEMOVE) {                                   // repaint the hover highlight
-        TRACKMOUSEEVENT te = { sizeof(te), TME_LEAVE, h, 0 }; TrackMouseEvent(&te);
-        InvalidateRect(h, nullptr, FALSE);
     }
-    if (g_dark && m == WM_MOUSELEAVE) InvalidateRect(h, nullptr, FALSE);
+    return DefWindowProcW(h, m, w, l);
+}
+
+// ---- cards and other shapes behind a page's controls, laid out with the same rules as the controls (Lay)
+enum { DECO_CARD, DECO_DIVIDER, DECO_FIELD, DECO_ICON };
+struct Deco { Lay l; int kind; wstr text; };
+static std::vector<Deco> g_deco;
+static SIZE g_virt;                              // the shown page's laid-out size in DU (at least its design size)
+static RECT lay_rect(const Lay& l, SIZE base, SIZE now);
+static RECT to_px(RECT r) { return { S(r.left), S(r.top), S(r.right), S(r.bottom) }; }
+static void deco(HWND pg, int kind, int x, int y, int w, int h, const wchar_t* text = nullptr) {
+    g_deco.push_back({ { nullptr, pg, { x, y, x + w, y + h }, g_ah, g_av, F_TEXT }, kind, text ? text : L"" });
+}
+static RECT deco_px(const Deco& d) { RECT r = lay_rect(d.l, g_page_base, g_virt); OffsetRect(&r, 0, -g_scroll); return to_px(r); }
+// The color behind a control: a card's, a field's or the page's.
+static COLORREF bg_behind(HWND c) {
+    HWND pg = GetParent(c);
+    RECT r; GetWindowRect(c, &r); MapWindowPoints(nullptr, pg, (POINT*)&r, 2);
+    POINT mid = { (r.left + r.right) / 2, (r.top + r.bottom) / 2 };
+    COLORREF bg = col::page;
+    for (const Deco& d : g_deco) {
+        if (d.l.parent != pg || (d.kind != DECO_CARD && d.kind != DECO_FIELD)) continue;
+        RECT dr = deco_px(d);
+        if (PtInRect(&dr, mid)) bg = d.kind == DECO_FIELD ? col::field : col::surface;   // fields sit on cards: the last one wins
+    }
+    return bg;
+}
+static void paint_decos(HWND pg, HDC dc) {
+    Gfx g(dc);
+    float one = hair();
+    for (const Deco& d : g_deco) {
+        if (d.l.parent != pg) continue;
+        RECT r = deco_px(d);
+        if (d.kind == DECO_CARD) { g.fill(r, SF(8), col::surface); g.frame(r, SF(8), col::divider, one); }
+        if (d.kind == DECO_FIELD) { g.fill(r, SF(6), col::field); g.frame(r, SF(6), col::border, one); }
+        if (d.kind == DECO_DIVIDER) g.line((float)r.left, r.top + one / 2, (float)r.right, r.top + one / 2, col::divider, one);
+    }
+    g.g.Flush();
+    for (const Deco& d : g_deco) {
+        if (d.l.parent != pg) continue;
+        RECT r = deco_px(d);
+        if (d.kind == DECO_CARD && !d.text.empty()) {
+            RECT t = { r.left + S(16), r.top + S(12), r.right - S(16), r.top + S(40) };
+            draw_text(dc, d.text.c_str(), t, g_head, col::text, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+        }
+        if (d.kind == DECO_ICON) {
+            HICON ic = (HICON)LoadImageW(g_inst, MAKEINTRESOURCEW(1), IMAGE_ICON, r.right - r.left, r.bottom - r.top, LR_DEFAULTCOLOR);
+            if (ic) { DrawIconEx(dc, r.left, r.top, ic, r.right - r.left, r.bottom - r.top, 0, nullptr, DI_NORMAL); DestroyIcon(ic); }
+        }
+    }
+}
+
+// ---- buttons (BS_OWNERDRAW). The kind is a window property; hover is tracked by btn_subclass.
+enum { BK_NORMAL, BK_PRIMARY, BK_DANGER, BK_LINK, BK_RESET, BK_ROW };
+static int btn_kind(HWND b) { return (int)(INT_PTR)GetPropW(b, L"MateriaKind") - 1; }
+static bool btn_hot(HWND b) { return GetPropW(b, L"MateriaHot") != nullptr; }
+// The mode Materia recommends: DX11 + Luma, the only real DLSS upscaling (TAA replaced, game motion vectors), plus HDR
+// and DLSS 5 (OptiScaler or the RenoDX add-on). DX12 has DLAA only.
+static const int BEST_STACK = ST_DX11;
+// The footer status: wraps to two lines at most, centered vertically beside the Apply buttons.
+static void draw_status(const DRAWITEMSTRUCT* di) {
+    RECT rc = di->rcItem;
+    Buffered buf(di->hDC, rc);
+    FillRect(buf.dc, &rc, brush_for(bg_behind(di->hwndItem)));
+    wchar_t text[512] = L""; GetWindowTextW(di->hwndItem, text, 512);
+    HGDIOBJ of = SelectObject(buf.dc, g_font);
+    SetBkMode(buf.dc, TRANSPARENT); SetTextColor(buf.dc, col::muted);
+    RECT m = rc; DrawTextW(buf.dc, text, -1, &m, DT_WORDBREAK | DT_NOPREFIX | DT_CALCRECT);
+    RECT r = rc; int h = m.bottom - m.top;
+    if (h < rc.bottom - rc.top) r.top += (rc.bottom - rc.top - h) / 2;
+    DrawTextW(buf.dc, text, -1, &r, DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS | DT_EDITCONTROL);
+    SelectObject(buf.dc, of);
+}
+static void draw_button(const DRAWITEMSTRUCT* di) {
+    HWND b = di->hwndItem;
+    int kind = btn_kind(b);
+    if (kind < 0) return;
+    RECT rc = di->rcItem;
+    bool dis = (di->itemState & ODS_DISABLED) != 0, down = (di->itemState & ODS_SELECTED) != 0, hot = btn_hot(b) && !dis;
+    bool focus = (di->itemState & ODS_FOCUS) && !(di->itemState & ODS_NOFOCUSRECT);
+    wchar_t text[256] = L""; GetWindowTextW(b, text, 256);
+    Buffered buf(di->hDC, rc);
+    HDC dc = buf.dc;
+    COLORREF bg = bg_behind(b);
+    FillRect(dc, &rc, brush_for(bg));
+    float one = hair(), rad = SF(6);
+    if (kind == BK_LINK) {
+        HFONT f = (hot || focus) ? g_link : g_font;
+        draw_text(dc, text, rc, f, dis ? col::disabled : col::accent, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+        return;
+    }
+    if (kind == BK_RESET) {                                             // a small round button with a circular arrow
+        Gfx g(dc);
+        if (hot || down) g.fill(rc, (rc.bottom - rc.top) / 2.0f, down ? col::pressed : col::hover);
+        float cx = (rc.left + rc.right) / 2.0f, cy = (rc.top + rc.bottom) / 2.0f, r = SF(6.5f), w = SF(1.6f) < 1.2f ? 1.2f : SF(1.6f);
+        Gdiplus::Pen pen(gp_color(col::muted), w); pen.SetStartCap(Gdiplus::LineCapRound); pen.SetEndCap(Gdiplus::LineCapRound);
+        g.g.DrawArc(&pen, cx - r, cy - r, 2 * r, 2 * r, -60, 300);
+        float ax = cx + r * 0.5f, ay = cy - r * 0.866f;                  // arrow head at the arc's start
+        g.line(ax, ay, ax - SF(3.5f), ay - SF(2.5f), col::muted, w);
+        g.line(ax, ay, ax - SF(0.5f), ay + SF(4), col::muted, w);
+        if (focus) focus_ring(g, rc, (rc.bottom - rc.top) / 2.0f);
+        return;
+    }
+    if (kind == BK_ROW) {                                               // a graphics mode: radio, title, tag, description
+        bool sel = GetPropW(b, L"MateriaSel") != nullptr;
+        int s = GetDlgCtrlID(b) - 200;                                  // ID_RADIO0
+        {
+            Gfx g(dc);
+            if (sel || hot) g.fill(rc, SF(6), sel ? col::selected : col::hover);
+            if (sel) { RECT bar = { rc.left, rc.top + S(12), rc.left + S(3), rc.bottom - S(12) }; g.fill(bar, SF(1.5f), col::accent); }
+            float cx = rc.left + SF(22), cy = rc.top + SF(21);
+            if (sel) { g.ring(cx, cy, SF(9), col::accent, SF(2)); g.circle(cx, cy, SF(4.5f), col::accent); }
+            else g.ring(cx, cy, SF(9), dis ? col::disabled : col::muted, SF(1.5f));
+            if (focus) focus_ring(g, rc, SF(6));
+        }
+        RECT t = { rc.left + S(42), rc.top + S(10), rc.right - S(12), rc.top + S(32) };
+        int tw = text_width(g_bold, text);
+        draw_text(dc, text, t, g_bold, dis ? col::disabled : col::text, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+        if (s == BEST_STACK) {                                      // "Recommended" pill after the title
+            int pw = text_width(g_small, L"Recommended") + S(16);
+            RECT p = { t.left + tw + S(10), t.top + S(1), t.left + tw + S(10) + pw, t.bottom - S(1) };
+            if (p.right <= t.right) {
+                { Gfx g(dc); g.fill(p, (p.bottom - p.top) / 2.0f, col::accent_fill); }
+                draw_text(dc, L"Recommended", p, g_small, col::on_accent, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+            }
+        }
+        RECT d = { rc.left + S(42), rc.top + S(32), rc.right - S(12), rc.bottom - S(6) };
+        draw_text(dc, s >= 0 && s < ST_COUNT ? STACKS[s].desc : L"", d, g_font, col::muted, DT_SINGLELINE | DT_END_ELLIPSIS);
+        return;
+    }
+    COLORREF fill = bg, line = col::border, ink = col::text;
+    if (kind == BK_PRIMARY) { fill = dis ? col::hover : down ? col::accent_fill : hot ? col::accent_hot : col::accent_fill; line = fill; ink = dis ? col::disabled : col::on_accent; }
+    else {
+        fill = down ? col::pressed : hot ? col::hover : bg;
+        if (kind == BK_DANGER) { line = dis ? col::divider : col::bad; ink = dis ? col::disabled : col::bad; }
+        else { line = dis ? col::divider : hot ? col::muted : col::border; ink = dis ? col::disabled : col::text; }
+    }
+    {
+        Gfx g(dc);
+        g.fill(rc, rad, fill);
+        if (focus) focus_ring(g, rc, rad); else g.frame(rc, rad, line, one);
+    }
+    RECT t = rc; InflateRect(&t, -S(8), 0);
+    draw_text(dc, text, t, g_font, ink, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_END_ELLIPSIS);
+}
+static void radio_step(HWND b, int dir);
+static void draw_item(const DRAWITEMSTRUCT* di) { if (di->CtlType == ODT_STATIC) draw_status(di); else draw_button(di); }
+static LRESULT CALLBACK btn_subclass(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
+    switch (m) {
+    case WM_MOUSEMOVE:
+        if (!btn_hot(h)) {
+            SetPropW(h, L"MateriaHot", (HANDLE)1); InvalidateRect(h, nullptr, FALSE);
+            TRACKMOUSEEVENT te = { sizeof(te), TME_LEAVE, h, 0 }; TrackMouseEvent(&te);
+        }
+        break;
+    case WM_MOUSELEAVE: RemovePropW(h, L"MateriaHot"); InvalidateRect(h, nullptr, FALSE); break;
+    case WM_LBUTTONDBLCLK: m = WM_LBUTTONDOWN; break;                    // a quick second click is a click, not lost
+    case WM_SETCURSOR: if (btn_kind(h) == BK_LINK) { SetCursor(LoadCursor(nullptr, IDC_HAND)); return TRUE; } break;
+    case WM_ERASEBKGND: return 1;
+    case WM_GETDLGCODE: if (btn_kind(h) == BK_ROW) return DefSubclassProc(h, m, w, l) | DLGC_WANTARROWS; break;
+    case WM_KEYDOWN: if (btn_kind(h) == BK_ROW && (w == VK_UP || w == VK_DOWN)) { radio_step(h, w == VK_UP ? -1 : 1); return 0; } break;
+    case WM_NCDESTROY: RemovePropW(h, L"MateriaKind"); RemovePropW(h, L"MateriaHot"); RemovePropW(h, L"MateriaSel"); break;
+    }
     return DefSubclassProc(h, m, w, l);
 }
 
+// ---- dropdowns: Materia draws the closed field (text, "(preset)" muted, chevron); Windows opens the list.
+static LRESULT CALLBACK combo_subclass(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
+    switch (m) {
+    case WM_ERASEBKGND: return 1;
+    case WM_PAINT: {
+        PAINTSTRUCT ps; HDC target = BeginPaint(h, &ps);
+        RECT c; GetClientRect(h, &c);
+        {
+            Buffered b(target, c);
+            bool dis = !IsWindowEnabled(h), focus = GetFocus() == h, hot = GetPropW(h, L"MateriaHot") != nullptr && !dis;
+            bool open = SendMessageW(h, CB_GETDROPPEDSTATE, 0, 0) != 0;
+            FillRect(b.dc, &c, brush_for(bg_behind(h)));
+            wchar_t t[256] = L"";
+            int i = (int)SendMessageW(h, CB_GETCURSEL, 0, 0);
+            if (i >= 0 && SendMessageW(h, CB_GETLBTEXTLEN, i, 0) < 255) SendMessageW(h, CB_GETLBTEXT, i, (LPARAM)t);
+            float one = hair();
+            {
+                Gfx g(b.dc);
+                g.fill(c, SF(6), dis ? col::surface : hot || open ? col::hover : col::field);
+                if (focus && keyboard_cues(h)) focus_ring(g, c, SF(6)); else g.frame(c, SF(6), dis ? col::divider : open ? col::accent : col::border, one);
+                float cx = c.right - SF(18), cy = (c.top + c.bottom) / 2.0f, s = SF(4);
+                g.line(cx - s, cy - s / 2, cx, cy + s / 2, dis ? col::disabled : col::muted, SF(1.5f));
+                g.line(cx, cy + s / 2, cx + s, cy - s / 2, dis ? col::disabled : col::muted, SF(1.5f));
+            }
+            RECT tr = { c.left + S(10), c.top, c.right - S(34), c.bottom };
+            wstr s = t, mark = L"  (preset)";
+            bool pre = s.size() > mark.size() && s.compare(s.size() - mark.size(), mark.size(), mark) == 0;
+            if (pre) s.resize(s.size() - mark.size());
+            HFONT f = (HFONT)SendMessageW(h, WM_GETFONT, 0, 0);
+            draw_text(b.dc, s.c_str(), tr, f, dis ? col::disabled : col::text, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+            if (pre) {
+                int sw = text_width(f, s.c_str());
+                RECT pr = { tr.left + sw + S(6), tr.top, tr.right, tr.bottom };
+                if (pr.right - pr.left > S(40)) draw_text(b.dc, L"(preset)", pr, f, dis ? col::disabled : col::muted, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+            }
+        }
+        EndPaint(h, &ps);
+        return 0;
+    }
+    case WM_MOUSEMOVE:
+        if (!GetPropW(h, L"MateriaHot")) {
+            SetPropW(h, L"MateriaHot", (HANDLE)1); InvalidateRect(h, nullptr, FALSE);
+            TRACKMOUSEEVENT te = { sizeof(te), TME_LEAVE, h, 0 }; TrackMouseEvent(&te);
+        }
+        break;
+    case WM_MOUSELEAVE: RemovePropW(h, L"MateriaHot"); InvalidateRect(h, nullptr, FALSE); break;
+    case WM_NCDESTROY: RemovePropW(h, L"MateriaHot"); break;
+    case WM_SETFOCUS: case WM_KILLFOCUS: case WM_ENABLE: case CB_SETCURSEL: case WM_KEYDOWN: case WM_KEYUP: case WM_CHAR:
+    case WM_LBUTTONDOWN: case WM_LBUTTONUP: case CB_SHOWDROPDOWN: case WM_CAPTURECHANGED: {
+        LRESULT r = DefSubclassProc(h, m, w, l);                           // Windows may draw the field itself here
+        InvalidateRect(h, nullptr, FALSE);
+        return r;
+    }
+    }
+    return DefSubclassProc(h, m, w, l);
+}
+// The render scale slider: a rounded track, accent up to the thumb, a round thumb.
+static LRESULT slider_draw(NMCUSTOMDRAW* cd) {
+    if (cd->dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
+    if (cd->dwDrawStage != CDDS_ITEMPREPAINT) return CDRF_DODEFAULT;
+    HWND h = cd->hdr.hwndFrom;
+    bool dis = !IsWindowEnabled(h);
+    if (cd->dwItemSpec == TBCD_TICS) return CDRF_SKIPDEFAULT;
+    RECT th; SendMessageW(h, TBM_GETTHUMBRECT, 0, (LPARAM)&th);
+    float mid = (th.left + th.right) / 2.0f;
+    Gfx g(cd->hdc);
+    if (cd->dwItemSpec == TBCD_CHANNEL) {
+        RECT c; GetClientRect(h, &c); FillRect(cd->hdc, &c, brush_for(bg_behind(h)));
+        RECT ch = cd->rc; float cy = (ch.top + ch.bottom) / 2.0f, w = SF(4);
+        g.line(ch.left + w, cy, ch.right - w, cy, dis ? col::divider : col::border, w);
+        if (!dis) g.line(ch.left + w, cy, mid, cy, col::accent, w);
+        return CDRF_SKIPDEFAULT;
+    }
+    if (cd->dwItemSpec == TBCD_THUMB) {
+        float cy = (th.top + th.bottom) / 2.0f, r = SF(8);
+        g.circle(mid, cy, r, dis ? col::disabled : col::on_accent);
+        g.ring(mid, cy, r, dis ? col::divider : col::accent, SF(2));
+        if (GetFocus() == h && keyboard_cues(h)) g.ring(mid, cy, r + SF(3), col::accent, SF(1.5f));
+        return CDRF_SKIPDEFAULT;
+    }
+    return CDRF_DODEFAULT;
+}
+// Text colors and backgrounds of statics, read-only edits, edits and the open dropdown lists.
+static LRESULT ctl_colors(UINT m, HDC dc, HWND ctl, COLORREF ink) {
+    bool edit = m == WM_CTLCOLOREDIT || ctl == g_report_edit;          // the report is the only read-only edit
+    COLORREF bg = m == WM_CTLCOLORLISTBOX || edit ? col::field : bg_behind(ctl);
+    SetTextColor(dc, !IsWindowEnabled(ctl) ? col::disabled : ink);
+    SetBkColor(dc, bg);
+    if (!edit && m != WM_CTLCOLORLISTBOX) SetBkMode(dc, TRANSPARENT);
+    return (LRESULT)brush_for(bg);
+}
 // ---------------------------------------------------------------- in-game options (ff7remakedevice.sav)
 // Documents\My Games\FINAL FANTASY VII REMAKE\<Steam|Epic>\<id>\ff7remakedevice.sav: 1056 bytes, "COSD" blocks at
 // 0x10 and 0x400, no checksum. Offsets mapped from two samples (docs/ingame-settings-sav.md). The first write keeps
@@ -1441,7 +1802,7 @@ static bool apply_all(wstr& summary) {
     unsigned rw, rh; render_size(g_stack, rw, rh);
     if (rw > 4096 || rh > 4096)
         notes += fmt(L" Render size about %ux%u is above the 4096 px limit: shadows will break. Pick DLSS or a lower render resolution.", rw, rh);
-    if (is_file(g_game + L"ff7_cvars_test.txt")) notes += L" The anti-placebo test is still on (Tools page), so only the test profile applies.";
+    if (is_file(g_game + L"ff7_cvars_test.txt")) notes += L" The anti-placebo test is still on (Tools), so only the test profile applies.";
     g_sys.loader = installed_loader();
     if (g_sys.loader.empty()) notes += L" FF7R Loader (xinput1_3.dll) is missing from the game folder: nothing applies until it is there.";
     else if (g_sys.loader == L"other") notes += L" The xinput1_3.dll in the game folder is another mod's, not FF7R Loader.";
@@ -1664,12 +2025,12 @@ static wstr loader_note() {
     auto num = [&](const char* key) { size_t p = sum.find(key); return p == str::npos ? 0 : atoi(sum.c_str() + p + strlen(key)); };
     if (num(" safe=")) {
         bool kept = false; for (const wstr& f : loader_state_files()) kept = kept || is_file(f);
-        return kept ? L"The game failed to start with the loader (game update?), so the loader's features are off. Check for updates (Tools) or Apply to retry."
+        return kept ? L"The game failed to start with the loader (game update?), so the loader's features are off. Check for updates (About) or Apply to retry."
                     : L"";
     }
     int off = num(" off=");
     if (sum.find("build=unlisted") == str::npos || off <= 0) return L"";
-    return fmt(L"Materia doesn't know this game version (game update?): %d loader feature%ls off. Check for updates (Tools)%ls", off,
+    return fmt(L"Materia doesn't know this game version (game update?): %d loader feature%ls off. Check for updates (About)%ls", off,
                off == 1 ? L" is" : L"s are", num(" held=") ? L", or try After a game update (Fixes)." : L".");
 }
 // Steam's own launch options for the game ("" = none): userdata\<id>\config\localconfig.vdf, newest account first.
@@ -1833,65 +2194,102 @@ static void refresh_enabled() {
     if (g_scale_edit) EnableWindow(g_scale_edit, custom);
     if (g_scale_bar) EnableWindow(g_scale_bar, custom);
 }
+// The help line at the bottom of each Settings page: the pointed-at setting, or the page's own note.
 static int g_help_shown = -2;
+static const wchar_t* page_note(int p) {
+    if (p == P_IMAGE) return L"With Luma, use its own sliders (Home key in game) for sharpness, grain and bloom.";
+    if (p == P_PERF) return L"Stutter: compile shaders with SCSKiller (Tools) before playing. In DX12, Async Shader Compile catches the rest. "
+                            L"Don't run SCSKiller's recorder with Async: both use d3d12.dll.";
+    return L"Point at a setting to see what it does. Grayed out: not used in this graphics mode.";
+}
 static void show_help(int i) {
-    if (!g_help) return;
     g_help_shown = i;
-    if (i < 0) { SetWindowTextW(g_help, L"Point at a setting to see what it does. Grayed out = not used in the selected mode."); return; }
-    wstr t = wstr(OPTS[i].label) + L": " + OPTS[i].help;
-    if (OPTS[i].modes != M_ALL) {
-        static const wchar_t* names[ST_COUNT] = { L"DX11 + Luma", L"DX12 + Async", L"DX12 no mods", L"game default" };
-        t += L"  [Applies to: ";
-        bool first = true;
-        for (int s = 0; s < ST_COUNT; ++s) if (OPTS[i].modes & STACK_MASK[s]) { t += (first ? L"" : L", ") + wstr(names[s]); first = false; }
-        t += L"]";
+    for (int p = P_DISPLAY; p <= P_FIXES; ++p) {
+        if (!g_help_pg[p]) continue;
+        if (i < 0 || OPTS[i].page != p) { SetWindowTextW(g_help_pg[p], page_note(p)); continue; }
+        wstr t = wstr(OPTS[i].label) + L": " + OPTS[i].help;
+        if (OPTS[i].modes != M_ALL) {
+            static const wchar_t* names[ST_COUNT] = { L"DX11 + Luma", L"DX12 + Async", L"DX12 no mods", L"game default" };
+            t += L" Used in: ";
+            bool first = true;
+            for (int s = 0; s < ST_COUNT; ++s) if (OPTS[i].modes & STACK_MASK[s]) { t += (first ? L"" : L", ") + wstr(names[s]); first = false; }
+            t += L".";
+        }
+        SetWindowTextW(g_help_pg[p], t.c_str());
     }
-    SetWindowTextW(g_help, t.c_str());
 }
 static void relayout();
+static int g_shown = P_SETUP;                    // the page on screen
+static int g_settings_page = P_DISPLAY;          // the Settings tab's sub-page
+static int tab_page(int t) {
+    static const int P[TAB_COUNT] = { P_SETUP, P_MODS, -1, P_TOOLS, P_OPTIONS, P_ABOUT };
+    return t == TAB_SETTINGS ? g_settings_page : t >= 0 && t < TAB_COUNT ? P[t] : P_SETUP;
+}
+static wstr log_report();
+static void seg_pick(HWND h, int i, bool notify);
 static void select_page(int p) {
     if (g_tip) SendMessageW(g_tip, TTM_POP, 0, 0);                       // no tip left from the last page
+    if (p >= P_DISPLAY && p <= P_FIXES) {
+        g_settings_page = p;
+        for (int q = P_DISPLAY; q <= P_FIXES; ++q) if (g_subnav[q]) seg_pick(g_subnav[q], p - P_DISPLAY, false);
+    }
+    g_shown = p;
     if (g_scroll) { g_scroll = 0; relayout(); }
-    for (int i = 0; i < P_COUNT; ++i) ShowWindow(g_pages[i], i == p ? SW_SHOW : SW_HIDE);
+    for (int i = 0; i < P_COUNT; ++i) if (g_pages[i]) ShowWindow(g_pages[i], i == p ? SW_SHOW : SW_HIDE);
     if (p == P_TOOLS && g_report_edit) SetWindowTextW(g_report_edit, log_report().c_str());
+    bool about = p == P_ABOUT;                                          // About has nothing to apply
+    for (HWND b : { g_apply_btn, g_play_btn }) if (b) ShowWindow(b, about ? SW_HIDE : SW_SHOW);
     show_help(-1);
+}
+static void select_tab(int t) {
+    if (g_nav) nav_select(g_nav, t, false);
+    select_page(tab_page(t));
+}
+// Opens a page by its Page number (what --tab passes, the same numbers as Materia 4.13) and selects its tab.
+static void open_page(int p) {
+    if (p < 0 || p >= P_COUNT) p = P_SETUP;
+    int t = p >= P_DISPLAY && p <= P_FIXES ? TAB_SETTINGS : p == P_MODS ? TAB_MODS : p == P_TOOLS ? TAB_TOOLS
+          : p == P_OPTIONS ? TAB_OPTIONS : p == P_ABOUT ? TAB_ABOUT : TAB_SETUP;
+    if (g_nav) nav_select(g_nav, t, false);
+    select_page(p);
 }
 static bool changed(int i);
 static COLORREF tone_color(int tone);
-static bool is_link_id(int id);
 static int option_at_control(HWND c) { for (int i = 0; i < OPT_COUNT; ++i) if (c && (g_label[i] == c || g_combo[i] == c)) return i; return -1; }
 static int option_at_label(HWND c) { for (int i = 0; i < OPT_COUNT; ++i) if (c && g_label[i] == c) return i; return -1; }
+static void paint_scroll_thumb(HWND pg, HDC dc);
 static LRESULT CALLBACK page_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
     case WM_COMMAND: case WM_NOTIFY: case WM_HSCROLL: return SendMessageW(g_main, m, w, l);
+    case WM_DRAWITEM: draw_item((DRAWITEMSTRUCT*)l); return TRUE;
     case WM_CTLCOLORSTATIC: case WM_CTLCOLORBTN: case WM_CTLCOLOREDIT: case WM_CTLCOLORLISTBOX: {
-        HDC dc = (HDC)w;
+        HWND c = (HWND)l; int tone = TONE_NONE;
         if (m == WM_CTLCOLORSTATIC) {                                     // colored status texts
-            HWND c = (HWND)l; int tone = -1;
-            if (c == g_best_label) tone = TONE_GOOD;
-            else if (is_link_id(GetDlgCtrlID(c))) tone = TONE_INFO;
-            else if (c == g_mod_summary) tone = g_summary_tone;
+            int t = (int)(INT_PTR)GetPropW(c, L"MateriaTone");
+            if (t) tone = t - 1;
+            if (c == g_mod_summary || c == g_mods_head) tone = g_summary_tone;
             else if (c == g_preset_state) tone = g_preset_tone;
             else { for (int p = 0; p < P_COUNT; ++p) if (c == g_page_state[p]) tone = g_page_tone[p];
-                   if (tone < 0) { int i = option_at_label(c); if (i >= 0 && changed(i) && IsWindowEnabled(c)) tone = TONE_WARN; } }
-            if (tone >= 0) {
-                LRESULT r = g_dark ? dark_ctlcolor(m, dc, c, g_page_brush) : (SetBkMode(dc, TRANSPARENT), (LRESULT)g_page_brush);
-                SetTextColor(dc, tone_color(tone));
-                return r;
-            }
+                   int i = option_at_label(c); if (i >= 0 && changed(i) && IsWindowEnabled(c)) tone = TONE_WARN; }
         }
-        if (g_dark) return dark_ctlcolor(m, dc, (HWND)l, (HWND)l == g_report_edit ? g_br_edit_dk : g_page_brush);
-        if (m == WM_CTLCOLOREDIT || m == WM_CTLCOLORLISTBOX) break;
-        SetBkMode(dc, TRANSPARENT);
-        if ((HWND)l == g_report_edit) { SetBkColor(dc, GetSysColor(COLOR_WINDOW)); return (LRESULT)GetSysColorBrush(COLOR_WINDOW); }
-        if ((HWND)l == g_preset_desc || GetDlgCtrlID((HWND)l) == ID_HELP) SetTextColor(dc, GetSysColor(COLOR_WINDOWTEXT));
-        return (LRESULT)g_page_brush;
+        return ctl_colors(m, (HDC)w, c, tone_color(tone));
     }
-    case WM_ERASEBKGND: { RECT r; GetClientRect(h, &r); FillRect((HDC)w, &r, g_page_brush); paint_scroll_thumb(h, (HDC)w); return 1; }
+    case WM_ERASEBKGND: return 1;
+    case WM_PAINT: {
+        PAINTSTRUCT ps; HDC target = BeginPaint(h, &ps);
+        RECT c; GetClientRect(h, &c);
+        {
+            Buffered b(target, c);
+            FillRect(b.dc, &c, g_br_page);
+            paint_decos(h, b.dc);
+            paint_scroll_thumb(h, b.dc);
+        }
+        EndPaint(h, &ps);
+        return 0;
+    }
     case WM_SETCURSOR: {
         int i = option_at_control((HWND)w);
         if (i >= 0 && i != g_help_shown) show_help(i);
-        if (is_link_id(GetDlgCtrlID((HWND)w))) { SetCursor(LoadCursor(nullptr, IDC_HAND)); return TRUE; }
         break;
     }
     }
@@ -1902,28 +2300,38 @@ static LRESULT CALLBACK wheel_to_page(HWND h, UINT m, WPARAM w, LPARAM l, UINT_P
     if (m == WM_MOUSEWHEEL && !SendMessageW(h, CB_GETDROPPEDSTATE, 0, 0)) return SendMessageW(g_main, m, w, l);
     return DefSubclassProc(h, m, w, l);
 }
+static int font_kind(HFONT f) { return f == g_bold ? F_BOLD : f == g_small ? F_SMALL : f == g_head ? F_HEAD : f == g_title ? F_TITLE : F_TEXT; }
 static HWND mk(HWND parent, const wchar_t* cls, const wchar_t* text, DWORD style, int x, int y, int w, int h, int id, HFONT f = nullptr) {
     HWND c = CreateWindowExW(0, cls, text, style | WS_CHILD | WS_VISIBLE, S(x), S(y), S(w), S(h), parent, (HMENU)(INT_PTR)id, g_inst, nullptr);
     if (c && (!_wcsicmp(cls, WC_COMBOBOXW) || !_wcsicmp(cls, TRACKBAR_CLASSW))) SetWindowSubclass(c, wheel_to_page, 3, 0);
+    if (c && !_wcsicmp(cls, WC_COMBOBOXW)) SetWindowSubclass(c, combo_subclass, 4, 0);
     SendMessageW(c, WM_SETFONT, (WPARAM)(f ? f : g_font), TRUE);
-    if (g_laying && c) g_lay.push_back({ c, parent, { x, y, x + w, y + h }, g_ah, g_av, f == g_bold ? F_BOLD : f == g_small ? F_SMALL : F_TEXT });
+    if (g_laying && c) g_lay.push_back({ c, parent, { x, y, x + w, y + h }, g_ah, g_av, font_kind(f ? f : g_font) });
     return c;
 }
-// Sets the resize rule of a control already made.
-static HWND anchor(HWND c, int ah, int av) {
-    for (Lay& l : g_lay) if (l.h == c) { l.ah = ah; l.av = av; }
-    return c;
+// A button Materia draws (BK_*): BN_CLICKED like any button.
+static HWND mk_btn(HWND parent, const wchar_t* text, int kind, int x, int y, int w, int h, int id) {
+    HWND b = mk(parent, L"BUTTON", text, BS_OWNERDRAW | WS_TABSTOP, x, y, w, h, id);
+    SetPropW(b, L"MateriaKind", (HANDLE)(INT_PTR)(kind + 1));
+    SetWindowSubclass(b, btn_subclass, 5, 0);
+    return b;
+}
+// A text; tone (TONE_*) picks its color.
+static HWND mk_text(HWND parent, const wchar_t* text, int x, int y, int w, int h, int tone = TONE_NONE, HFONT f = nullptr, DWORD style = SS_LEFT) {
+    HWND t = mk(parent, L"STATIC", text, style | SS_NOPREFIX, x, y, w, h, 0, f);
+    if (tone != TONE_NONE) SetPropW(t, L"MateriaTone", (HANDLE)(INT_PTR)(tone + 1));
+    return t;
 }
 static void add_tip(HWND ctl, const wchar_t* text) {
     TOOLINFOW ti = {}; ti.cbSize = sizeof(ti); ti.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
     ti.hwnd = GetParent(ctl); ti.uId = (UINT_PTR)ctl; ti.lpszText = (LPWSTR)text;
     SendMessageW(g_tip, TTM_ADDTOOLW, 0, (LPARAM)&ti);
 }
-// A clickable text in the accent color (a plain static: SysLink paints badly next to other statics under some themes).
-static HWND mk_link(HWND parent, const wchar_t* text, int x, int y, int w, int h, int id) {
-    return mk(parent, L"STATIC", text, SS_LEFT | SS_NOTIFY | SS_NOPREFIX | SS_CENTERIMAGE, x, y, w, h, id, g_small);
+// A one-line edit box inside a drawn field (8 DU padding, text centered vertically).
+static HWND mk_field(HWND pg, const wchar_t* text, DWORD style, int x, int y, int w, int id) {
+    deco(pg, DECO_FIELD, x, y, w, 32);
+    return mk(pg, L"EDIT", text, style | ES_AUTOHSCROLL | WS_TABSTOP, x + 8, y + 7, w - 16, 19, id);
 }
-static bool is_link_id(int id) { return id == ID_RESET_ALL || id == ID_SAVE_PRESET || id == ID_DEL_PRESET || id == ID_REN_PRESET || id == ID_T_LOG || id == ID_T_ABOUT || id == ID_T_UPDATE || id == ID_T_COPYSET || id == ID_MODS_PICK || id == ID_DLSS_PICK || (id >= ID_PAGE_RESET0 && id < ID_PAGE_RESET0 + 16) || (id >= ID_RESET0 && id < ID_RESET0 + 64); }
 static void fill_key_combo(HWND c, const wstr& cur) {
     static const wchar_t* const names[] = { L"None", L"F1", L"F2", L"F3", L"F4", L"F5", L"F6", L"F7", L"F8", L"F9", L"F10", L"F11", L"F12",
         L"NumPlus", L"NumMinus", L"Num0", L"Num1", L"Num2", L"Num3", L"Num4", L"Num5", L"Num6", L"Num7", L"Num8", L"Num9",
@@ -1933,85 +2341,84 @@ static void fill_key_combo(HWND c, const wstr& cur) {
     if (sel < 0) { SendMessageW(c, CB_ADDSTRING, 0, (LPARAM)cur.c_str()); sel = n; }      // set by hand in the ini
     SendMessageW(c, CB_SETCURSEL, sel, 0);
 }
-static void build_option_page(int page, int width, int height) {
+// ---- layout of the pages, in DU (DIPs at Text size 100%). Every page: 24 margins, cards 16 apart.
+static const int PG_W = 960, PG_H = 516;         // a page's design size: the window's minus the tab strip and the footer
+static HWND seg_create(HWND parent, int x, int y, int w, int h, int id, const wchar_t* const* labels, int n, int sel);
+// A Settings page: its sub-page switch, the changed count with Reset page, then a card of settings in two columns
+// (label, reset button when changed, dropdown) and the help line.
+static void build_option_page(int page) {
     HWND pg = g_pages[page];
     std::vector<int> idx;
     for (int i = 0; i < OPT_COUNT; ++i) if (OPTS[i].page == page) idx.push_back(i);
-    int slots = (int)idx.size() + (page == P_DISPLAY ? 4 : 0);            // custom resolution, scale and 2 FOV key rows take a slot each
-    int rows = (slots + 1) / 2, colw = (width - 40) / 2, slot = 0;
-    g_ah = H_COL; g_av = V_FIX;
-    for (int i : idx) {
-        int col = slot / rows, row = slot % rows;
-        int x = 14 + col * (colw + 12), y = 14 + row * 38;
-        g_label[i] = mk(pg, L"STATIC", OPTS[i].label, SS_LEFT | SS_CENTERIMAGE | SS_NOTIFY | SS_ENDELLIPSIS, x, y, colw - 290, 26, 0);
-        g_reset[i] = mk_link(pg, L"Reset", x + colw - 282, y + 3, 44, 20, ID_RESET0 + i);
-        ShowWindow(g_reset[i], SW_HIDE);
-        HWND c = anchor(mk(pg, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL, x + colw - 232, y, 232, 320, ID_COMBO0 + i), H_COLGROW, V_FIX);
-        for (int k = 0; k < nchoices(i); ++k) SendMessageW(c, CB_ADDSTRING, 0, (LPARAM)OPTS[i].ch[k].label);
-        g_combo[i] = c;                                                  // pointing at it shows its help line below
+    g_ah = H_PROP; g_av = V_FIX;
+    g_subnav[page] = seg_create(pg, 24, 16, 540, 36, ID_SUBNAV0 + page, &PAGE_NAMES[P_DISPLAY], P_FIXES - P_DISPLAY + 1, page - P_DISPLAY);
+    g_page_state[page] = mk_text(pg, L"", 572, 16, 248, 36, TONE_DIM, nullptr, SS_RIGHT | SS_CENTERIMAGE | SS_ENDELLIPSIS);
+    g_page_reset[page] = mk_btn(pg, L"Reset page", BK_NORMAL, 830, 18, 106, 32, ID_PAGE_RESET0 + page);
+    add_tip(g_page_reset[page], L"Puts every setting on this page back to the preset.");
+    ShowWindow(g_page_reset[page], SW_HIDE);
+    g_av = V_STRETCH; deco(pg, DECO_CARD, 24, 64, 912, 436); g_av = V_FIX;
+    int slots = (int)idx.size() + (page == P_DISPLAY ? 4 : 0);            // custom resolution, scale and 2 FOV key rows
+    int rows = (slots + 1) / 2, slot = 0;
+    const int RH = 40, Y0 = 76, CW = 424;
+    auto place = [&](int& x, int& y) {
+        int c = slot / rows, r = slot % rows;
+        x = 40 + c * (CW + 32); y = Y0 + r * RH;
+        if (r > 0) deco(pg, DECO_DIVIDER, x, y, CW, 1);                  // a divider between rows
         ++slot;
+    };
+    const int LW = 190, CX = 234, CBW = 190;                              // label width, dropdown left and width
+    for (int i : idx) {
+        int x, y; place(x, y);
+        g_label[i] = mk(pg, L"STATIC", OPTS[i].label, SS_LEFT | SS_CENTERIMAGE | SS_NOTIFY | SS_ENDELLIPSIS | SS_NOPREFIX, x, y + 4, LW, 32, 0);
+        g_reset[i] = mk_btn(pg, L"Reset", BK_RESET, x + LW + 6, y + 6, 28, 28, ID_RESET0 + i);
+        add_tip(g_reset[i], L"Back to the preset's value.");
+        ShowWindow(g_reset[i], SW_HIDE);
+        HWND c = mk(pg, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL, x + CX, y + 4, CBW, 320, ID_COMBO0 + i);
+        for (int k2 = 0; k2 < nchoices(i); ++k2) SendMessageW(c, CB_ADDSTRING, 0, (LPARAM)OPTS[i].ch[k2].label);
+        g_combo[i] = c;                                                  // pointing at it shows its help line below
         if (page == P_DISPLAY && wcscmp(OPTS[i].key, L"Resolution") == 0) {
-            col = slot / rows; row = slot % rows;
-            x = 14 + col * (colw + 12); y = 14 + row * 38;
-            mk(pg, L"STATIC", L"Custom resolution (W x H)", SS_LEFT | SS_CENTERIMAGE, x, y, colw - 290, 26, 0);
-            g_custom_res = mk(pg, L"EDIT", custom_res().c_str(), ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP, x + colw - 232, y + 1, 232, 24, ID_CUSTOM_RES);
-            anchor(g_custom_res, H_COLGROW, V_FIX);
-            add_tip(g_custom_res, L"Used when Resolution override is set to Custom, for example 3440x1440.");
-            ++slot;
+            place(x, y);
+            mk(pg, L"STATIC", L"Custom resolution", SS_LEFT | SS_CENTERIMAGE | SS_NOPREFIX, x, y + 4, LW, 32, 0);
+            g_custom_res = mk_field(pg, custom_res().c_str(), 0, x + CX, y + 4, CBW, ID_CUSTOM_RES);
+            add_tip(g_custom_res, L"Width x height, for example 3440x1440. Used when Resolution override is Custom.");
         }
         if (page == P_DISPLAY && wcscmp(OPTS[i].key, L"ResScale") == 0) {
-            col = slot / rows; row = slot % rows;
-            x = 14 + col * (colw + 12); y = 14 + row * 38;
-            mk(pg, L"STATIC", L"Custom render scale (%)", SS_LEFT | SS_CENTERIMAGE, x, y, colw - 290, 26, 0);
+            place(x, y);
+            mk(pg, L"STATIC", L"Custom render scale (%)", SS_LEFT | SS_CENTERIMAGE | SS_NOPREFIX, x, y + 4, LW, 32, 0);
             int sc = render_scale(); if (sc < 33 || sc > 100) sc = 67;
-            g_scale_bar = mk(pg, TRACKBAR_CLASSW, L"", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, x + colw - 232, y + 1, 172, 26, ID_SCALE_BAR);
+            g_scale_bar = mk(pg, TRACKBAR_CLASSW, L"", TBS_HORZ | TBS_NOTICKS | TBS_BOTH | WS_TABSTOP, x + CX - 6, y + 4, CBW - 52, 32, ID_SCALE_BAR);
             SendMessageW(g_scale_bar, TBM_SETRANGE, FALSE, MAKELPARAM(33, 100));
             SendMessageW(g_scale_bar, TBM_SETPAGESIZE, 0, 5);
             SendMessageW(g_scale_bar, TBM_SETPOS, TRUE, sc);
-            g_scale_edit = mk(pg, L"EDIT", std::to_wstring(sc).c_str(), ES_NUMBER | ES_CENTER | WS_BORDER | WS_TABSTOP, x + colw - 54, y + 1, 54, 24, ID_SCALE_EDIT);
+            g_scale_edit = mk_field(pg, std::to_wstring(sc).c_str(), ES_NUMBER | ES_CENTER, x + CX + CBW - 54, y + 4, 54, ID_SCALE_EDIT);
             SendMessageW(g_scale_edit, EM_SETLIMITTEXT, 3, 0);
-            anchor(g_scale_bar, H_COLGROW, V_FIX); anchor(g_scale_edit, H_COLEND, V_FIX);
-            add_tip(g_scale_bar, L"Used when a render scale is set to Custom. DLSS (Luma): 33-67% or 100.");
-            add_tip(g_scale_edit, L"Used when a render scale is set to Custom. DLSS (Luma): 33-67% or 100.");
-            ++slot;
+            add_tip(g_scale_bar, L"Used when a render scale is Custom. DLSS (Luma): 33-67% or 100.");
+            add_tip(g_scale_edit, L"Used when a render scale is Custom. DLSS (Luma): 33-67% or 100.");
         }
         if (page == P_DISPLAY && wcscmp(OPTS[i].key, L"FOV") == 0) {
             static const wchar_t* const rows_l[2] = { L"FOV keys: \x2212 / +", L"FOV keys: reset / 90" };
             static const wchar_t* const tips[4] = { L"Narrower FOV in game (saved).", L"Wider FOV in game (saved).",
-                L"Resets to the game's FOV. \x2212 / + adjust from there.", L"Switches to the recommended 90 and back to yours." };
+                L"Back to the game's FOV. \x2212 / + adjust from there.", L"Switches to the recommended 90 and back to yours." };
             for (int r = 0; r < 2; ++r) {
-                col = slot / rows; row = slot % rows;
-                x = 14 + col * (colw + 12); y = 14 + row * 38;
-                HWND lb = mk(pg, L"STATIC", rows_l[r], SS_LEFT | SS_CENTERIMAGE | SS_NOTIFY, x, y, colw - 240, 26, 0);
-                add_tip(lb, r ? L"Reset: the game's FOV. 90: the recommended FOV and back to yours." : L"Narrower / wider FOV in game. Saved.");
-                for (int k = r * 2; k < r * 2 + 2; ++k) {
-                    HWND c = mk(pg, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL, x + colw - 232 + (k % 2) * 120, y, 112, 320, ID_KEY0 + k);
-                    fill_key_combo(c, fov_key(k));
-                    anchor(c, H_COLEND, V_FIX);
-                    add_tip(c, tips[k]);
-                    g_key[k] = c;
+                place(x, y);
+                mk(pg, L"STATIC", rows_l[r], SS_LEFT | SS_CENTERIMAGE | SS_NOPREFIX, x, y + 4, LW, 32, 0);
+                for (int k2 = r * 2; k2 < r * 2 + 2; ++k2) {
+                    HWND kc = mk(pg, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL, x + CX + (k2 % 2) * 99, y + 4, 91, 320, ID_KEY0 + k2);
+                    fill_key_combo(kc, fov_key(k2));
+                    add_tip(kc, tips[k2]);
+                    g_key[k2] = kc;
                 }
-                ++slot;
             }
         }
     }
-    const wchar_t* note = nullptr;
-    if (page == P_IMAGE)
-        note = L"With Luma, use its own sliders (Home key) for sharpness, grain and bloom.";
-    if (page == P_PERF)
-        note = L"Stutter: run SCSKiller before playing; in DX12, Async Shader Compile catches the rest. Don't use SCSKiller's recorder with Async: both use d3d12.dll.";
-    int ny = 14 + rows * 38 + 10;                                        // right under the settings it explains
-    g_ah = H_STRETCH;
-    if (note) mk(pg, L"STATIC", note, SS_LEFT, 14, ny < height - 74 ? ny : height - 74, width - 28, 44, 0, g_small);
-    g_av = V_END;
-    g_page_state[page] = mk(pg, L"STATIC", L"", SS_LEFT | SS_NOPREFIX | SS_CENTERIMAGE, 14, height - 26, width - 130, 20, 0, g_small);
-    g_ah = H_END;
-    g_page_reset[page] = mk_link(pg, L"Reset page", width - 104, height - 26, 90, 20, ID_PAGE_RESET0 + page);
+    g_av = V_END;                                                        // the help line stays at the card's bottom
+    deco(pg, DECO_DIVIDER, 40, 444, 880, 1);
+    g_help_pg[page] = mk_text(pg, page_note(page), 40, 452, 880, 40, TONE_DIM);
     g_ah = H_FIX; g_av = V_FIX;
 }
 static const wchar_t* PRESET_DESC[PR_COUNT] = {
     L"The game's own look, plus the loader's fixes.",
-    L"Tuned for high-end PCs (RTX 4080 class and up):\n\u2022  DLSS Quality, Auto model (Luma) or native, 16x filtering\n\u2022  120 fps cap, V-Sync, Windows HDR at launch\n\u2022  4096 shadows, longer view distance, sharper fog",
+    L"For high-end PCs (RTX 4080 class and up):\n•  DLSS Quality (Luma) or native, 16x filtering\n•  120 fps cap, V-Sync, Windows HDR at launch\n•  4096 shadows, longer view distance, sharper fog",
 };
 static bool changed(int i) { return g_sel[i] != pre_val(g_base, i); }
 static int changes() { int n = extra_changes(); for (int i = 0; i < OPT_COUNT; ++i) n += changed(i); return n; }
@@ -2033,8 +2440,8 @@ static void fill_preset_combo(bool custom) {
     SendMessageW(g_preset, CB_SETCURSEL, custom ? g_custom_item : g_base, 0);
 }
 static void update_preset_desc();
-// Marks each setting's preset value with a diamond in its list, flags changed settings (label " •", amber, Reset link)
-// and fills the "changed" lines on the setting pages and under the preset.
+// Marks each setting's preset value in its list ("(preset)", drawn muted), flags changed settings (label " •" in
+// amber, a reset button) and fills the "changed" texts on the Settings pages and under the preset.
 static void refresh_defaults() {
     int total = 0, per_page[P_COUNT] = {};
     for (int i = 0; i < OPT_COUNT; ++i) {
@@ -2060,9 +2467,8 @@ static void refresh_defaults() {
     for (int p = P_DISPLAY; p <= P_FIXES; ++p) {
         if (!g_page_state[p]) continue;
         g_page_tone[p] = per_page[p] ? TONE_WARN : TONE_DIM;
-        SetWindowTextW(g_page_state[p], per_page[p]
-            ? fmt(L"%d changed from the %ls preset.", per_page[p], preset_id(g_base).c_str()).c_str()
-            : (L"Every setting matches the " + preset_id(g_base) + L" preset, marked (preset) in each list.").c_str());
+        SetWindowTextW(g_page_state[p], per_page[p] ? fmt(L"%d changed from %ls", per_page[p], preset_id(g_base).c_str()).c_str()
+                                                    : (L"Matches " + preset_id(g_base)).c_str());
         if (g_page_reset[p]) ShowWindow(g_page_reset[p], per_page[p] ? SW_SHOW : SW_HIDE);
     }
     total += extra_changes();
@@ -2076,8 +2482,8 @@ static void refresh_defaults() {
     }
     if (g_preset_state) {
         g_preset_tone = total ? TONE_WARN : TONE_GOOD;
-        SetWindowTextW(g_preset_state, total ? fmt(L"%d setting%ls changed.", total, total == 1 ? L"" : L"s").c_str()
-                                             : L"Matches this preset.");
+        SetWindowTextW(g_preset_state, total ? fmt(L"%d setting%ls changed", total, total == 1 ? L"" : L"s").c_str()
+                                             : L"Matches this preset");
         if (g_reset_all) ShowWindow(g_reset_all, total ? SW_SHOW : SW_HIDE);
         if (!total) g_desc_note.clear();
         if (g_del_link) ShowWindow(g_del_link, !total && is_user(g_base) ? SW_SHOW : SW_HIDE);
@@ -2085,81 +2491,36 @@ static void refresh_defaults() {
     }
 }
 static void update_preset_desc() { refresh_defaults(); }
-// The mode this app recommends: DX11 + Luma, the only real DLSS upscaling (TAA replaced, game motion vectors), plus HDR
-// and DLSS 5 (OptiScaler or the RenoDX add-on). DX12 has DLAA only.
-static const int BEST_STACK = ST_DX11;
-static void build_setup_page(int width, int height) {
+// Setup: the graphics mode and the preset on top, then the mods' state and this PC.
+static const int MODE_ORDER[ST_COUNT] = { ST_DX11, ST_DX12, ST_DX12N, ST_OFF };   // graphics modes, best first
+static void build_setup_page() {
     HWND pg = g_pages[P_SETUP];
-    int colw = (width - 40) / 2, x2 = 28 + colw;
-    g_ah = H_FIX; g_av = V_FIX;                                      // left column fixed, right column widens
-    mk(pg, L"STATIC", L"Graphics mode", SS_LEFT, 14, 10, colw, 22, 0, g_bold);
-    static const int ORDER[ST_COUNT] = { ST_DX11, ST_DX12, ST_DX12N, ST_OFF };   // best first
+    g_ah = H_PROP; g_av = V_FIX;
+    deco(pg, DECO_CARD, 24, 16, 452, 300, L"Graphics mode");
     for (int k = 0; k < ST_COUNT; ++k) {
-        int s = ORDER[k], y = 36 + k * 46;
-        bool best = s == BEST_STACK;
-        g_radio[s] = mk(pg, L"BUTTON", STACKS[s].label, BS_AUTORADIOBUTTON | WS_TABSTOP | (k == 0 ? WS_GROUP : 0), 18, y, best ? 240 : colw - 8, 22, ID_RADIO0 + s);
-        if (best) {
-            g_best_label = mk(pg, L"STATIC", L"Recommended",
-                              SS_LEFT | SS_CENTERIMAGE | SS_NOPREFIX, 262, y, colw - 250, 22, 0, g_bold);
-        }
-        mk(pg, L"STATIC", STACKS[s].desc, SS_LEFT, 38, y + 22, colw - 30, 22, 0, g_small);
+        int s = MODE_ORDER[k];
+        g_radio[s] = mk_btn(pg, STACKS[s].label, BK_ROW, 32, 56 + k * 62, 436, 58, ID_RADIO0 + s);
+        if (k == 0) SetWindowLongW(g_radio[s], GWL_STYLE, GetWindowLongW(g_radio[s], GWL_STYLE) | WS_GROUP);
     }
-    mk(pg, L"STATIC", L"Preset", SS_LEFT, x2, 10, 200, 22, 0, g_bold);
-    g_preset = mk(pg, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL, x2, 36, colw, 300, ID_PRESET);
+    deco(pg, DECO_CARD, 492, 16, 444, 300, L"Preset");
+    g_preset = mk(pg, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL, 508, 56, 412, 300, ID_PRESET);
     add_tip(g_preset, L"Any change makes it Custom. Save as preset keeps your settings under a name.");
-    g_ah = H_STRETCH;
-    g_preset_desc = mk(pg, L"STATIC", L"", SS_LEFT | SS_NOPREFIX, x2, 66, colw, 62, 0, g_small);
-    g_preset_state = mk(pg, L"STATIC", L"", SS_LEFT | SS_NOPREFIX, x2, 128, colw - 300, 20, 0, g_small);
-    g_ah = H_END;                                                    // fixed slots: Save and Reset all never move
-    g_ren_link = mk_link(pg, L"Rename", x2 + colw - 290, 128, 52, 20, ID_REN_PRESET);
-    g_del_link = mk_link(pg, L"Delete", x2 + colw - 232, 128, 48, 20, ID_DEL_PRESET);
-    g_save_link = mk_link(pg, L"Save as preset", x2 + colw - 176, 128, 98, 20, ID_SAVE_PRESET);
-    g_reset_all = mk_link(pg, L"Reset all", x2 + colw - 70, 128, 70, 20, ID_RESET_ALL);
+    g_preset_desc = mk_text(pg, L"", 508, 132, 412, 120);
+    g_preset_state = mk_text(pg, L"", 508, 98, 412, 24, TONE_GOOD, g_bold, SS_LEFT | SS_CENTERIMAGE | SS_ENDELLIPSIS);
+    g_save_link = mk_btn(pg, L"Save as preset\x2026", BK_NORMAL, 508, 268, 148, 32, ID_SAVE_PRESET);
+    g_reset_all = mk_btn(pg, L"Reset all", BK_NORMAL, 664, 268, 104, 32, ID_RESET_ALL);   // when changed
+    g_ren_link = mk_btn(pg, L"Rename\x2026", BK_NORMAL, 664, 268, 104, 32, ID_REN_PRESET);   // a saved preset, unchanged
+    g_del_link = mk_btn(pg, L"Delete\x2026", BK_DANGER, 776, 268, 104, 32, ID_DEL_PRESET);
     ShowWindow(g_del_link, SW_HIDE); ShowWindow(g_ren_link, SW_HIDE);
-    add_tip(g_ren_link, L"Renames this saved preset.");
-    add_tip(g_del_link, L"Deletes this saved preset. Your settings stay.");
-    g_ah = H_STRETCH;
-    add_tip(g_preset_state, L"(preset) in a list marks the preset's value. A changed setting shows \x2022 and a Reset link.");
     add_tip(g_save_link, L"Saves every setting, the graphics mode and the custom boxes under a name.");
-    mk(pg, L"STATIC", L"This PC", SS_LEFT, x2, 152, 200, 22, 0, g_bold);
-    g_sys_text = mk(pg, L"STATIC", L"", SS_LEFT | SS_NOPREFIX, x2, 174, colw, 70, 0, g_small);
-    int my = 246;
-    g_ah = H_FIX;
-    mk(pg, L"STATIC", L"Mods", SS_LEFT, 14, my, 60, 22, 0, g_bold);
-    g_ah = H_STRETCH;
-    g_mod_summary = mk(pg, L"STATIC", L"", SS_LEFT | SS_NOPREFIX | SS_ENDELLIPSIS, 74, my + 2, width - 88 - 220, 20, 0, g_bold);
-    g_ah = H_END;
-    add_tip(mk_link(pg, L"DLSS folder", width - 14 - 120 - 90, my + 2, 80, 20, ID_DLSS_PICK),
-            L"A folder of NVIDIA DLSS files you share between games, like DLSS Sorter's output.");
-    add_tip(mk_link(pg, L"Change Mods folder", width - 14 - 120, my + 2, 120, 20, ID_MODS_PICK),
-            L"Any folder for your mod downloads. Every Materia copy on this PC uses it, so new versions find your mods.");
-    int lh = height - (my + 24) - 46;
-    g_mods_list = CreateWindowExW(0, WC_LISTVIEWW, L"", WS_CHILD | WS_VISIBLE | WS_BORDER | WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL |
-                                  LVS_SHOWSELALWAYS | LVS_NOSORTHEADER, S(14), S(my + 24), S(width - 28), S(lh), pg, (HMENU)(INT_PTR)ID_MODS_LIST, g_inst, nullptr);
-    SendMessageW(g_mods_list, WM_SETFONT, (WPARAM)g_small, TRUE);
-    g_lay.push_back({ g_mods_list, pg, { 14, my + 24, width - 14, my + 24 + lh }, H_STRETCH, V_STRETCH, F_SMALL });
-    ListView_SetExtendedListViewStyle(g_mods_list, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_INFOTIP);
-    struct C { const wchar_t* t; int w; } cols[] = { { L"Mod", 175 }, { L"What it does", 275 }, { L"Needed", 108 }, { L"Files in Mods folder", 200 }, { L"Status", 160 } };
-    for (int i = 0; i < 5; ++i) {
-        LVCOLUMNW c = {}; c.mask = LVCF_TEXT | LVCF_WIDTH; c.pszText = (LPWSTR)cols[i].t; c.cx = S(cols[i].w);
-        g_mods_col_base[i] = cols[i].w;
-        ListView_InsertColumn(g_mods_list, i, &c);
-    }
-    struct B { const wchar_t* t; int id; int w; const wchar_t* tip; } bs[] = {
-        { L"Install", ID_MOD_INSTALL, 110, L"Checks the mod's files and puts them in the game. Anything it replaces is kept." },
-        { L"Remove", ID_MOD_REMOVE, 110, L"Takes the mod out of the game and puts back what it replaced." },
-        { L"Mod page", ID_MOD_PAGE, 110, L"Where to download the mod." },
-        { L"Open folder", ID_MOD_FOLDER, 120, L"The mod's folder in the Mods folder." } };
-    int x = 14;
-    g_ah = H_FIX; g_av = V_END;
-    for (int i = 0; i < 4; ++i) {
-        g_mod_buttons[i] = mk(pg, L"BUTTON", bs[i].t, BS_PUSHBUTTON | WS_TABSTOP, x, height - 38, bs[i].w, 30, bs[i].id);
-        add_tip(g_mod_buttons[i], bs[i].tip);
-        x += bs[i].w + 8;
-    }
-    g_ah = H_END;
-    g_install_missing = mk(pg, L"BUTTON", L"Install all ready", BS_PUSHBUTTON | WS_TABSTOP, width - 14 - 190, height - 38, 190, 30, ID_INSTALL_MISSING);
-    add_tip(g_install_missing, L"Installs every mod for the selected mode whose files are ready in the Mods folder.");
+    add_tip(g_reset_all, L"Puts every setting back to this preset.");
+    add_tip(g_del_link, L"Deletes this saved preset. Your settings stay.");
+    deco(pg, DECO_CARD, 24, 332, 452, 168, L"Mods");
+    g_mod_summary = mk_text(pg, L"", 40, 368, 420, 24, TONE_GOOD, g_bold, SS_LEFT | SS_CENTERIMAGE | SS_ENDELLIPSIS);
+    mk_text(pg, L"Download each mod from its page, unzip it into the Mods folder, then install it.", 40, 396, 420, 44, TONE_DIM);
+    mk_btn(pg, L"Manage mods", BK_NORMAL, 40, 452, 148, 32, ID_MANAGE_MODS);
+    deco(pg, DECO_CARD, 492, 332, 444, 168, L"This PC");
+    g_sys_text = mk_text(pg, L"", 508, 372, 412, 116);
     g_ah = H_FIX; g_av = V_FIX;
 }
 // ---------------------------------------------------------------- SCSKiller (separate app, GPL; driven through its CLI)
@@ -3389,9 +3750,9 @@ static void mode_notes(wstr& notes) {
     State st = read_state();
     int luma = mod_index(L"Luma"), async = mod_index(L"Async"), reno = mod_index(L"RenoDX"), d5 = mod_index(L"DLSS5");
     if (g_stack == ST_DX11 && !mod_installed(luma, st))
-        notes += L" DX11 + Luma needs Luma: unzip it into Mods\\Luma, then Install (Setup page).";
+        notes += L" DX11 + Luma needs Luma: unzip it into Mods\\Luma, then Install (Mods).";
     if (g_stack == ST_DX12 && !mod_installed(async, st) && !mod_installed(mod_index(L"AsyncPSO"), st) && !scs_recorder())
-        notes += L" Async Shader Compile isn't installed: unzip it into Mods\\Async, then Install (Setup page).";
+        notes += L" Async Shader Compile isn't installed: unzip it into Mods\\Async, then Install (Mods).";
     if (g_stack == ST_DX11 && mod_installed(d5, st) && !is_file(g_game + L"nvngx_dlssnr.dll"))
         notes += L" DLSS 5 needs Streamline (Mods\\Streamline) and nvngx_dlssnr.dll (Mods\\DLSS-NR). Unzip them, then Install.";
     if (g_stack == ST_DX12 && mod_installed(reno, st)) {
@@ -3520,7 +3881,7 @@ static bool uninstall_all(wstr& msg) {
     if (is_dir(state_dir())) msg += L" Files you set aside are still in " + state_dir();
     return true;
 }
-// ---------------------------------------------------------------- mods list (Setup page)
+// ---------------------------------------------------------------- mods list (Mods tab)
 static bool g_allow_unverified = false;   // command line: --allow-unverified
 static ModScan g_scan[MOD_COUNT];
 // What the selected graphics mode needs: 2 = required, 1 = optional, 0 = not used.
@@ -3616,13 +3977,10 @@ static void refresh_mod_list() {
     if (selrow >= 0) ListView_SetItemState(g_mods_list, selrow, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
     SendMessageW(g_mods_list, WM_SETREDRAW, TRUE, 0);
     InvalidateRect(g_mods_list, nullptr, TRUE);
-    if (g_mod_summary) {
-        g_summary_tone = vanilla_mode() ? TONE_WARN : !miss_names.empty() ? TONE_BAD : TONE_GOOD;
-        wstr t = vanilla_mode() ? L"Vanilla: Apply puts your mods back."
-               : wstr(STACK_SHORT[g_stack]) + (miss_names.empty() ? wstr(L": ready.") : L": needs " + miss_names + L".");
-        SetWindowTextW(g_mod_summary, t.c_str());
-        InvalidateRect(g_mod_summary, nullptr, TRUE);
-    }
+    g_summary_tone = vanilla_mode() ? TONE_WARN : !miss_names.empty() ? TONE_BAD : TONE_GOOD;
+    wstr summary = vanilla_mode() ? L"Vanilla: Apply puts your mods back."
+                 : wstr(STACK_SHORT[g_stack]) + (miss_names.empty() ? wstr(L": ready.") : L": needs " + miss_names + L".");
+    for (HWND t : { g_mod_summary, g_mods_head }) if (t) { SetWindowTextW(t, summary.c_str()); InvalidateRect(t, nullptr, TRUE); }
     if (g_install_missing) {
         int n = 0;
         for (int m = 0; m < MOD_COUNT; ++m)
@@ -3633,25 +3991,42 @@ static void refresh_mod_list() {
 }
 static COLORREF tone_color(int tone) {
     switch (tone) {
-    case TONE_GOOD: return g_dark ? RGB(0x6C, 0xCB, 0x5F) : RGB(0x10, 0x7C, 0x10);
-    case TONE_WARN: return g_dark ? RGB(0xE8, 0xB3, 0x39) : RGB(0x9D, 0x5D, 0x00);
-    case TONE_BAD:  return g_dark ? RGB(0xFF, 0x6B, 0x6B) : RGB(0xC4, 0x2B, 0x1C);
-    case TONE_INFO: return g_dark ? RGB(0x6C, 0xB8, 0xFF) : RGB(0x00, 0x63, 0xB1);
-    case TONE_DIM:  return g_dark ? RGB(160, 160, 160) : GetSysColor(COLOR_GRAYTEXT);
+    case TONE_GOOD: return col::ok;
+    case TONE_WARN: return col::warn;
+    case TONE_BAD:  return col::bad;
+    case TONE_INFO: return col::accent;
+    case TONE_DIM:  return col::muted;
     }
-    return g_dark ? RGB(235, 235, 235) : GetSysColor(COLOR_WINDOWTEXT);
+    return col::text;
 }
+// The mods list: required mods first, colored states, the selected row in the selection color with an accent bar.
 static LRESULT mods_list_draw(NMLVCUSTOMDRAW* cd) {
     switch (cd->nmcd.dwDrawStage) {
     case CDDS_PREPAINT: return CDRF_NOTIFYITEMDRAW;
-    case CDDS_ITEMPREPAINT: return CDRF_NOTIFYSUBITEMDRAW;
+    case CDDS_ITEMPREPAINT: {
+        bool sel = ListView_GetItemState(cd->nmcd.hdr.hwndFrom, (int)cd->nmcd.dwItemSpec, LVIS_SELECTED) != 0;
+        cd->nmcd.uItemState &= ~(CDIS_SELECTED | CDIS_FOCUS);            // drawn here, not by Windows
+        cd->clrTextBk = sel ? col::selected : col::field;
+        return CDRF_NOTIFYSUBITEMDRAW | CDRF_NOTIFYPOSTPAINT;
+    }
     case CDDS_ITEMPREPAINT | CDDS_SUBITEM: {
         int m = (int)cd->nmcd.lItemlParam;
-        if (m < 0 || m >= MOD_COUNT) return CDRF_DODEFAULT;
+        bool sel = ListView_GetItemState(cd->nmcd.hdr.hwndFrom, (int)cd->nmcd.dwItemSpec, LVIS_SELECTED) != 0;
+        cd->nmcd.uItemState &= ~(CDIS_SELECTED | CDIS_FOCUS);
+        cd->clrTextBk = sel ? col::selected : col::field;
+        if (m < 0 || m >= MOD_COUNT) return CDRF_NEWFONT;
         cd->clrText = cd->iSubItem == 4 ? tone_color(g_mod_tone[m]) : cd->iSubItem == 3 ? tone_color(g_mod_ftone[m])
                     : tone_color(g_mod_need[m] == 0 ? TONE_DIM : TONE_NONE);
+        SelectObject(cd->nmcd.hdc, cd->iSubItem == 0 && g_mod_need[m] ? g_bold : g_font);
         return CDRF_NEWFONT;
     }
+    case CDDS_ITEMPOSTPAINT:
+        if (ListView_GetItemState(cd->nmcd.hdr.hwndFrom, (int)cd->nmcd.dwItemSpec, LVIS_SELECTED)) {
+            RECT r; ListView_GetItemRect(cd->nmcd.hdr.hwndFrom, (int)cd->nmcd.dwItemSpec, &r, LVIR_BOUNDS);
+            RECT bar = { r.left + S(2), r.top + S(8), r.left + S(5), r.bottom - S(8) };
+            Gfx g(cd->nmcd.hdc); g.fill(bar, SF(1.5f), col::accent);
+        }
+        return CDRF_DODEFAULT;
     }
     return CDRF_DODEFAULT;
 }
@@ -3663,7 +4038,7 @@ static int selected_mod() {
 }
 // The help line under the tabs: how to get the selected mod, and anything odd in its folder.
 static void show_mod_help(int m) {
-    if (m < 0 || !g_help) return;
+    if (m < 0 || !g_mod_help) return;
     const ModDef& d = MODS[m];
     const ModScan& s = g_scan[m];
     wstr t;
@@ -3676,7 +4051,7 @@ static void show_mod_help(int m) {
         if (!s.programs.empty()) t += L" Never installed: " + list_text(s.programs) + L".";
         if (!s.unknown.empty()) t += L" Not recognized, left out: " + list_text(s.unknown) + L".";
     }
-    SetWindowTextW(g_help, t.c_str());
+    SetWindowTextW(g_mod_help, t.c_str());
 }
 static void refresh_mod_buttons() {
     int m = selected_mod();
@@ -3788,7 +4163,7 @@ static wstr mods_text() {
     if (is_file(g_game + L"OptiScaler.ini") && !mod_installed(mod_index(L"OptiScaler"), read_state())) s += L"OptiScaler: in the game folder, not installed by Materia\r\n";
     if (ffviihook_present()) s += L"FFVIIHook (xinput1_3.dll): PRESENT. Remove it: FF7R Loader replaces it.\r\n";
     if (is_file(g_game + L"dwmapi.dll") || is_dir(g_game + L"ue4ss")) s += L"UE4SS: present. Not needed with FF7R Loader.\r\n";
-    if (test_on()) s += L"ANTI-PLACEBO TEST IS ON (Tools page).\r\n";
+    if (test_on()) s += L"ANTI-PLACEBO TEST IS ON (Tools).\r\n";
     return s;
 }
 static void install_all_ready() {
@@ -3802,69 +4177,77 @@ static void install_all_ready() {
     ui_mod_result(ok, ok ? L"Installed: " + done + L"." : trim(msg));
 }
 
-// ---- segmented control (Text size): one row of choices; click, or Left/Right when focused. Its text is the
-// selected label. Tests: SEG_PICK (wParam = index) picks like a click.
+// ---- segmented control (Text size, Theme, the Settings sub-pages): one row of choices; click, or Left/Right when
+// focused. Its window text is the selected label. Tests: SEG_PICK (wParam = index) picks like a click.
 static const UINT SEG_PICK = WM_APP + 41;
+struct SegData { int sel, n, hot; const wchar_t* const* labels; };
+static SegData* seg_data(HWND h) { return (SegData*)GetWindowLongPtrW(h, GWLP_USERDATA); }
+static int seg_value(HWND h) { SegData* d = h ? seg_data(h) : nullptr; return d ? d->sel : 0; }
 static void seg_pick(HWND h, int i, bool notify) {
-    if (i < 0 || i > 3) return;
-    SetWindowLongPtrW(h, GWLP_USERDATA, i);
-    SetWindowTextW(h, (std::to_wstring(TEXT_SIZES[i]) + L"%").c_str());
+    SegData* d = seg_data(h);
+    if (!d || i < 0 || i >= d->n) return;
+    d->sel = i;
+    SetWindowTextW(h, d->labels[i]);
     InvalidateRect(h, nullptr, FALSE);
     if (notify) SendMessageW(GetParent(h), WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(h), 0), (LPARAM)h);
 }
+// Segment edges e[0..n]: each segment gets its label's width plus an equal share of the rest.
+static const int SEG_MAX = 8;
+static void seg_edges(const SegData* d, int width, int* e) {
+    int tw[SEG_MAX] = {}, sum = 0;
+    for (int k = 0; k < d->n; ++k) sum += tw[k] = text_width(g_bold, d->labels[k]);
+    e[0] = 0;
+    for (int k = 0; k < d->n; ++k) e[k + 1] = e[k] + tw[k] + ((width - sum) * (k + 1) / d->n - (width - sum) * k / d->n);
+}
 static LRESULT CALLBACK seg_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
-    int sel = (int)GetWindowLongPtrW(h, GWLP_USERDATA);
-    static HWND hot_h; static int hot = -1;
+    SegData* d = seg_data(h);
     RECT c; GetClientRect(h, &c);
-    auto at = [&](int x) { int i = c.right > 0 ? x * 4 / c.right : 0; return i < 0 ? 0 : i > 3 ? 3 : i; };
+    int e[SEG_MAX + 1] = {};                                             // measured only for paint and the mouse
+    if (d && (m == WM_PAINT || m == WM_LBUTTONDOWN || m == WM_MOUSEMOVE)) seg_edges(d, c.right, e);
+    auto at = [&](int x) { int i = 0; if (d) while (i < d->n - 1 && x >= e[i + 1]) ++i; return i; };
     switch (m) {
+    case WM_NCDESTROY: delete d; SetWindowLongPtrW(h, GWLP_USERDATA, 0); break;
     case WM_GETDLGCODE: return DLGC_WANTARROWS;
     case WM_SETFOCUS: case WM_KILLFOCUS: InvalidateRect(h, nullptr, FALSE); return 0;
-    case WM_LBUTTONDOWN: SetFocus(h); if (at((short)LOWORD(l)) != sel) seg_pick(h, at((short)LOWORD(l)), true); return 0;
+    case WM_LBUTTONDOWN: SetFocus(h); if (d && at((short)LOWORD(l)) != d->sel) seg_pick(h, at((short)LOWORD(l)), true); return 0;
     case WM_KEYDOWN:
-        if ((w == VK_LEFT || w == VK_UP) && sel > 0) seg_pick(h, sel - 1, true);
-        if ((w == VK_RIGHT || w == VK_DOWN) && sel < 3) seg_pick(h, sel + 1, true);
+        if (!d) return 0;
+        if ((w == VK_LEFT || w == VK_UP) && d->sel > 0) seg_pick(h, d->sel - 1, true);
+        if ((w == VK_RIGHT || w == VK_DOWN) && d->sel < d->n - 1) seg_pick(h, d->sel + 1, true);
         return 0;
     case WM_MOUSEMOVE: {
         int i = at((short)LOWORD(l));
-        if (hot_h != h || hot != i) { hot_h = h; hot = i; InvalidateRect(h, nullptr, FALSE); }
+        if (d && d->hot != i) { d->hot = i; InvalidateRect(h, nullptr, FALSE); }
         TRACKMOUSEEVENT te = { sizeof(te), TME_LEAVE, h, 0 }; TrackMouseEvent(&te);
         return 0;
     }
-    case WM_MOUSELEAVE: hot = -1; InvalidateRect(h, nullptr, FALSE); return 0;
+    case WM_MOUSELEAVE: if (d) d->hot = -1; InvalidateRect(h, nullptr, FALSE); return 0;
     case WM_SETCURSOR: SetCursor(LoadCursor(nullptr, IDC_HAND)); return TRUE;
     case WM_ERASEBKGND: return 1;
     case WM_PAINT: {
-        PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps);
-        FillRect(dc, &c, g_page_brush);
-        COLORREF line = tip_border(), ink = g_dark ? DK_TEXT : RGB(26, 26, 26);
-        HFONT of = (HFONT)SelectObject(dc, g_font);
-        SetBkMode(dc, TRANSPARENT);
-        int r = S(6);
-        HPEN pen = CreatePen(PS_SOLID, 1, line); HGDIOBJ op = SelectObject(dc, pen);
-        HBRUSH bg = CreateSolidBrush(g_dark ? RGB(55, 55, 55) : RGB(255, 255, 255)); HGDIOBJ ob = SelectObject(dc, bg);
-        RoundRect(dc, c.left, c.top, c.right, c.bottom, r, r);
-        for (int i = 0; i < 4; ++i) {
-            RECT s = { c.right * i / 4, c.top, c.right * (i + 1) / 4, c.bottom };
-            if (i == sel || (hot_h == h && i == hot)) {
-                RECT f = s; InflateRect(&f, -2, -2);
-                HBRUSH b = CreateSolidBrush(i == sel ? RGB(0, 95, 184) : g_dark ? RGB(70, 70, 70) : RGB(229, 229, 229));
-                FillRect(dc, &f, b); DeleteObject(b);
+        PAINTSTRUCT ps; HDC target = BeginPaint(h, &ps);
+        if (d) {
+            Buffered b(target, c);
+            FillRect(b.dc, &c, brush_for(bg_behind(h)));
+            bool focus = GetFocus() == h && keyboard_cues(h);
+            float one = hair();
+            {
+                Gfx g(b.dc);
+                g.fill(c, SF(8), col::field); g.frame(c, SF(8), col::border, one);
+                for (int i = 0; i < d->n; ++i) {
+                    RECT s = { e[i], c.top, e[i + 1], c.bottom };
+                    RECT f = s; InflateRect(&f, -S(4), -S(4));
+                    if (i == d->sel) g.fill(f, SF(5), col::accent_fill);
+                    else if (i == d->hot) g.fill(f, SF(5), col::hover);
+                    if (i == d->sel && focus) { RECT r = f; InflateRect(&r, S(2), S(2)); focus_ring(g, r, SF(6)); }
+                }
             }
-            if (i > 0) { MoveToEx(dc, s.left, c.top + 1, nullptr); LineTo(dc, s.left, c.bottom - 1); }
-            SetTextColor(dc, i == sel ? RGB(255, 255, 255) : ink);
-            wstr t = std::to_wstring(TEXT_SIZES[i]) + L"%";
-            DrawTextW(dc, t.c_str(), -1, &s, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX);
-            if (i == sel && GetFocus() == h) {                       // focus ring on the selected choice
-                RECT f = s; InflateRect(&f, -S(3), -S(3));
-                HPEN fp = CreatePen(PS_SOLID, S(2) < 2 ? 2 : S(2), g_dark ? RGB(255, 255, 255) : RGB(26, 26, 26));
-                HGDIOBJ o2 = SelectObject(dc, fp); HGDIOBJ b2 = SelectObject(dc, GetStockObject(NULL_BRUSH));
-                Rectangle(dc, f.left, f.top, f.right, f.bottom);
-                SelectObject(dc, o2); SelectObject(dc, b2); DeleteObject(fp);
+            for (int i = 0; i < d->n; ++i) {
+                RECT s = { e[i], c.top, e[i + 1], c.bottom };
+                draw_text(b.dc, d->labels[i], s, i == d->sel ? g_bold : g_font, i == d->sel ? col::on_accent : col::text,
+                          DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_END_ELLIPSIS);
             }
         }
-        SelectObject(dc, ob); SelectObject(dc, op); DeleteObject(bg); DeleteObject(pen);
-        SelectObject(dc, of);
         EndPaint(h, &ps);
         return 0;
     }
@@ -3872,78 +4255,180 @@ static LRESULT CALLBACK seg_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == SEG_PICK) { seg_pick(h, (int)w, true); return 0; }
     return DefWindowProcW(h, m, w, l);
 }
-static void build_tools_page(int width, int height) {
+static HWND seg_create(HWND parent, int x, int y, int w, int h, int id, const wchar_t* const* labels, int n, int sel) {
+    if (n > SEG_MAX) n = SEG_MAX;
+    HWND s = mk(parent, L"MateriaSeg", labels[sel], WS_TABSTOP, x, y, w, h, id);
+    SetWindowLongPtrW(s, GWLP_USERDATA, (LONG_PTR)new SegData{ sel, n, -1, labels });
+    return s;
+}
+// Mods: the summary and the folders on top, the list, the selected mod's help, then its buttons.
+static void build_mods_page() {
+    HWND pg = g_pages[P_MODS];
+    g_ah = H_PROP; g_av = V_FIX;
+    g_mods_head = mk_text(pg, L"", 24, 16, 500, 32, TONE_GOOD, g_head, SS_LEFT | SS_CENTERIMAGE | SS_ENDELLIPSIS);
+    add_tip(mk_btn(pg, L"DLSS folder\x2026", BK_NORMAL, 610, 16, 140, 32, ID_DLSS_PICK),
+            L"A folder of NVIDIA DLSS files you share between games, like DLSSX's output.");
+    add_tip(mk_btn(pg, L"Change Mods folder\x2026", BK_NORMAL, 758, 16, 178, 32, ID_MODS_PICK),
+            L"Any folder for your mod downloads. Every Materia copy on this PC uses it.");
+    g_av = V_STRETCH;
+    deco(pg, DECO_FIELD, 24, 60, 912, 344);
+    g_mods_list = CreateWindowExW(0, WC_LISTVIEWW, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL |
+                                  LVS_SHOWSELALWAYS | LVS_NOSORTHEADER, S(25), S(61), S(910), S(342), pg, (HMENU)(INT_PTR)ID_MODS_LIST, g_inst, nullptr);
+    SendMessageW(g_mods_list, WM_SETFONT, (WPARAM)g_font, TRUE);
+    g_lay.push_back({ g_mods_list, pg, { 25, 61, 935, 403 }, H_PROP, V_STRETCH, F_TEXT });
+    ListView_SetExtendedListViewStyle(g_mods_list, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_INFOTIP);
+    struct C { const wchar_t* t; int w; } cols[] = { { L"Mod", 190 }, { L"What it does", 300 }, { L"Needed", 120 }, { L"Download", 150 }, { L"Status", 146 } };
+    for (int i = 0; i < 5; ++i) {
+        LVCOLUMNW c = {}; c.mask = LVCF_TEXT | LVCF_WIDTH; c.pszText = (LPWSTR)cols[i].t; c.cx = S(cols[i].w);
+        g_mods_col_base[i] = cols[i].w;
+        ListView_InsertColumn(g_mods_list, i, &c);
+    }
+    g_av = V_END;
+    g_mod_help = mk_text(pg, L"Pick a mod to see where to get it.", 24, 412, 912, 44, TONE_DIM);
+    struct B { const wchar_t* t; int id; int w; const wchar_t* tip; } bs[] = {
+        { L"Install", ID_MOD_INSTALL, 104, L"Checks the mod's files and puts them in the game. Anything it replaces is kept." },
+        { L"Remove", ID_MOD_REMOVE, 104, L"Takes the mod out of the game and puts back what it replaced." },
+        { L"Mod page", ID_MOD_PAGE, 112, L"Where to download the mod." },
+        { L"Open folder", ID_MOD_FOLDER, 124, L"The mod's folder in the Mods folder." } };
+    int x = 24;
+    for (int i = 0; i < 4; ++i) {
+        g_mod_buttons[i] = mk_btn(pg, bs[i].t, BK_NORMAL, x, 468, bs[i].w, 32, bs[i].id);
+        add_tip(g_mod_buttons[i], bs[i].tip);
+        x += bs[i].w + 8;
+    }
+    g_install_missing = mk_btn(pg, L"Install all ready", BK_PRIMARY, 736, 468, 200, 32, ID_INSTALL_MISSING);
+    add_tip(g_install_missing, L"Installs every mod for this graphics mode whose files are in the Mods folder.");
+    g_ah = H_FIX; g_av = V_FIX;
+}
+// Tools: shaders and troubleshooting, folders, then what the loader did at the last game start.
+static void build_tools_page() {
     HWND pg = g_pages[P_TOOLS];
     struct B { const wchar_t* t; int id; const wchar_t* tip; };
-    auto heading = [&](const wchar_t* t, int x, int y) { mk(pg, L"STATIC", t, SS_LEFT, x, y, 300, 22, 0, g_bold); };
-    auto buttons = [&](const B* b, int n, int x, int y, int bw) {
+    auto grid = [&](const B* b, int n, int x, int y, int cols, int bw) {
         for (int i = 0; i < n; ++i) {
-            HWND h = mk(pg, L"BUTTON", b[i].t, BS_PUSHBUTTON | WS_TABSTOP, x + i * (bw + 8), y, bw, 30, b[i].id);
+            HWND h = mk_btn(pg, b[i].t, BK_NORMAL, x + (i % cols) * (bw + 8), y + (i / cols) * 40, bw, 32, b[i].id);
             if (b[i].id == ID_T_TEST) g_test_btn = h;
             if (b[i].id == ID_T_FIX) g_fix_btn = h;
             if (b[i].tip) add_tip(h, b[i].tip);
         }
     };
-    int half = (width - 28) / 2, x2 = 14 + half + 14, bw = (half - 14 - 2 * 8) / 3;
-    g_ah = H_PROP; g_av = V_FIX;                                     // button grids widen with the page
+    g_ah = H_PROP; g_av = V_FIX;
     static const B shaders[] = {
         { L"Compile shaders", ID_T_SCS_COMPILE, L"SCSKiller compiles the game's shaders so they don't stutter. Again after game or driver updates." },
-        { L"Shader cache...", ID_T_SCS_CACHE, L"Where compiled shaders are saved. Move them to another drive, or raise the size limit." },
+        { L"Shader cache\x2026", ID_T_SCS_CACHE, L"Where compiled shaders are saved. Move them to another drive, or raise the size limit." },
         { L"Frame times", ID_T_SCS_OPEN, L"Opens SCSKiller: frame times of the last session." } };
     static const B help[] = {
-        { L"In-game settings", ID_T_INGAME, L"What to set once in the game's own menu." },
         { L"Copy report", ID_T_COPY, L"PC details, mods and the loader report, ready to paste." },
-        { L"Start anti-placebo test", ID_T_TEST, L"Next start: 30 fps and a blurry image, to prove settings reach the game." } };
+        { L"In-game settings", ID_T_INGAME, L"What to set once in the game's own menu." },
+        { L"Start anti-placebo test", ID_T_TEST, L"Next start: 30 fps and a blurry image, to prove settings reach the game." },
+        { L"DLSS indicator", ID_T_DLSSIND, L"NVIDIA's on-screen DLSS label: version, preset and real render size. Asks for admin." } };
     static const B files[] = {
         { L"Game folder", ID_T_GAME, nullptr },
         { L"Engine.ini folder", ID_T_ENGINEINI, L"Documents\\My Games\\FINAL FANTASY VII REMAKE\\Saved\\Config\\WindowsNoEditor" },
-        { L"Mods folder", ID_OPEN_STACKS, L"Unzip mod downloads here, one folder each. Setup: Change Mods folder." },
+        { L"Mods folder", ID_OPEN_STACKS, L"Unzip mod downloads here, one folder each." },
         { L"My CVars", ID_T_USER, L"ff7_cvars_user.txt: your own lines, applied last." },
         { L"FF7RemakeFix.ini", ID_T_FIX, L"Ultrawide, HUD, movies, vignette. Needs FF7RemakeFix." } };
-    static const B removal[] = {
-        { L"Restore vanilla", ID_T_VANILLA, L"Takes every mod and the loader out of the game. Apply puts them back." },
-        { L"Uninstall all", ID_T_UNINSTALL, L"Undoes every Materia change, then deletes Materia. Keep or delete your settings." } };
-    heading(L"Shaders", 14, 10);  buttons(shaders, 3, 14, 34, bw);
-    heading(L"Help", x2, 10);     buttons(help, 3, x2, 34, bw);
-    int fbw = (width - 28 - 4 * 8) / 5;
-    heading(L"Files", 14, 76);    buttons(files, 5, 14, 100, fbw);
-    mk(pg, L"STATIC", L"App", SS_LEFT, 14, 142, 60, 22, 0, g_bold);
-    add_tip(mk_link(pg, L"Settings copy", 14 + half - 44 - 12 - 112 - 12 - 86, 143, 86, 20, ID_T_COPYSET), L"Keep a copy of your settings outside Materia's folder.");
-    static const B app[] = {
-        { L"Back up settings", ID_T_BACKUP, L"Saves Materia's and the game's settings to a folder." },
-        { L"Restore backup", ID_T_RESTORE, L"Restores a backup or settings copy, then restarts Materia." },
-        { L"DLSS indicator", ID_T_DLSSIND, L"NVIDIA's on-screen DLSS label: version, preset and real render size. Asks for admin." } };
-    buttons(app, 3, 14, 166, bw);
+    deco(pg, DECO_CARD, 24, 16, 452, 140, L"Shaders");
+    grid(shaders, 3, 40, 56, 2, 206);
+    deco(pg, DECO_CARD, 492, 16, 444, 140, L"Troubleshoot");
+    grid(help, 4, 508, 56, 2, 202);
     SetWindowTextW(GetDlgItem(pg, ID_T_DLSSIND), dlss_indicator_label().c_str());
-    heading(L"Remove", x2, 142);  buttons(removal, 2, x2, 166, bw);
-    add_tip(mk_link(pg, L"Check for updates", 14 + half - 44 - 12 - 112, 143, 112, 20, ID_T_UPDATE), L"Looks for a newer Materia. Only when you click.");
-    add_tip(mk_link(pg, L"About", 14 + half - 44, 143, 44, 20, ID_T_ABOUT), L"Version, credits and updates.");
-    g_ah = H_FIX;
-    mk(pg, L"STATIC", L"Theme", SS_LEFT | SS_CENTERIMAGE, 14, 204, 64, 26, 0);
-    g_theme_combo = mk(pg, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_TABSTOP, 90, 205, 232, 200, ID_THEME);
-    for (const wchar_t* t : THEME_LABELS) SendMessageW(g_theme_combo, CB_ADDSTRING, 0, (LPARAM)t);
-    SendMessageW(g_theme_combo, CB_SETCURSEL, g_theme_pref, 0);
-    add_tip(g_theme_combo, L"Match Windows follows Windows' light or dark mode.");
-    mk(pg, L"STATIC", L"Text size", SS_LEFT | SS_CENTERIMAGE, 14, 238, 64, 28, 0);
-    g_textsize = mk(pg, L"MateriaSeg", (std::to_wstring(g_text_pct) + L"%").c_str(), WS_TABSTOP, 90, 238, 232, 28, ID_TEXTSIZE);
-    SetWindowLongPtrW(g_textsize, GWLP_USERDATA, text_size_index());
-    add_tip(g_textsize, L"Makes all text and controls larger. Dragging the window wider does too, until you reopen it.");
-    int ry = 278;
-    g_ah = H_FIX;
-    heading(L"Last game start", 14, ry);
-    g_ah = H_END;
-    mk_link(pg, L"Open log file", width - 100, ry + 2, 86, 20, ID_T_LOG);
-    g_ah = H_STRETCH; g_av = V_STRETCH;
-    g_report_edit = mk(pg, L"EDIT", L"", ES_MULTILINE | ES_READONLY | WS_VSCROLL | WS_BORDER, 14, ry + 26, width - 28, height - ry - 26 - 10, 0, g_small);
+    deco(pg, DECO_CARD, 24, 172, 912, 92, L"Open");
+    grid(files, 5, 40, 212, 5, 169);
+    g_av = V_STRETCH;
+    deco(pg, DECO_CARD, 24, 280, 912, 220, L"Last game start");
+    g_av = V_FIX;
+    add_tip(mk_btn(pg, L"Open log file", BK_NORMAL, 796, 288, 124, 32, ID_T_LOG), L"ff7r_loader.log in the game folder.");
+    g_av = V_STRETCH;
+    deco(pg, DECO_FIELD, 40, 328, 880, 156);
+    g_report_edit = mk(pg, L"EDIT", L"", ES_MULTILINE | ES_READONLY | WS_VSCROLL, 48, 334, 868, 146, 0, g_font);
     g_ah = H_FIX; g_av = V_FIX;
     refresh_test_button();
 }
+// Options: appearance, Materia's settings, and the two ways to undo everything.
+static const wchar_t* const THEME_SEG[3] = { L"Dark", L"Light", L"Match Windows" };
+static const int THEME_OF_SEG[3] = { TH_DARK, TH_LIGHT, TH_SYSTEM };
+static const wchar_t* const SIZE_SEG[4] = { L"100%", L"125%", L"150%", L"175%" };
+static void build_options_page() {
+    HWND pg = g_pages[P_OPTIONS];
+    g_ah = H_PROP; g_av = V_FIX;
+    deco(pg, DECO_CARD, 24, 16, 452, 148, L"Appearance");
+    mk_text(pg, L"Theme", 40, 56, 84, 36, TONE_NONE, nullptr, SS_LEFT | SS_CENTERIMAGE);
+    int ts = 0; for (int i = 0; i < 3; ++i) if (THEME_OF_SEG[i] == g_theme_pref) ts = i;
+    g_theme_seg = seg_create(pg, 124, 56, 336, 36, ID_THEME, THEME_SEG, 3, ts);
+    add_tip(g_theme_seg, L"Match Windows follows Windows' light or dark mode.");
+    deco(pg, DECO_DIVIDER, 40, 102, 420, 1);
+    mk_text(pg, L"Text size", 40, 112, 84, 36, TONE_NONE, nullptr, SS_LEFT | SS_CENTERIMAGE);
+    g_textsize = seg_create(pg, 124, 112, 336, 36, ID_TEXTSIZE, SIZE_SEG, 4, text_size_index());
+    add_tip(g_textsize, L"Makes all text and controls larger. Dragging the window wider does too, until you reopen it.");
+    deco(pg, DECO_CARD, 492, 16, 444, 148, L"Your settings");
+    add_tip(mk_btn(pg, L"Back up settings\x2026", BK_NORMAL, 508, 56, 202, 32, ID_T_BACKUP), L"Saves Materia's and the game's settings to a folder.");
+    add_tip(mk_btn(pg, L"Restore settings\x2026", BK_NORMAL, 718, 56, 202, 32, ID_T_RESTORE), L"Restores a backup or settings copy, then restarts Materia.");
+    add_tip(mk_btn(pg, L"Settings copy\x2026", BK_NORMAL, 508, 112, 202, 32, ID_T_COPYSET), L"Keep a copy of your settings outside Materia's folder.");
+    deco(pg, DECO_DIVIDER, 508, 102, 412, 1);
+    g_copy_state = mk_text(pg, L"", 718, 112, 202, 32, TONE_DIM, nullptr, SS_LEFT | SS_CENTERIMAGE | SS_ENDELLIPSIS | SS_PATHELLIPSIS);
+    deco(pg, DECO_CARD, 24, 180, 912, 180, L"Undo");
+    mk_text(pg, L"Restore vanilla", 40, 228, 600, 22, TONE_NONE, g_bold);
+    mk_text(pg, L"Takes every mod and the loader out of the game. Apply puts them back.", 40, 250, 660, 22, TONE_DIM);
+    mk_btn(pg, L"Restore vanilla\x2026", BK_NORMAL, 724, 232, 196, 32, ID_T_VANILLA);
+    deco(pg, DECO_DIVIDER, 40, 284, 880, 1);
+    mk_text(pg, L"Uninstall Materia", 40, 296, 600, 22, TONE_NONE, g_bold);
+    mk_text(pg, L"Undoes every change, then deletes Materia. You choose whether to keep your settings.", 40, 318, 660, 22, TONE_DIM);
+    mk_btn(pg, L"Uninstall\x2026", BK_DANGER, 724, 300, 196, 32, ID_T_UNINSTALL);
+    g_ah = H_FIX; g_av = V_FIX;
+}
+// About: name, version, developer, update check, links (repo, license, Ko-fi) and credits.
+static void build_about_page() {
+    HWND pg = g_pages[P_ABOUT];
+    g_ah = H_PROP; g_av = V_FIX;
+    deco(pg, DECO_CARD, 24, 16, 912, 136);
+    deco(pg, DECO_ICON, 44, 36, 48, 48);
+    mk_text(pg, L"Materia", 112, 28, 400, 40, TONE_NONE, g_title, SS_LEFT | SS_CENTERIMAGE);
+    mk_text(pg, L"Version " APP_VERSION, 112, 70, 400, 22, TONE_DIM);
+    mk_text(pg, L"Settings and mod manager for FINAL FANTASY VII REMAKE INTERGRADE.", 112, 94, 600, 22, TONE_DIM);
+    mk_text(pg, L"Developed by EeK9X", 112, 118, 400, 22, TONE_DIM);
+    add_tip(mk_btn(pg, L"Check for updates", BK_PRIMARY, 736, 40, 184, 32, ID_T_UPDATE), L"Looks for a newer Materia. Only when you click.");
+    deco(pg, DECO_CARD, 24, 168, 452, 168, L"Links");
+    struct L { const wchar_t* label; const wchar_t* text; int id; const wchar_t* tip; } links[] = {
+        { L"Source code", L"github.com/" APP_REPO, ID_LINK_REPO, L"Opens github.com/" APP_REPO L" in your browser" },
+        { L"License", L"GNU GPL v3", ID_LINK_LICENSE, L"Opens the license on GitHub in your browser" } };
+    for (int i = 0; i < 2; ++i) {
+        mk_text(pg, links[i].label, 40, 208 + i * 32, 120, 28, TONE_DIM, nullptr, SS_LEFT | SS_CENTERIMAGE);
+        add_tip(mk_btn(pg, links[i].text, BK_LINK, 160, 208 + i * 32, 300, 28, links[i].id), links[i].tip);
+    }
+    add_tip(mk_btn(pg, KOFI_TEXT, BK_LINK, 40, 272, 420, 28, ID_LINK_KOFI), L"Opens ko-fi.com/eek9x in your browser");
+    mk_text(pg, L"\x00A9 2026 EeK9X. Free software under the GPL.", 40, 302, 420, 28, TONE_DIM, nullptr,
+            SS_LEFT | SS_CENTERIMAGE | SS_ENDELLIPSIS);
+    deco(pg, DECO_CARD, 492, 168, 444, 168, L"Credits");
+    static const wchar_t* const credits[] = { L"MinHook: BSD 2-Clause, Tsuda Kageyu", L"ReShade add-on headers: BSD 3-Clause, Patrick Mours",
+                                              L"Dear ImGui headers: MIT, Omar Cornut", L"Mods belong to their authors. Materia bundles none." };
+    for (int i = 0; i < 4; ++i) mk_text(pg, credits[i], 508, 208 + i * 32, 412, 28, TONE_DIM, nullptr, SS_LEFT | SS_CENTERIMAGE | SS_ENDELLIPSIS);
+    g_ah = H_FIX; g_av = V_FIX;
+}
+// The graphics-mode rows act as one radio group: only the selected row draws as selected and is a Tab stop.
+static void sync_mode_rows() {
+    for (int s = 0; s < ST_COUNT; ++s) if (g_radio[s]) {
+        if (s == g_stack) SetPropW(g_radio[s], L"MateriaSel", (HANDLE)1); else RemovePropW(g_radio[s], L"MateriaSel");
+        LONG st = GetWindowLongW(g_radio[s], GWL_STYLE);
+        SetWindowLongW(g_radio[s], GWL_STYLE, s == g_stack ? st | WS_TABSTOP : st & ~WS_TABSTOP);
+        InvalidateRect(g_radio[s], nullptr, FALSE);
+    }
+}
 static void ui_from_state() {
     for (int i = 0; i < OPT_COUNT; ++i) if (g_combo[i]) SendMessageW(g_combo[i], CB_SETCURSEL, g_sel[i], 0);
-    for (int s = 0; s < ST_COUNT; ++s) if (g_radio[s]) SendMessageW(g_radio[s], BM_SETCHECK, s == g_stack ? BST_CHECKED : BST_UNCHECKED, 0);
+    sync_mode_rows();
     update_preset_desc();
     refresh_enabled();
     refresh_mod_list();
+}
+// Up/Down on a graphics-mode row: picks the next mode, like arrow keys in a radio group.
+static void radio_step(HWND b, int dir) {
+    int k = 0; for (int i = 0; i < ST_COUNT; ++i) if (g_radio[MODE_ORDER[i]] == b) k = i;
+    k += dir;
+    if (k < 0 || k >= ST_COUNT) return;
+    HWND n = g_radio[MODE_ORDER[k]];
+    SetFocus(n);
+    SendMessageW(GetParent(n), WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(n), BN_CLICKED), (LPARAM)n);
 }
 static void refresh_info() {
     detect_store();
@@ -4064,13 +4549,13 @@ static void restore_settings(HWND h) {
 }
 static void restart_self(HWND h) {
     wchar_t self[MAX_PATH]; GetModuleFileNameW(nullptr, self, MAX_PATH);
-    wstr args = L"--dir \"" + g_game + L".\" --tab " + std::to_wstring(TabCtrl_GetCurSel(g_tab)) + L" --after " + std::to_wstring(GetCurrentProcessId());
+    wstr args = L"--dir \"" + g_game + L".\" --tab " + std::to_wstring(g_shown) + L" --after " + std::to_wstring(GetCurrentProcessId());
     ShellExecuteW(nullptr, nullptr, self, args.c_str(), nullptr, SW_SHOWNORMAL);
     DestroyWindow(h);
 }
 static void restart_elevated() {
     wchar_t self[MAX_PATH]; GetModuleFileNameW(nullptr, self, MAX_PATH);
-    wstr args = L"--dir \"" + g_game + L".\" --tab " + std::to_wstring(TabCtrl_GetCurSel(g_tab)) + L" --after " + std::to_wstring(GetCurrentProcessId());
+    wstr args = L"--dir \"" + g_game + L".\" --tab " + std::to_wstring(g_shown) + L" --after " + std::to_wstring(GetCurrentProcessId());
     if ((INT_PTR)ShellExecuteW(g_main, L"runas", self, args.c_str(), nullptr, SW_SHOWNORMAL) > 32) DestroyWindow(g_main);
 }
 static void set_dirty(bool d) {
@@ -4133,11 +4618,24 @@ static LRESULT CALLBACK prompt_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (LOWORD(w) == IDCANCEL) { pr->done = true; return 0; }
         break;
     case WM_CLOSE: if (pr) pr->done = true; return 0;
-    case WM_CTLCOLORSTATIC: case WM_CTLCOLOREDIT: case WM_CTLCOLORBTN:
-        if (g_dark) return dark_ctlcolor(m, (HDC)w, (HWND)l, g_page_brush);
-        if (m == WM_CTLCOLOREDIT) break;
-        SetBkMode((HDC)w, TRANSPARENT); return (LRESULT)g_page_brush;
-    case WM_ERASEBKGND: { RECT r; GetClientRect(h, &r); FillRect((HDC)w, &r, g_page_brush); return 1; }
+    case WM_CTLCOLORSTATIC: case WM_CTLCOLOREDIT: case WM_CTLCOLORBTN: return ctl_colors(m, (HDC)w, (HWND)l, col::text);
+    case WM_DRAWITEM: draw_item((DRAWITEMSTRUCT*)l); return TRUE;
+    case WM_ERASEBKGND: return 1;
+    case WM_PAINT: {                                                      // the page color and the name field's frame
+        PAINTSTRUCT ps; HDC target = BeginPaint(h, &ps);
+        RECT c; GetClientRect(h, &c);
+        {
+            Buffered b(target, c);
+            FillRect(b.dc, &c, g_br_page);
+            if (pr) {
+                RECT f; GetWindowRect(pr->edit, &f); MapWindowPoints(nullptr, h, (POINT*)&f, 2);
+                InflateRect(&f, S(8), S(6));
+                Gfx g(b.dc); g.fill(f, SF(6), col::field); g.frame(f, SF(6), col::border, hair());
+            }
+        }
+        EndPaint(h, &ps);
+        return 0;
+    }
     }
     return DefWindowProcW(h, m, w, l);
 }
@@ -4150,7 +4648,7 @@ static bool ask_preset_name(HWND owner, wstr& name, bool rename = false) {
         RegisterClassExW(&wc); reg = true;
     }
     RECT o; GetWindowRect(owner, &o);
-    RECT r = { 0, 0, S(340), S(122) };
+    RECT r = { 0, 0, S(360), S(144) };
     AdjustWindowRectEx(&r, WS_POPUP | WS_CAPTION | WS_SYSMENU, FALSE, WS_EX_DLGMODALFRAME);
     int w = r.right - r.left, hh = r.bottom - r.top;
     HWND h = CreateWindowExW(WS_EX_DLGMODALFRAME, L"MateriaPrompt", rename ? L"Rename preset" : L"Save as preset", WS_POPUP | WS_CAPTION | WS_SYSMENU,
@@ -4158,13 +4656,13 @@ static bool ask_preset_name(HWND owner, wstr& name, bool rename = false) {
     if (!h) return false;
     Prompt pr = {};
     pr.name = &name; pr.rename = rename;
-    mk(h, L"STATIC", L"Preset name", SS_LEFT, 14, 12, 312, 20, 0);
-    pr.edit = mk(h, L"EDIT", name.c_str(), ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP, 14, 36, 312, 24, 0);
+    mk(h, L"STATIC", L"Preset name", SS_LEFT | SS_NOPREFIX, 24, 16, 312, 22, 0);
+    pr.edit = mk(h, L"EDIT", name.c_str(), ES_AUTOHSCROLL | WS_TABSTOP, 32, 48, 296, 20, 0);
     SendMessageW(pr.edit, EM_SETLIMITTEXT, 32, 0);
-    mk(h, L"BUTTON", rename ? L"Rename" : L"Save", BS_DEFPUSHBUTTON | WS_TABSTOP, 140, 78, 90, 30, IDOK);
-    mk(h, L"BUTTON", L"Cancel", BS_PUSHBUTTON | WS_TABSTOP, 236, 78, 90, 30, IDCANCEL);
+    mk_btn(h, rename ? L"Rename" : L"Save", BK_PRIMARY, 136, 96, 96, 32, IDOK);
+    mk_btn(h, L"Cancel", BK_NORMAL, 240, 96, 96, 32, IDCANCEL);
     SetWindowLongPtrW(h, GWLP_USERDATA, (LONG_PTR)&pr);
-    if (g_dark) { allow_dark_window(h, true); dark_title_bar(h, true); EnumChildWindows(h, theme_child, 0); }
+    allow_dark_window(h, g_dark); dark_title_bar(h, g_dark); EnumChildWindows(h, theme_child, 0);
     EnableWindow(owner, FALSE);
     ShowWindow(h, SW_SHOW);
     SetFocus(pr.edit);
@@ -4182,49 +4680,45 @@ static bool ask_preset_name(HWND owner, wstr& name, bool rename = false) {
 }
 #include "materia_update.inc"
 #include "materia_settings.inc"
-static const int WIN_W = 1000, WIN_H = 660, MIN_H = 380;     // design size and smallest height, in DU
+static const int WIN_W = 960, WIN_H = 620, MIN_H = 380;      // design size and smallest height, in DU
+static const int NAV_H = 44, FOOT_H = 60;                     // the tab strip and the footer (status, Apply)
+static_assert(WIN_H - NAV_H - FOOT_H == PG_H && WIN_W == PG_W, "pages fill the window between the tab strip and the footer");
 static const DWORD MAIN_STYLE = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
-// Text size in ppi before the width zoom. 100% draws the 10 pt design font at 9 pt (Segoe UI 9 pt at the Windows
-// scale, as in every app).
-static int text_dpi() { return g_sys_dpi * 9 * g_text_pct / 1000; }
+// Text size in ppi before the width zoom: 100% = 1 DU per pixel at the Windows scale (body text 14 px, the Windows 11
+// body size).
+static int text_dpi() { return g_sys_dpi * g_text_pct / 100; }
 static int zoom_lo() { int d = text_dpi() * 3 / 5; return d < 48 ? 48 : d; }
 static int zoom_hi() { return text_dpi() * 2; }
 static int dpi_for_width(int cw) {
     int d = MulDiv(cw, 96, WIN_W);
     return d < zoom_lo() ? zoom_lo() : d > zoom_hi() ? zoom_hi() : d;
 }
-// One edge of a control after a resize from base B to N DU (dw/dh = N - B).
-static int lay_edge(int v, int rule, bool right, int base, int now, int col, int grow) {
-    const int m = 14;
+// One edge of a control after a resize from base B to N DU.
+static int lay_edge(int v, int rule, bool right, int base, int now) {
+    const int m = 24;
     switch (rule) {
     case H_END: return v + now - base;
     case H_STRETCH: return right ? v + now - base : v;
     case H_PROP: return base > 2 * m ? m + MulDiv(v - m, now - 2 * m, base - 2 * m) : v;
-    case H_COL: return v + col * grow;
-    case H_COLGROW: return v + (col + (right ? 1 : 0)) * grow;
-    case H_COLEND: return v + (col + 1) * grow;
     }
     return v;
 }
 static RECT lay_rect(const Lay& l, SIZE base, SIZE now) {
-    int dw = now.cx - base.cx, dh = now.cy - base.cy;
-    int col = l.r.left >= base.cx / 2 ? 1 : 0, grow = dw / 2 < 188 ? dw / 2 : 188;
-    if (grow < 0) grow = 0;
+    int dh = now.cy - base.cy;
     RECT r = l.r;
-    r.left = lay_edge(l.r.left, l.ah, false, base.cx, now.cx, col, grow);
-    r.right = lay_edge(l.r.right, l.ah, true, base.cx, now.cx, col, grow);
-    if (l.ah == H_END || l.ah == H_FIX || l.ah == H_COL || l.ah == H_COLEND) r.right = r.left + (l.r.right - l.r.left);
+    r.left = lay_edge(l.r.left, l.ah, false, base.cx, now.cx);
+    r.right = lay_edge(l.r.right, l.ah, true, base.cx, now.cx);
+    if (l.ah == H_END || l.ah == H_FIX) r.right = r.left + (l.r.right - l.r.left);
     if (l.av == V_END) OffsetRect(&r, 0, dh);
     if (l.av == V_STRETCH) r.bottom += dh;
     return r;
 }
-static RECT to_px(RECT r) { return { S(r.left), S(r.top), S(r.right), S(r.bottom) }; }
 // The size grip: six dots in the bottom-right corner, hidden when maximized.
 static RECT grip_rect() { RECT c; GetClientRect(g_main, &c); return { c.right - S(16), c.bottom - S(16), c.right, c.bottom }; }
 static void paint_grip(HDC dc) {
     if (IsZoomed(g_main)) return;
     RECT c; GetClientRect(g_main, &c);
-    HBRUSH b = CreateSolidBrush(g_dark ? RGB(0x6E, 0x6E, 0x6E) : RGB(0x8A, 0x8A, 0x8A));
+    HBRUSH b = CreateSolidBrush(col::muted);
     int d = S(2) < 2 ? 2 : S(2), pitch = S(4);
     for (int row = 0; row < 3; ++row)                          // 3 dots on the bottom row, 2, then 1
         for (int k = 0; k <= row; ++k) {
@@ -4233,46 +4727,65 @@ static void paint_grip(HDC dc) {
         }
     DeleteObject(b);
 }
+static HFONT font_of(int kind) { return kind == F_BOLD ? g_bold : kind == F_SMALL ? g_small : kind == F_HEAD ? g_head : kind == F_TITLE ? g_title : g_font; }
+// Combo heights follow the font: the closed field is 32 DU, list rows 28 DU.
+static void size_combos() {
+    for (const Lay& l : g_lay) {
+        wchar_t cls[16] = L""; GetClassNameW(l.h, cls, 16);
+        if (_wcsicmp(cls, WC_COMBOBOXW)) continue;
+        SendMessageW(l.h, CB_SETITEMHEIGHT, (WPARAM)-1, S(32) - 6);
+        SendMessageW(l.h, CB_SETITEMHEIGHT, 0, S(28));
+        int n = (int)SendMessageW(l.h, CB_GETCOUNT, 0, 0), wmax = 0;
+        for (int i = 0; i < n; ++i) {
+            wchar_t t[256] = L""; if (SendMessageW(l.h, CB_GETLBTEXTLEN, i, 0) < 255) SendMessageW(l.h, CB_GETLBTEXT, i, (LPARAM)t);
+            int tw = text_width(g_font, t); if (tw > wmax) wmax = tw;
+        }
+        SendMessageW(l.h, CB_SETDROPPEDWIDTH, wmax + S(40), 0);
+    }
+}
+// The mods list's rows are 34 DU: a 1-pixel-wide image list sets the row height.
+static void size_list_rows() {
+    if (!g_mods_list) return;
+    HIMAGELIST il = ImageList_Create(1, S(34), ILC_COLOR32, 1, 0);
+    HIMAGELIST old = ListView_SetImageList(g_mods_list, il, LVSIL_SMALL);
+    if (old) ImageList_Destroy(old);
+}
 static void create_fonts();
-static void style_tips();
 // New fonts for a new g_dpi, given to every control.
 static void rescale(int d) {
     if (d == g_dpi && g_font) return;
-    HFONT of = g_font, ob = g_bold, os = g_small;
+    HFONT old[] = { g_font, g_bold, g_small, g_head, g_title, g_link };
     g_dpi = d;
     create_fonts();
-    for (const Lay& l : g_lay)
-        SendMessageW(l.h, WM_SETFONT, (WPARAM)(l.font == F_BOLD ? g_bold : l.font == F_SMALL ? g_small : g_font), FALSE);
+    for (const Lay& l : g_lay) SendMessageW(l.h, WM_SETFONT, (WPARAM)font_of(l.font), FALSE);
+    size_combos();
+    size_list_rows();
     style_tips();
-    if (of) DeleteObject(of);
-    if (ob) DeleteObject(ob);
-    if (os) DeleteObject(os);
+    for (HFONT f : old) if (f) DeleteObject(f);
 }
-static int shown_page() { return g_tab ? TabCtrl_GetCurSel(g_tab) : 0; }
+static int shown_page() { return g_shown; }
 static void relayout() {
-    if (!g_main || !g_tab || g_lay.empty() || IsIconic(g_main)) return;
+    if (!g_main || !g_nav || g_lay.empty() || IsIconic(g_main)) return;
     RECT c; GetClientRect(g_main, &c);
     if (c.right <= 0 || c.bottom <= 0) return;
     rescale(dpi_for_width(c.right));
     SIZE base = { WIN_W, WIN_H }, now = { MulDiv(c.right, 96, g_dpi), MulDiv(c.bottom, 96, g_dpi) };
     if (now.cy < MIN_H) now.cy = MIN_H;
-    RECT tab = {};
     int n = 0; for (const Lay& l : g_lay) n += l.parent == g_main;
     HDWP dw = BeginDeferWindowPos(n);
     for (const Lay& l : g_lay) {
         if (l.parent != g_main) continue;
         RECT r = to_px(lay_rect(l, base, now));
-        if (l.h == g_tab) tab = r;
         if (dw) dw = DeferWindowPos(dw, l.h, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
     }
     if (dw) EndDeferWindowPos(dw);
-    RECT body = { 0, 0, tab.right - tab.left, tab.bottom - tab.top }; TabCtrl_AdjustRect(g_tab, FALSE, &body);   // the pages fill the tab's body
+    int top = S(NAV_H), bottom = c.bottom - S(FOOT_H);               // the pages fill the space between the strip and the footer
+    if (bottom < top + S(60)) bottom = top + S(60);
     for (int p = 0; p < P_COUNT; ++p)
-        SetWindowPos(g_pages[p], nullptr, tab.left + body.left, tab.top + body.top, body.right - body.left, body.bottom - body.top,
-                     SWP_NOZORDER | SWP_NOACTIVATE);
-    SIZE pnow = { MulDiv(body.right - body.left, 96, g_dpi), MulDiv(body.bottom - body.top, 96, g_dpi) };
-    SIZE virt = { pnow.cx, pnow.cy > g_page_base.cy ? pnow.cy : g_page_base.cy };       // shorter: the page scrolls
-    g_scroll_max = virt.cy - pnow.cy;
+        SetWindowPos(g_pages[p], nullptr, 0, top, c.right, bottom - top, SWP_NOZORDER | SWP_NOACTIVATE);
+    SIZE pnow = { MulDiv(c.right, 96, g_dpi), MulDiv(bottom - top, 96, g_dpi) };
+    g_virt = { pnow.cx, pnow.cy > g_page_base.cy ? pnow.cy : g_page_base.cy };       // shorter: the page scrolls
+    g_scroll_max = g_virt.cy - pnow.cy;
     if (g_scroll > g_scroll_max) g_scroll = g_scroll_max;
     if (g_scroll < 0) g_scroll = 0;
     for (int p = 0; p < P_COUNT; ++p) {
@@ -4280,20 +4793,22 @@ static void relayout() {
         dw = BeginDeferWindowPos(n);
         for (const Lay& l : g_lay) {
             if (l.parent != g_pages[p]) continue;
-            RECT r = lay_rect(l, g_page_base, virt);
+            RECT r = lay_rect(l, g_page_base, g_virt);
             OffsetRect(&r, 0, -g_scroll);
             r = to_px(r);
             if (dw) dw = DeferWindowPos(dw, l.h, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
         }
         if (dw) EndDeferWindowPos(dw);
     }
-    if (g_mods_list) {                                            // extra width: What it does and Files, half each
-        int extra = virt.cx - g_page_base.cx;
+    if (g_mods_list) {                                            // extra width: What it does and Download, half each
+        RECT lr; GetClientRect(g_mods_list, &lr);
+        int sum = 0; for (int w : g_mods_col_base) sum += w;
+        int extra = MulDiv(lr.right, 96, g_dpi) - sum - 4;
         if (extra < 0) extra = 0;
         for (int i = 0; i < 5; ++i)
             ListView_SetColumnWidth(g_mods_list, i, S(g_mods_col_base[i] + (i == 1 || i == 3 ? extra / 2 : 0)));
     }
-    RedrawWindow(g_main, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+    RedrawWindow(g_main, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
 }
 // Scrolls the shown page (DU); false when it was already at that end.
 static bool scroll_page(int by) {
@@ -4315,7 +4830,7 @@ static void scroll_to_focus() {
     if (r.top < m) scroll_page(MulDiv(r.top - m, 96, g_dpi));
     else if (r.bottom > c.bottom - m) scroll_page(MulDiv(r.bottom - c.bottom + m, 96, g_dpi) + 1);
 }
-// The thin scroll thumb at the page's right edge, drawn with the page background.
+// The thin scroll thumb at the page's right edge.
 static void paint_scroll_thumb(HWND pg, HDC dc) {
     if (g_scroll_max <= 0 || pg != g_pages[shown_page()]) return;
     RECT c; GetClientRect(pg, &c);
@@ -4323,9 +4838,8 @@ static void paint_scroll_thumb(HWND pg, HDC dc) {
     int th = MulDiv(vis, vis, total);
     if (th < S(24)) th = S(24);                       // clamp first, so the thumb ends at the bottom when scrolled down
     int top = MulDiv(S(g_scroll), vis - th, S(g_scroll_max));
-    RECT r = { c.right - S(6), top + S(2), c.right - S(2), top + th - S(2) };
-    HBRUSH b = CreateSolidBrush(g_dark ? RGB(0x8A, 0x8A, 0x8A) : RGB(0x80, 0x80, 0x80));
-    FillRect(dc, &r, b); DeleteObject(b);
+    RECT r = { c.right - S(7), top + S(2), c.right - S(3), top + th - S(2) };
+    Gfx g(dc); g.fill(r, SF(2), col::muted);
 }
 // The window's default size for the Text size on its monitor: the design size at text_dpi(), never larger than the
 // work area (too wide: smaller, as the UI follows the width; too tall: the pages scroll). A dragged size is not kept.
@@ -4356,6 +4870,12 @@ static void set_text_size(int pct) {
     g_scroll = 0;
     size_to_default(false);
     relayout();
+}
+// Options, Your settings: where the settings copy is.
+static void refresh_copy_state() {
+    if (!g_copy_state) return;
+    wstr c = copy_dir();
+    SetWindowTextW(g_copy_state, c.empty() ? L"No copy" : (L"Copy in " + short_path(c)).c_str());
 }
 // "Delete preset X?" with Delete and Cancel (Cancel is the default).
 static bool confirm_delete(HWND owner, const wstr& name) {
@@ -4406,6 +4926,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             int i = id - ID_RESET0; g_sel[i] = pre_val(g_base, i);
             ui_from_state(); set_dirty(true); set_status(wstr(OPTS[i].label) + L" is back to the preset value."); return 0;
         }
+        if (id >= ID_SUBNAV0 && id < ID_SUBNAV0 + P_COUNT) { select_page(P_DISPLAY + seg_value((HWND)l)); return 0; }
         if (id >= ID_PAGE_RESET0 && id < ID_PAGE_RESET0 + P_COUNT && code == STN_CLICKED) {
             int p = id - ID_PAGE_RESET0;
             for (int i = 0; i < OPT_COUNT; ++i) if (OPTS[i].page == p) g_sel[i] = pre_val(g_base, i);
@@ -4416,6 +4937,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (id == ID_RESET_ALL && code == STN_CLICKED) { load_preset(g_base); ui_from_state(); set_dirty(true); set_status(L"Every setting is back to the preset. Press Apply to save."); return 0; }
         if (id >= ID_RADIO0 && id < ID_RADIO0 + ST_COUNT && code == BN_CLICKED) {
             g_stack = id - ID_RADIO0;
+            sync_mode_rows();
             refresh_enabled();
             refresh_mod_list();
             refresh_defaults();
@@ -4490,14 +5012,16 @@ static LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             }
             return 0;
         case ID_APPLY: do_apply(false); return 0;
-        case ID_TEXTSIZE: set_text_size(TEXT_SIZES[(int)GetWindowLongPtrW(g_textsize, GWLP_USERDATA) & 3]); return 0;
+        case ID_TEXTSIZE: set_text_size(TEXT_SIZES[seg_value(g_textsize) & 3]); return 0;
         case ID_THEME:
-            if (code == CBN_SELCHANGE) {
-                g_theme_pref = (int)SendMessageW(g_theme_combo, CB_GETCURSEL, 0, 0);
-                ini_set(L"Configurator", L"Theme", THEME_NAMES[g_theme_pref]);
-                apply_theme(false);
-            }
+            g_theme_pref = THEME_OF_SEG[seg_value(g_theme_seg) % 3];
+            ini_set(L"Configurator", L"Theme", THEME_NAMES[g_theme_pref]);
+            apply_theme(false);
             return 0;
+        case ID_MANAGE_MODS: select_tab(TAB_MODS); return 0;
+        case ID_LINK_REPO: open_path(L"https://github.com/" APP_REPO); return 0;
+        case ID_LINK_LICENSE: open_path(LICENSE_URL); return 0;
+        case ID_LINK_KOFI: open_path(KOFI_URL); return 0;
         case ID_T_INGAME:
             td_message_box(h, L"Quality page, In-game options, Set recommended writes most of these on Apply. The rest go in the game's Options, Graphics:\n\n"
                            L"\x2022  Display Mode: Borderless Full Screen\n"
@@ -4524,7 +5048,6 @@ static LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             return 0;
         }
         case ID_APPLY_LAUNCH: do_apply(true); return 0;
-        case ID_CLOSE: PostMessageW(h, WM_CLOSE, 0, 0); return 0;
         case ID_REFRESH: refresh_info(); set_status(L"Refreshed."); return 0;
         case ID_OPEN_STACKS: mkdirs(mods_dir()); open_path(mods_dir()); return 0;
         case ID_OPEN_GAME: case ID_T_GAME: open_path(g_game); return 0;
@@ -4535,9 +5058,8 @@ static LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (is_file(lp)) open_text(lp); else set_status(L"No log yet: start the game once.");
             return 0;
         }
-        case ID_T_ABOUT: show_about(h); return 0;
         case ID_T_UPDATE: start_update_check(); return 0;
-        case ID_T_COPYSET: ask_settings_copy(h); return 0;
+        case ID_T_COPYSET: ask_settings_copy(h); refresh_copy_state(); return 0;
         case ID_T_USER: ensure_user_file(); open_text(g_game + L"ff7_cvars_user.txt"); return 0;
         case ID_T_TEST:
             if (test_on()) {
@@ -4561,7 +5083,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             return 0;
         case ID_T_FIX: {
             wstr f = fix_ini();
-            if (f.empty()) set_status(L"FF7RemakeFix is not installed. Its link is at the bottom of the Tools page.");
+            if (f.empty()) set_status(L"FF7RemakeFix is not installed. Get it on the Mods tab.");
             else open_text(f);
             return 0;
         }
@@ -4585,13 +5107,10 @@ static LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
     case WM_NOTIFY: {
         NMHDR* n = (NMHDR*)l;
-        if (n->idFrom == ID_TAB && n->code == TCN_SELCHANGE) { select_page(TabCtrl_GetCurSel(g_tab)); return 0; }
+        if (n->idFrom == ID_TAB && n->code == TCN_SELCHANGE) { select_page(tab_page(g_nav_sel)); return 0; }
+        if (n->hwndFrom == g_scale_bar && n->code == NM_CUSTOMDRAW) return slider_draw((NMCUSTOMDRAW*)l);
         if (n->idFrom == ID_MODS_LIST && n->code == NM_CUSTOMDRAW) return mods_list_draw((NMLVCUSTOMDRAW*)l);
         if (n->hwndFrom == g_tip && n->code == TTN_SHOW) { place_tip((HWND)n->idFrom); return TRUE; }
-        if (n->code == NM_CUSTOMDRAW && g_dark) {
-            wchar_t cls[16] = L""; GetClassNameW(n->hwndFrom, cls, 16);
-            if (!_wcsicmp(cls, L"Button")) return dark_button_draw((NMCUSTOMDRAW*)l);
-        }
         if (n->idFrom == ID_MODS_LIST && n->code == LVN_ITEMCHANGED && (((NMLISTVIEW*)l)->uNewState & LVIS_SELECTED)) {
             show_mod_help(selected_mod()); refresh_mod_buttons(); return 0;
         }
@@ -4599,22 +5118,19 @@ static LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         break;
     }
     case WM_CTLCOLORSTATIC: case WM_CTLCOLOREDIT: case WM_CTLCOLORLISTBOX: {
-        HDC dc = (HDC)w;
-        if (g_dark) return dark_ctlcolor(m, dc, (HWND)l, g_br_main_dk);
-        if (m != WM_CTLCOLORSTATIC) break;
-        SetBkMode(dc, TRANSPARENT); return (LRESULT)GetSysColorBrush(COLOR_BTNFACE);
+        int t = (int)(INT_PTR)GetPropW((HWND)l, L"MateriaTone");
+        return ctl_colors(m, (HDC)w, (HWND)l, tone_color(t ? t - 1 : TONE_NONE));
     }
-    case WM_ERASEBKGND:
-        if (g_dark) { RECT r; GetClientRect(h, &r); FillRect((HDC)w, &r, g_br_main_dk); return 1; }
-        break;
+    case WM_DRAWITEM: draw_item((DRAWITEMSTRUCT*)l); return TRUE;
+    case WM_ERASEBKGND: return 1;
     case WM_SETTINGCHANGE:
         if (l && !lstrcmpiW((LPCWSTR)l, L"ImmersiveColorSet")) apply_theme(false);
         break;
     case WM_THEMECHANGED: case WM_SYSCOLORCHANGE: apply_theme(true); break;
     case WM_ACTIVATE:
-        if (LOWORD(w) != WA_INACTIVE && g_tab && g_mods_list) {
+        if (LOWORD(w) != WA_INACTIVE && g_nav && g_mods_list) {
             refresh_info();
-            if (TabCtrl_GetCurSel(g_tab) == P_TOOLS && g_report_edit) SetWindowTextW(g_report_edit, log_report().c_str());
+            if (shown_page() == P_TOOLS && g_report_edit) SetWindowTextW(g_report_edit, log_report().c_str());
         }
         break;
     case WM_CLOSE:
@@ -4653,19 +5169,39 @@ static LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         }
         return r;
     }
-    case WM_PAINT: { PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps); paint_grip(dc); EndPaint(h, &ps); return 0; }
+    case WM_PAINT: {                                              // the footer: its divider and the size grip
+        PAINTSTRUCT ps; HDC target = BeginPaint(h, &ps);
+        RECT c; GetClientRect(h, &c);
+        {
+            Buffered b(target, c);
+            FillRect(b.dc, &c, g_br_page);
+            float y = c.bottom - SF(FOOT_H) + SF(0.5f), one = hair();
+            { Gfx g(b.dc); g.line(SF(24), y, c.right - SF(24), y, col::divider, one); }
+            paint_grip(b.dc);
+        }
+        EndPaint(h, &ps);
+        return 0;
+    }
     }
     return DefWindowProcW(h, m, w, l);
 }
 static void create_fonts() {
     NONCLIENTMETRICSW ncm = {}; ncm.cbSize = sizeof(ncm);
     SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0);
-    LOGFONTW lf = ncm.lfMessageFont;
-    lf.lfHeight = -MulDiv(10, g_dpi, 72); g_font = CreateFontIndirectW(&lf);
-    LOGFONTW lb = lf; lb.lfWeight = FW_SEMIBOLD; g_bold = CreateFontIndirectW(&lb);
-    LOGFONTW ls = lf; ls.lfHeight = -MulDiv(9, g_dpi, 72); g_small = CreateFontIndirectW(&ls);
+    LOGFONTW lf = ncm.lfMessageFont;                                   // Segoe UI (or Windows' own UI font)
+    lf.lfQuality = CLEARTYPE_QUALITY;
+    if (td_has_variable_font()) wcscpy_s(lf.lfFaceName, L"Segoe UI Variable Text");   // Windows 11's UI font
+    auto make = [&](int px, int weight, bool underline) {
+        LOGFONTW f = lf; f.lfHeight = -S(px); f.lfWeight = weight; f.lfUnderline = underline; return CreateFontIndirectW(&f);
+    };
+    g_font = make(14, FW_NORMAL, false);                               // body (Windows 11: 14 px)
+    g_bold = make(14, FW_SEMIBOLD, false);
+    g_small = make(12, FW_NORMAL, false);                              // tags only
+    g_head = make(16, FW_SEMIBOLD, false);                             // card titles
+    g_title = make(28, FW_SEMIBOLD, false);                            // About: the app's name
+    g_link = make(14, FW_NORMAL, true);
 }
-static void build_ui(int initial_tab) {
+static void build_ui(int initial_page) {
     const int W = WIN_W, H = WIN_H;
     g_dpi = text_dpi();
     create_fonts();
@@ -4674,44 +5210,41 @@ static void build_ui(int initial_tab) {
     AdjustWindowRect(&wr, style, FALSE);
     g_main = CreateWindowExW(WS_EX_CONTROLPARENT, L"Materia", APP_TITLE, style, CW_USEDEFAULT, CW_USEDEFAULT,
                              wr.right - wr.left, wr.bottom - wr.top, nullptr, nullptr, g_inst, nullptr);
-    g_laying = true; g_lay.clear();
+    g_laying = true; g_lay.clear(); g_deco.clear();
     g_tip = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX, 0, 0, 0, 0, g_main, nullptr, g_inst, nullptr);
     style_tips();
-    g_ah = H_STRETCH; g_av = V_STRETCH;
-    g_tab = mk(g_main, WC_TABCONTROLW, L"", WS_CLIPSIBLINGS | WS_TABSTOP, 8, 8, W - 16, H - 112, ID_TAB);
-    g_ah = H_FIX; g_av = V_FIX;
-    SetWindowSubclass(g_tab, tab_subclass, 1, 0);
-    for (int p = 0; p < P_COUNT; ++p) { TCITEMW ti = {}; ti.mask = TCIF_TEXT; ti.pszText = (LPWSTR)PAGE_NAMES[p]; TabCtrl_InsertItem(g_tab, p, &ti); }
-    RECT pr = { 0, 0, S(W - 16), S(H - 112) };
-    TabCtrl_AdjustRect(g_tab, FALSE, &pr);
-    int pw = MulDiv(pr.right - pr.left, 96, g_dpi), ph = MulDiv(pr.bottom - pr.top, 96, g_dpi);
-    for (int p = 0; p < P_COUNT; ++p) {
-        g_pages[p] = CreateWindowExW(WS_EX_CONTROLPARENT, L"MateriaPage", L"", WS_CHILD | WS_CLIPSIBLINGS, S(8) + pr.left, S(8) + pr.top,
-                                     pr.right - pr.left, pr.bottom - pr.top, g_main, nullptr, g_inst, nullptr);
-        SetWindowPos(g_pages[p], HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
-    }
-    build_setup_page(pw, ph);
-    for (int p = P_DISPLAY; p <= P_FIXES; ++p) build_option_page(p, pw, ph);
-    build_tools_page(pw, ph);
-    g_ah = H_STRETCH; g_av = V_END;                                  // the bottom row stays at the bottom
-    g_help = mk(g_main, L"STATIC", L"", SS_LEFT | SS_NOPREFIX, 12, H - 98, W - 24, 44, ID_HELP, g_small);
-    g_status = mk(g_main, L"STATIC", L"", SS_LEFT | SS_NOPREFIX, 12, H - 52, W - 470, 42, ID_STATUS, g_small);
-    g_ah = H_END;                                                    // 16 DIP below the buttons for the size grip
-    g_apply_btn = mk(g_main, L"BUTTON", L"Apply", BS_DEFPUSHBUTTON | WS_TABSTOP, W - 452, H - 52, 130, 36, ID_APPLY);
-    mk(g_main, L"BUTTON", L"Apply and launch", BS_PUSHBUTTON | WS_TABSTOP, W - 314, H - 52, 170, 36, ID_APPLY_LAUNCH);
-    mk(g_main, L"BUTTON", L"Close", BS_PUSHBUTTON | WS_TABSTOP, W - 136, H - 52, 128, 36, ID_CLOSE);
+    g_ah = H_STRETCH; g_av = V_FIX;
+    g_nav = mk(g_main, L"MateriaNav", L"", WS_TABSTOP, 0, 0, W, NAV_H, ID_TAB);
+    for (int p = 0; p < P_COUNT; ++p)
+        g_pages[p] = CreateWindowExW(WS_EX_CONTROLPARENT, L"MateriaPage", L"", WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, 0, S(NAV_H),
+                                     S(W), S(H - NAV_H - FOOT_H), g_main, nullptr, g_inst, nullptr);
+    build_setup_page();
+    build_mods_page();
+    for (int p = P_DISPLAY; p <= P_FIXES; ++p) build_option_page(p);
+    build_tools_page();
+    build_options_page();
+    build_about_page();
+    g_ah = H_STRETCH; g_av = V_END;                                  // the footer stays at the bottom
+    g_status = mk(g_main, L"STATIC", L"", SS_OWNERDRAW | SS_NOPREFIX, 24, H - 52, W - 24 - 284, 44, ID_STATUS);
+    g_ah = H_END;                                                    // 16 DU below the buttons for the size grip
+    g_apply_btn = mk_btn(g_main, L"Apply", BK_NORMAL, W - 24 - 148 - 8 - 104, H - 48, 104, 32, ID_APPLY);
+    g_play_btn = mk_btn(g_main, L"Apply and play", BK_PRIMARY, W - 24 - 148, H - 48, 148, 32, ID_APPLY_LAUNCH);
+    add_tip(g_apply_btn, L"Saves your choices into the game's files.");
+    add_tip(g_play_btn, L"Saves, then starts the game.");
     g_ah = H_FIX; g_av = V_FIX;
     g_laying = false;
-    g_page_base = { pw, ph };
+    g_page_base = { PG_W, PG_H };
+    g_virt = g_page_base;
+    size_combos();
+    size_list_rows();
     ui_from_state();
     refresh_info();
+    refresh_copy_state();
     set_dirty(false);
-    if (g_dark) apply_theme(true);
-    if (initial_tab < 0 || initial_tab >= P_COUNT) initial_tab = 0;
-    TabCtrl_SetCurSel(g_tab, initial_tab);
-    select_page(initial_tab);
+    apply_theme(true);
+    open_page(initial_page);
     if (loader_missed() && g_startup_note.empty())
-        g_startup_note = L"At the last launch the game didn't load FF7R Loader (no new log), so DX11 and the settings didn't apply. Tools: Copy report.";
+        g_startup_note = L"At the last launch the game didn't load FF7R Loader, so DX11 and the settings didn't apply. Tools: Copy report.";
     if (g_startup_note.empty()) g_startup_note = loader_note();
     if (!g_startup_note.empty()) set_status(g_startup_note);
     else set_status(!ini_get(L"Configurator", L"Version", L"").empty() ? L"Loaded your saved choices."
@@ -4721,7 +5254,6 @@ static void build_ui(int initial_tab) {
     ShowWindow(g_main, SW_SHOW);
     UpdateWindow(g_main);
 }
-
 // ---------------------------------------------------------------- startup
 static bool is_elevated() {
     HANDLE t = nullptr; TOKEN_ELEVATION e = {}; DWORD n = 0;
@@ -4970,20 +5502,21 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     g_text_pct = parse_text_size(ini_get(L"Configurator", L"TextSize", L"100"));
     g_dpi = text_dpi();
     WritePrivateProfileStringW(L"Configurator", L"Window", nullptr, g_ini.c_str());   // 4.7-4.9 kept the dragged size
-    td_set_style(want_dark(), g_text_pct / 100.0f);
-    g_dark = want_dark();
-    if (g_dark) { set_app_dark(true); apply_theme(true); }
+    apply_theme(true);                                                  // dialogs before the window use the theme too
     if (uninstall_mode == 1) { uninstall_ui(nullptr); CoUninitialize(); return 0; }
-    if (!g_dark) g_page_brush = GetSysColorBrush(COLOR_WINDOW);
+    Gdiplus::GdiplusStartupInput gsi;
+    Gdiplus::GdiplusStartup(&g_gdip, &gsi, nullptr);
     WNDCLASSEXW wc = { sizeof(wc) };
     wc.lpfnWndProc = main_proc; wc.hInstance = inst; wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
-    wc.hbrBackground = GetSysColorBrush(COLOR_BTNFACE); wc.lpszClassName = L"Materia";
+    wc.hbrBackground = nullptr; wc.lpszClassName = L"Materia";
     wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1)); wc.hIconSm = wc.hIcon;
     RegisterClassExW(&wc);
     WNDCLASSEXW pc = { sizeof(pc) };
     pc.lpfnWndProc = page_proc; pc.hInstance = inst; pc.hCursor = LoadCursor(nullptr, IDC_ARROW); pc.lpszClassName = L"MateriaPage";
     RegisterClassExW(&pc);
     pc.lpfnWndProc = seg_proc; pc.lpszClassName = L"MateriaSeg";
+    RegisterClassExW(&pc);
+    pc.lpfnWndProc = nav_proc; pc.lpszClassName = L"MateriaNav";
     RegisterClassExW(&pc);
     if (!upd_note.empty()) g_startup_note = upd_note; else clean_update_leftovers();
     build_ui(tab);
@@ -4997,10 +5530,16 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
                 continue;
             }
         }
+        if (msg.message == WM_KEYDOWN && msg.wParam == VK_TAB && (GetKeyState(VK_CONTROL) & 0x8000) && (msg.hwnd == g_main || IsChild(g_main, msg.hwnd))) {
+            int t = (g_nav_sel + ((GetKeyState(VK_SHIFT) & 0x8000) ? TAB_COUNT - 1 : 1)) % TAB_COUNT;   // Ctrl+Tab: next tab
+            nav_select(g_nav, t, true);
+            continue;
+        }
         HWND before = GetFocus();
         if (!IsDialogMessageW(g_main, &msg)) { TranslateMessage(&msg); DispatchMessageW(&msg); }
         if (GetFocus() != before) scroll_to_focus();
     }
+    Gdiplus::GdiplusShutdown(g_gdip);
     CoUninitialize();
     return 0;
 }

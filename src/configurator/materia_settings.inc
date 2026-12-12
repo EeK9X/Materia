@@ -170,7 +170,7 @@ static void first_run() {
     for (const TdButton& x : b)
         if (!((x.id == 200 || x.id == 201) && had_mods) && !((x.id == 300 || x.id == 301) && had_dlss)) shown[n++] = x;
     td_set_picker(first_run_pick);
-    td_show(nullptr, APP_TITLE, L"Set up Materia", L"Change any of this later on the Setup and Tools pages.", shown, n, IDOK, IDOK, nullptr, nullptr);
+    td_show(nullptr, APP_TITLE, L"Set up Materia", L"Change any of this later on the Mods and Options tabs.", shown, n, IDOK, IDOK, nullptr, nullptr);
     td_set_picker(nullptr);
     auto chosen = [](int id) { for (int g = 0; g < 3; g++) if (td_option_chosen(g) == id) return true; return false; };
     wstr copy_to = chosen(500) ? def : chosen(501) ? g_first_pick[0] : wstr();

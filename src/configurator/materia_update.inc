@@ -16,7 +16,6 @@
 #include <winhttp.h>
 #include <wincrypt.h>
 
-#define APP_REPO L"EeK9X/Materia"
 #define WM_APP_UPDATE (WM_APP + 30)
 
 static wstr g_update_base;          // --update-base <url> (tests): files are read from <url><file> instead of GitHub
@@ -514,18 +513,6 @@ static int task_dialog(HWND h, const wchar_t* main, const wstr& content, const T
     td_task_dialog(&tc, &btn, nullptr, nullptr);
     return btn;
 }
-static const wchar_t* const KOFI_TEXT = L"Support me on Ko-fi: ko-fi.com/eek9x";
-static const wchar_t* const KOFI_URL = L"https://ko-fi.com/eek9x";
-static void show_about(HWND h) {
-    TdButton b[] = {
-        { 302, KOFI_TEXT, KOFI_URL, TD_LINK },
-        { 303, L"Includes MinHook (BSD 2-Clause, Tsuda Kageyu), ReShade add-on headers (BSD 3-Clause, Patrick Mours) "
-               L"and Dear ImGui headers (MIT, Omar Cornut).", nullptr, TD_NOTE },
-        { 300, L"Check for updates", nullptr, TD_PRIMARY }, { IDCLOSE, L"Close", nullptr, TD_NORMAL } };
-    int r = td_show(h, APP_TITLE, APP_TITLE, L"Developed by EeK9X\nCopyright (c) 2026 EeK9X. Free software under the GNU GPL v3.", b, 4, 300,
-                    IDCLOSE, nullptr, nullptr);
-    if (r == 300) start_update_check();
-}
 // Results of the worker threads, on the UI thread.
 static void on_update_msg(HWND h, UpdMsg* m) {
     if (m->kind == 0) {
@@ -559,7 +546,7 @@ static void on_update_msg(HWND h, UpdMsg* m) {
         wstr err = m->err;
         if (m->ok) {
             set_status(L"Installing Materia " + m->st.version + L"...");
-            wstr args = L"--dir \"" + g_game + L".\" --tab " + std::to_wstring(TabCtrl_GetCurSel(g_tab));
+            wstr args = L"--dir \"" + g_game + L".\" --tab " + std::to_wstring(g_shown);
             if (update_swap_and_start(m->st, args, err)) { g_dirty = false; DestroyWindow(h); delete m; return; }
         }
         delete_tree(update_dir().substr(0, update_dir().size() - 1));

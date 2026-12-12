@@ -1,4 +1,4 @@
-Materia 4.13.0  -  FINAL FANTASY VII REMAKE INTERGRADE (Steam and Epic)
+Materia 4.14.0  -  FINAL FANTASY VII REMAKE INTERGRADE (Steam and Epic)
 
 Settings, presets and a mod manager, with FF7R Loader (replaces FFVIIHook; goes into the game as xinput1_3.dll). Two setups:
 
@@ -20,7 +20,7 @@ Coming from FF7R Configurator 3.x: say Yes when Materia offers to move the old f
 
 MODS
 Each mod has a folder in Mods. For each one you want:
-1. Setup page: select it, press Mod page, download the file named at the bottom of the window.
+1. Mods tab: select it, press Mod page, download the file named at the bottom of the window.
 2. Press Open folder and unzip the download there (right-click, Extract All). A single file just goes in.
 3. Press Install.
 Materia checks the folder first: files it recognizes are installed, anything else is left out and listed.
@@ -29,10 +29,10 @@ A download you change later (a newer build) is asked about again on Apply; until
 NVIDIA files count as verified when NVIDIA's signature is valid. Remove takes a mod out and puts back any file
 it replaced. Mods of the other graphics mode wait and go in when you switch (Apply).
 Keep your downloads between Materia versions: pick a folder outside Materia's (e.g. D:\Mod Library) on first start,
-or later with Setup, Change Mods folder (it offers to move what's there). Any folder names work; Materia finds each
+or later with Mods, Change Mods folder (it offers to move what's there). Any folder names work; Materia finds each
 mod by its files (DLSS Sorter's SR/RR/FG output too).
 DLSS folder: keep NVIDIA's DLSS files in one folder for all games (e.g. DLSS Sorter's output) and point Materia to it
-on first start or with Setup, DLSS folder. DLSS updates then come from there.
+on first start or with Mods, DLSS folder. DLSS updates then come from there.
 
   Mod                 Download                                                      Folder
   Async Shader        nexusmods.com/finalfantasy7remake/mods/2130, main file        Mods\Async
@@ -74,7 +74,7 @@ DLSS model (Display): Auto (K; M at Performance; L at Ultra Performance), or a l
 OptiScaler: Materia runs its DLSS through D3D12 in DX11 (needed for its frame generation and DLSS 5) and sets
   Frame generation (Display): Off, 2x, 3x or 4x.
   Settings you save in OptiScaler's menu stay; the ones Materia sets (upscaler, DLSS model, frame generation) follow Materia.
-DLSS indicator (Tools, App): NVIDIA's on-screen label with the DLSS version, preset and real render size. Asks for admin.
+DLSS indicator (Tools): NVIDIA's on-screen label with the DLSS version, preset and real render size. Asks for admin.
 SCSKiller: precompiles shaders, DX11 and DX12. Tools, Shaders: Compile shaders, Shader cache, Frame times.
   Portable SCSKiller works too: pick its SCSKiller.exe once. Materia never touches its recorder files.
   While its recorder is on it uses d3d12.dll, so Async Shader Compile waits. ReShade Async PSO works beside it.
@@ -88,12 +88,12 @@ Mods stay installed when Materia runs without them (another folder, Mods moved).
 
 SETTINGS
 Presets: Vanilla + fixes, Recommended (high-end, the default). A preset fills every settings page.
-Any change makes the preset Custom. Save as preset (Setup page) keeps it under your name, with the graphics mode;
+Any change makes the preset Custom. Save as preset (Setup) keeps it under your name, with the graphics mode;
 saved presets are in Materia.ini. Picking Custom again brings back your last changes.
 Rename and Delete (next to Save as preset) change your saved presets. Built-in presets stay.
-Text size (Tools): 100-175%. A wider window makes everything larger; Materia opens at the default size again.
+Text size (Options): 100-175%. A wider window makes everything larger; Materia opens at the default size again.
 Pages too tall for the window scroll (mouse wheel, Page Up/Down).
-"(preset)" marks the preset's value. A changed setting turns amber with a dot and gets a Reset link. Apply saves.
+"(preset)" marks the preset's value. A changed setting turns amber with a dot and gets a reset button. Apply saves.
 In game     Home opens ReShade; the Materia tab changes render scale, frame cap, FOV and more while you play.
             Changes are saved for Materia. "After restart" ones apply at the next start. Needs ReShade (Luma, or
             RenoDX in DX12: install RenoDX first).
@@ -106,7 +106,7 @@ FOV         Display page, Field of view: gameplay only, cutscenes keep theirs (g
 In-game     Quality, In-game options: Set recommended writes the game's Graphics options on Apply (HDR ones are
             left alone; backup: ff7remakedevice.sav.ff7r-backup).
 Vignette    Image page: Off removes it completely (the game's and Luma's). Chromatic aberration Off too.
-Theme       Tools, App: Dark (default), Light or Match Windows.
+Theme       Options: Dark (default), Light or Match Windows.
 
 
 LIMITS
@@ -121,40 +121,40 @@ blurs, proving settings reach the game. Log: ff7r_loader.log in the game folder,
 
 
 TROUBLESHOOTING
-- Won't start after adding a mod: Remove that mod (Setup page), or pick Game default and Apply.
+- Won't start after adding a mod: Remove that mod (Mods tab), or pick Game default and Apply.
 - DLSS 5 does nothing: DLSS-NR installed? OptiScaler: Insert, Neural Rendering on. Add-on: F6. RenoDX: tick Neural Rendering.
 - Settings change nothing: Apply again (Materia replaces FFVIIHook and old version.dll copies), then run the
   anti-placebo test. No ff7r_loader.log after a start = the loader did not run.
 - After a game update: the loader checks every place it changes in the game and leaves off any feature it can't
   match safely; Materia tells you at its next start. If the game then fails to start, the start after that runs
-  without the loader's features (safe mode) until you update Materia or press Apply. Experimental, Fixes page,
+  without the loader's features (safe mode) until you update Materia or press Apply. Experimental, Settings, Fixes,
   After a game update: backup patterns can bring features back before Materia is updated.
 - What Materia changed: materia\materia.log in the game folder. Replaced files: materia\backup.
 - Asking for help: Tools, Copy report, paste it.
 
 
 UNDO
-Remove (Setup page)  One mod out; what it replaced goes back.
+Remove (Mods tab)    One mod out; what it replaced goes back.
 Restore vanilla      Every mod and the loader out of the game; other mods' files go to materia\set-aside.
-(Tools, Remove)      Materia, your settings and Mods stay. Apply puts everything back. Saves stay.
-Uninstall all        Tools, Remove (or Materia.exe --uninstall). Undoes every Materia change, then deletes
+(Options)            Materia, your settings and Mods stay. Apply puts everything back. Saves stay.
+Uninstall            Options, Uninstall (or Materia.exe --uninstall). Undoes every Materia change, then deletes
                      Materia's own files. Choose: keep my settings (copied to the settings copy folder or one you
                      pick), or delete everything (also the settings copy). Your mod downloads stay unless you
                      choose to delete them. It offers to turn the DLSS indicator off and move a moved shader
                      cache back. Close the game first.
-Back up settings     Tools, App: copies Materia.ini, ff7r_loader.ini and ff7_cvars_user.txt to a folder. Restore
-                     backup puts them back (a settings copy works too).
+Back up settings     Options, Back up settings: copies Materia.ini, ff7r_loader.ini and ff7_cvars_user.txt to a folder. Restore
+                     puts them back (a settings copy works too).
 
 
 SETTINGS COPY
-Off by default. Tools, App, Settings copy: keep a copy in %APPDATA%\Materia Settings or a folder you choose. It is
+Off by default. Options, Settings copy: keep a copy in %APPDATA%\Materia Settings or a folder you choose. It is
 updated on every save (not logs). A new Materia offers to restore it on first start; for
-another folder use Restore backup. Coming from Materia 4.3-4.7: say Yes when Materia offers to move the settings
+another folder use Options, Restore settings. Coming from Materia 4.3-4.7: say Yes when Materia offers to move the settings
 from %LOCALAPPDATA%\Materia into its folder.
 
 
 UPDATES
-Materia never checks on its own. Tools, App: Check for updates (or About). If there is a newer version you see
+Materia never checks on its own. About: Check for updates. If there is a newer version you see
 its notes: Install update downloads it, checks its SHA-256, backs up your settings (Data\settings.pre-update.*),
 replaces Materia's files and restarts. Your settings and Mods folder stay. On any failure the old version
 is put back. Updates come from github.com/EeK9X/Materia; no account needed.

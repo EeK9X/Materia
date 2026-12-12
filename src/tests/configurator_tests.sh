@@ -853,9 +853,9 @@ check "T37 backup patterns are off unless chosen" 'inisec "$GX/ff7r_loader.ini" 
 llog "$LV" 70000001 unlisted 0 3 0 0
 check "T37 unknown game build, every feature found: no note" 'lnote | grep -qx "loader note: none"'
 llog "$LV" 70000001 unlisted 2 1 0 0
-check "T37 features off: the note counts them and names the fix" 'lnote | grep -qx "loader note: Materia doesn.t know this game version (game update?): 2 loader features are off. Check for updates (Tools)."'
+check "T37 features off: the note counts them and names the fix" 'lnote | grep -qx "loader note: Materia doesn.t know this game version (game update?): 2 loader features are off. Check for updates (About)."'
 llog "$LV" 70000001 unlisted 1 0 2 0
-check "T37 one feature off that backup patterns have: the note names the setting" 'lnote | grep -q ": 1 loader feature is off. Check for updates (Tools), or try After a game update (Fixes).$"'
+check "T37 one feature off that backup patterns have: the note names the setting" 'lnote | grep -q ": 1 loader feature is off. Check for updates (About), or try After a game update (Fixes).$"'
 llog "$LV" 70000001 listed 1 0 0 0
 check "T37 a tested build: no note" 'lnote | grep -qx "loader note: none"'
 llog "$LV" 698BA49C unlisted 2 1 0 0
