@@ -1,0 +1,6 @@
+{
+  "version": "4.14.0",
+  "notes": "New look: larger text, 6 tabs (Setup, Mods, Settings, Tools, Options, About), real buttons, no tab flicker, About tab with version and links.",
+  "zip": "Materia-4.14.0-portable.zip",
+  "sha256": "2cca9d1de9d7344f82b8248a6b84139a4637519ec7c8200c8ebbaf2e363b3a09"
+}
