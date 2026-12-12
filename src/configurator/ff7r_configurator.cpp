@@ -1393,7 +1393,9 @@ struct Buffered {
         SelectObject(dc, old); DeleteObject(bm); DeleteDC(dc);
     }
 };
-static void focus_ring(Gfx& g, RECT r, float rad) { g.frame(r, rad, col::accent, SF(2) < 2 ? 2 : SF(2)); }
+// A line width that scales but never drops below v pixels.
+static float hair(float v = 1) { float s = SF(v); return s < v ? v : s; }
+static void focus_ring(Gfx& g, RECT r, float rad) { g.frame(r, rad, col::accent, hair(2)); }
 static bool keyboard_cues(HWND h) { return !(SendMessageW(h, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS); }
 
 // ---- the tab strip at the top: the open tab in the strong font over an accent bar, hover in a rounded fill
@@ -1401,15 +1403,16 @@ enum { TAB_SETUP, TAB_MODS, TAB_SETTINGS, TAB_TOOLS, TAB_OPTIONS, TAB_ABOUT, TAB
 static const wchar_t* const TAB_NAMES[TAB_COUNT] = { L"Setup", L"Mods", L"Settings", L"Tools", L"Options", L"About" };
 static int g_nav_sel = 0, g_nav_hot = -1, g_nav_paints = 0;
 static const UINT NAV_PAINTS = WM_APP + 42;          // tests: how often the strip has painted (hover must not repaint it)
+// Tab i's rectangle. Measured once per font, scale and strip height (hover and paint only look them up).
 static RECT nav_item(HWND h, int i) {
+    static RECT r[TAB_COUNT]; static HFONT font; static int scale = -1, height = -1;
     RECT c; GetClientRect(h, &c);
-    int x = S(12);
-    for (int k = 0; k < TAB_COUNT; ++k) {
-        int w = text_width(g_bold, TAB_NAMES[k]) + S(32);
-        if (k == i) return { x, 0, x + w, c.bottom };
-        x += w;
+    if (font != g_bold || scale != S(1000) || height != c.bottom) {
+        font = g_bold; scale = S(1000); height = c.bottom;
+        int x = S(12);
+        for (int k = 0; k < TAB_COUNT; ++k) { int w = text_width(g_bold, TAB_NAMES[k]) + S(32); r[k] = { x, 0, x + w, c.bottom }; x += w; }
     }
-    return {};
+    return i >= 0 && i < TAB_COUNT ? r[i] : RECT{};
 }
 static int nav_hit(HWND h, int x, int y) {
     for (int i = 0; i < TAB_COUNT; ++i) { RECT r = nav_item(h, i); POINT p = { x, y }; if (PtInRect(&r, p)) return i; }
@@ -1457,7 +1460,7 @@ static LRESULT CALLBACK nav_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             FillRect(b.dc, &c, g_br_page);
             {
                 Gfx g(b.dc);
-                g.line(0, c.bottom - SF(0.5f), (float)c.right, c.bottom - SF(0.5f), col::divider, SF(1) < 1 ? 1 : SF(1));
+                g.line(0, c.bottom - SF(0.5f), (float)c.right, c.bottom - SF(0.5f), col::divider, hair());
                 for (int i = 0; i < TAB_COUNT; ++i) {
                     RECT r = nav_item(h, i);
                     if (i == g_nav_hot && i != g_nav_sel) { RECT in = { r.left + S(4), r.top + S(6), r.right - S(4), r.bottom - S(6) }; g.fill(in, SF(6), col::hover); }
@@ -1502,7 +1505,7 @@ static COLORREF bg_behind(HWND c) {
 }
 static void paint_decos(HWND pg, HDC dc) {
     Gfx g(dc);
-    float one = SF(1) < 1 ? 1 : SF(1);
+    float one = hair();
     for (const Deco& d : g_deco) {
         if (d.l.parent != pg) continue;
         RECT r = deco_px(d);
@@ -1558,7 +1561,7 @@ static void draw_button(const DRAWITEMSTRUCT* di) {
     HDC dc = buf.dc;
     COLORREF bg = bg_behind(b);
     FillRect(dc, &rc, brush_for(bg));
-    float one = SF(1) < 1 ? 1 : SF(1), rad = SF(6);
+    float one = hair(), rad = SF(6);
     if (kind == BK_LINK) {
         HFONT f = (hot || focus) ? g_link : g_font;
         draw_text(dc, text, rc, f, dis ? col::disabled : col::accent, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
@@ -1619,6 +1622,7 @@ static void draw_button(const DRAWITEMSTRUCT* di) {
     draw_text(dc, text, t, g_font, ink, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_END_ELLIPSIS);
 }
 static void radio_step(HWND b, int dir);
+static void draw_item(const DRAWITEMSTRUCT* di) { if (di->CtlType == ODT_STATIC) draw_status(di); else draw_button(di); }
 static LRESULT CALLBACK btn_subclass(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
     switch (m) {
     case WM_MOUSEMOVE:
@@ -1653,7 +1657,7 @@ static LRESULT CALLBACK combo_subclass(HWND h, UINT m, WPARAM w, LPARAM l, UINT_
             wchar_t t[256] = L"";
             int i = (int)SendMessageW(h, CB_GETCURSEL, 0, 0);
             if (i >= 0 && SendMessageW(h, CB_GETLBTEXTLEN, i, 0) < 255) SendMessageW(h, CB_GETLBTEXT, i, (LPARAM)t);
-            float one = SF(1) < 1 ? 1 : SF(1);
+            float one = hair();
             {
                 Gfx g(b.dc);
                 g.fill(c, SF(6), dis ? col::surface : hot || open ? col::hover : col::field);
@@ -1722,8 +1726,7 @@ static LRESULT slider_draw(NMCUSTOMDRAW* cd) {
 }
 // Text colors and backgrounds of statics, read-only edits, edits and the open dropdown lists.
 static LRESULT ctl_colors(UINT m, HDC dc, HWND ctl, COLORREF ink) {
-    wchar_t cls[16] = L""; GetClassNameW(ctl, cls, 16);
-    bool edit = !_wcsicmp(cls, L"Edit");
+    bool edit = m == WM_CTLCOLOREDIT || ctl == g_report_edit;          // the report is the only read-only edit
     COLORREF bg = m == WM_CTLCOLORLISTBOX || edit ? col::field : bg_behind(ctl);
     SetTextColor(dc, !IsWindowEnabled(ctl) ? col::disabled : ink);
     SetBkColor(dc, bg);
@@ -2258,7 +2261,7 @@ static void paint_scroll_thumb(HWND pg, HDC dc);
 static LRESULT CALLBACK page_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
     case WM_COMMAND: case WM_NOTIFY: case WM_HSCROLL: return SendMessageW(g_main, m, w, l);
-    case WM_DRAWITEM: draw_button((DRAWITEMSTRUCT*)l); return TRUE;
+    case WM_DRAWITEM: draw_item((DRAWITEMSTRUCT*)l); return TRUE;
     case WM_CTLCOLORSTATIC: case WM_CTLCOLORBTN: case WM_CTLCOLOREDIT: case WM_CTLCOLORLISTBOX: {
         HWND c = (HWND)l; int tone = TONE_NONE;
         if (m == WM_CTLCOLORSTATIC) {                                     // colored status texts
@@ -2340,7 +2343,6 @@ static void fill_key_combo(HWND c, const wstr& cur) {
 }
 // ---- layout of the pages, in DU (DIPs at Text size 100%). Every page: 24 margins, cards 16 apart.
 static const int PG_W = 960, PG_H = 516;         // a page's design size: the window's minus the tab strip and the footer
-static const int SUB_PAGES[5] = { P_DISPLAY, P_IMAGE, P_QUALITY, P_PERF, P_FIXES };
 static HWND seg_create(HWND parent, int x, int y, int w, int h, int id, const wchar_t* const* labels, int n, int sel);
 // A Settings page: its sub-page switch, the changed count with Reset page, then a card of settings in two columns
 // (label, reset button when changed, dropdown) and the help line.
@@ -2349,9 +2351,7 @@ static void build_option_page(int page) {
     std::vector<int> idx;
     for (int i = 0; i < OPT_COUNT; ++i) if (OPTS[i].page == page) idx.push_back(i);
     g_ah = H_PROP; g_av = V_FIX;
-    int k = 0; for (int s = 0; s < 5; ++s) if (SUB_PAGES[s] == page) k = s;
-    static const wchar_t* const names[5] = { PAGE_NAMES[P_DISPLAY], PAGE_NAMES[P_IMAGE], PAGE_NAMES[P_QUALITY], PAGE_NAMES[P_PERF], PAGE_NAMES[P_FIXES] };
-    g_subnav[page] = seg_create(pg, 24, 16, 540, 36, ID_SUBNAV0 + page, names, 5, k);
+    g_subnav[page] = seg_create(pg, 24, 16, 540, 36, ID_SUBNAV0 + page, &PAGE_NAMES[P_DISPLAY], P_FIXES - P_DISPLAY + 1, page - P_DISPLAY);
     g_page_state[page] = mk_text(pg, L"", 572, 16, 248, 36, TONE_DIM, nullptr, SS_RIGHT | SS_CENTERIMAGE | SS_ENDELLIPSIS);
     g_page_reset[page] = mk_btn(pg, L"Reset page", BK_NORMAL, 830, 18, 106, 32, ID_PAGE_RESET0 + page);
     add_tip(g_page_reset[page], L"Puts every setting on this page back to the preset.");
@@ -2492,13 +2492,13 @@ static void refresh_defaults() {
 }
 static void update_preset_desc() { refresh_defaults(); }
 // Setup: the graphics mode and the preset on top, then the mods' state and this PC.
+static const int MODE_ORDER[ST_COUNT] = { ST_DX11, ST_DX12, ST_DX12N, ST_OFF };   // graphics modes, best first
 static void build_setup_page() {
     HWND pg = g_pages[P_SETUP];
     g_ah = H_PROP; g_av = V_FIX;
     deco(pg, DECO_CARD, 24, 16, 452, 300, L"Graphics mode");
-    static const int ORDER[ST_COUNT] = { ST_DX11, ST_DX12, ST_DX12N, ST_OFF };   // best first
     for (int k = 0; k < ST_COUNT; ++k) {
-        int s = ORDER[k];
+        int s = MODE_ORDER[k];
         g_radio[s] = mk_btn(pg, STACKS[s].label, BK_ROW, 32, 56 + k * 62, 436, 58, ID_RADIO0 + s);
         if (k == 0) SetWindowLongW(g_radio[s], GWL_STYLE, GetWindowLongW(g_radio[s], GWL_STYLE) | WS_GROUP);
     }
@@ -4202,8 +4202,8 @@ static void seg_edges(const SegData* d, int width, int* e) {
 static LRESULT CALLBACK seg_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     SegData* d = seg_data(h);
     RECT c; GetClientRect(h, &c);
-    int e[SEG_MAX + 1] = {};
-    if (d) seg_edges(d, c.right, e);
+    int e[SEG_MAX + 1] = {};                                             // measured only for paint and the mouse
+    if (d && (m == WM_PAINT || m == WM_LBUTTONDOWN || m == WM_MOUSEMOVE)) seg_edges(d, c.right, e);
     auto at = [&](int x) { int i = 0; if (d) while (i < d->n - 1 && x >= e[i + 1]) ++i; return i; };
     switch (m) {
     case WM_NCDESTROY: delete d; SetWindowLongPtrW(h, GWLP_USERDATA, 0); break;
@@ -4230,7 +4230,7 @@ static LRESULT CALLBACK seg_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             Buffered b(target, c);
             FillRect(b.dc, &c, brush_for(bg_behind(h)));
             bool focus = GetFocus() == h && keyboard_cues(h);
-            float one = SF(1) < 1 ? 1 : SF(1);
+            float one = hair();
             {
                 Gfx g(b.dc);
                 g.fill(c, SF(8), col::field); g.frame(c, SF(8), col::border, one);
@@ -4423,11 +4423,10 @@ static void ui_from_state() {
 }
 // Up/Down on a graphics-mode row: picks the next mode, like arrow keys in a radio group.
 static void radio_step(HWND b, int dir) {
-    static const int ORDER[ST_COUNT] = { ST_DX11, ST_DX12, ST_DX12N, ST_OFF };
-    int k = 0; for (int i = 0; i < ST_COUNT; ++i) if (g_radio[ORDER[i]] == b) k = i;
+    int k = 0; for (int i = 0; i < ST_COUNT; ++i) if (g_radio[MODE_ORDER[i]] == b) k = i;
     k += dir;
     if (k < 0 || k >= ST_COUNT) return;
-    HWND n = g_radio[ORDER[k]];
+    HWND n = g_radio[MODE_ORDER[k]];
     SetFocus(n);
     SendMessageW(GetParent(n), WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(n), BN_CLICKED), (LPARAM)n);
 }
@@ -4620,9 +4619,7 @@ static LRESULT CALLBACK prompt_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         break;
     case WM_CLOSE: if (pr) pr->done = true; return 0;
     case WM_CTLCOLORSTATIC: case WM_CTLCOLOREDIT: case WM_CTLCOLORBTN: return ctl_colors(m, (HDC)w, (HWND)l, col::text);
-    case WM_DRAWITEM:
-        if (((DRAWITEMSTRUCT*)l)->CtlType == ODT_STATIC) draw_status((DRAWITEMSTRUCT*)l); else draw_button((DRAWITEMSTRUCT*)l);
-        return TRUE;
+    case WM_DRAWITEM: draw_item((DRAWITEMSTRUCT*)l); return TRUE;
     case WM_ERASEBKGND: return 1;
     case WM_PAINT: {                                                      // the page color and the name field's frame
         PAINTSTRUCT ps; HDC target = BeginPaint(h, &ps);
@@ -4633,7 +4630,7 @@ static LRESULT CALLBACK prompt_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (pr) {
                 RECT f; GetWindowRect(pr->edit, &f); MapWindowPoints(nullptr, h, (POINT*)&f, 2);
                 InflateRect(&f, S(8), S(6));
-                Gfx g(b.dc); g.fill(f, SF(6), col::field); g.frame(f, SF(6), col::border, SF(1) < 1 ? 1 : SF(1));
+                Gfx g(b.dc); g.fill(f, SF(6), col::field); g.frame(f, SF(6), col::border, hair());
             }
         }
         EndPaint(h, &ps);
@@ -4929,7 +4926,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             int i = id - ID_RESET0; g_sel[i] = pre_val(g_base, i);
             ui_from_state(); set_dirty(true); set_status(wstr(OPTS[i].label) + L" is back to the preset value."); return 0;
         }
-        if (id >= ID_SUBNAV0 && id < ID_SUBNAV0 + P_COUNT) { select_page(SUB_PAGES[seg_value((HWND)l) % 5]); return 0; }
+        if (id >= ID_SUBNAV0 && id < ID_SUBNAV0 + P_COUNT) { select_page(P_DISPLAY + seg_value((HWND)l)); return 0; }
         if (id >= ID_PAGE_RESET0 && id < ID_PAGE_RESET0 + P_COUNT && code == STN_CLICKED) {
             int p = id - ID_PAGE_RESET0;
             for (int i = 0; i < OPT_COUNT; ++i) if (OPTS[i].page == p) g_sel[i] = pre_val(g_base, i);
@@ -5124,9 +5121,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         int t = (int)(INT_PTR)GetPropW((HWND)l, L"MateriaTone");
         return ctl_colors(m, (HDC)w, (HWND)l, tone_color(t ? t - 1 : TONE_NONE));
     }
-    case WM_DRAWITEM:
-        if (((DRAWITEMSTRUCT*)l)->CtlType == ODT_STATIC) draw_status((DRAWITEMSTRUCT*)l); else draw_button((DRAWITEMSTRUCT*)l);
-        return TRUE;
+    case WM_DRAWITEM: draw_item((DRAWITEMSTRUCT*)l); return TRUE;
     case WM_ERASEBKGND: return 1;
     case WM_SETTINGCHANGE:
         if (l && !lstrcmpiW((LPCWSTR)l, L"ImmersiveColorSet")) apply_theme(false);
@@ -5180,7 +5175,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         {
             Buffered b(target, c);
             FillRect(b.dc, &c, g_br_page);
-            float y = c.bottom - SF(FOOT_H) + SF(0.5f), one = SF(1) < 1 ? 1 : SF(1);
+            float y = c.bottom - SF(FOOT_H) + SF(0.5f), one = hair();
             { Gfx g(b.dc); g.line(SF(24), y, c.right - SF(24), y, col::divider, one); }
             paint_grip(b.dc);
         }
@@ -5224,13 +5219,12 @@ static void build_ui(int initial_page) {
                                      S(W), S(H - NAV_H - FOOT_H), g_main, nullptr, g_inst, nullptr);
     build_setup_page();
     build_mods_page();
-    for (int p : SUB_PAGES) build_option_page(p);
+    for (int p = P_DISPLAY; p <= P_FIXES; ++p) build_option_page(p);
     build_tools_page();
     build_options_page();
     build_about_page();
     g_ah = H_STRETCH; g_av = V_END;                                  // the footer stays at the bottom
-    g_status = mk_text(g_main, L"", 24, H - 52, W - 24 - 284, 44, TONE_DIM, nullptr, SS_OWNERDRAW);
-    SetWindowLongPtrW(g_status, GWLP_ID, ID_STATUS);
+    g_status = mk(g_main, L"STATIC", L"", SS_OWNERDRAW | SS_NOPREFIX, 24, H - 52, W - 24 - 284, 44, ID_STATUS);
     g_ah = H_END;                                                    // 16 DU below the buttons for the size grip
     g_apply_btn = mk_btn(g_main, L"Apply", BK_NORMAL, W - 24 - 148 - 8 - 104, H - 48, 104, 32, ID_APPLY);
     g_play_btn = mk_btn(g_main, L"Apply and play", BK_PRIMARY, W - 24 - 148, H - 48, 148, 32, ID_APPLY_LAUNCH);
