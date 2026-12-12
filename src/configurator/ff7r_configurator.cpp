@@ -1149,9 +1149,15 @@ static COLORREF page, surface, hover, pressed, text, muted, disabled, border, di
 }
 static HBRUSH g_br_page, g_br_surface, g_br_field;
 // Text 4.5:1 and borders 3:1 against page, surface and field in both themes (checked by the UI tests' contrast oracle).
+static bool high_contrast() { HIGHCONTRASTW hc = { sizeof(hc) }; return SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(hc), &hc, 0) && (hc.dwFlags & HCF_HIGHCONTRASTON); }
 static void set_palette(bool dark) {
     using namespace col;
-    if (dark) {
+    if (high_contrast()) {                                               // Windows' high contrast colors, nothing of ours
+        page = surface = hover = pressed = selected = field = GetSysColor(COLOR_WINDOW);
+        text = muted = border = divider = ok = warn = bad = GetSysColor(COLOR_WINDOWTEXT);
+        disabled = GetSysColor(COLOR_GRAYTEXT); accent = GetSysColor(COLOR_HOTLIGHT);
+        accent_fill = accent_hot = GetSysColor(COLOR_HIGHLIGHT); on_accent = GetSysColor(COLOR_HIGHLIGHTTEXT);
+    } else if (dark) {
         page = RGB(30, 33, 39); surface = RGB(40, 44, 52); hover = RGB(52, 57, 67); pressed = RGB(34, 38, 45);
         text = RGB(238, 241, 245); muted = RGB(166, 174, 187); disabled = RGB(122, 129, 140); border = RGB(118, 127, 141);
         divider = RGB(58, 63, 74); selected = RGB(52, 64, 84); accent = RGB(74, 166, 255); accent_fill = RGB(36, 113, 204);
@@ -1182,7 +1188,7 @@ static bool windows_dark() {
                      RRF_RT_REG_DWORD, nullptr, &v, &n) != ERROR_SUCCESS) return false;
     return v == 0;
 }
-static bool want_dark() { return g_theme_pref == TH_DARK || (g_theme_pref == TH_SYSTEM && windows_dark()); }
+static bool want_dark() { return !high_contrast() && (g_theme_pref == TH_DARK || (g_theme_pref == TH_SYSTEM && windows_dark())); }
 // uxtheme's unnamed exports (ordinals) that let menus and scrollbars of this process go dark.
 static void set_app_dark(bool dark) {
     HMODULE ux = GetModuleHandleW(L"uxtheme.dll");
@@ -1284,7 +1290,7 @@ static void apply_theme(bool force) {
 // ---- tooltips: the app's palette and font, a 1 px border and small round corners (Windows 11), shown under the
 // control after 0.5 s and gone after 6 s.
 static LRESULT CALLBACK tip_frame(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
-    if (m == WM_NCPAINT) {
+    if (m == WM_NCPAINT && !high_contrast()) {
         HDC dc = GetWindowDC(h);
         RECT r; GetWindowRect(h, &r); OffsetRect(&r, -r.left, -r.top);
         HBRUSH b = CreateSolidBrush(col::border); FrameRect(dc, &r, b); DeleteObject(b);
@@ -1299,6 +1305,7 @@ static void style_tip(HWND t) {
     SendMessageW(t, TTM_SETDELAYTIME, TTDT_INITIAL, 500);
     SendMessageW(t, TTM_SETDELAYTIME, TTDT_AUTOPOP, 6000);
     if (g_font) SendMessageW(t, WM_SETFONT, (WPARAM)g_font, FALSE);
+    if (high_contrast()) { SetWindowTheme(t, nullptr, nullptr); return; }  // Windows' own tooltip
     SetWindowTheme(t, L"", L"");
     SendMessageW(t, TTM_SETTIPBKCOLOR, col::surface, 0);
     SendMessageW(t, TTM_SETTIPTEXTCOLOR, col::text, 0);
@@ -1423,7 +1430,7 @@ static LRESULT CALLBACK nav_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case TCM_SETCURFOCUS: if ((int)w != g_nav_sel) nav_select(h, (int)w, true); return 0;
     case WM_GETDLGCODE: return DLGC_WANTARROWS;
     case WM_SETFOCUS: case WM_KILLFOCUS: InvalidateRect(h, nullptr, FALSE); return 0;
-    case WM_LBUTTONDOWN: { int i = nav_hit(h, (short)LOWORD(l), (short)HIWORD(l)); if (i >= 0 && i != g_nav_sel) nav_select(h, i, true); return 0; }
+    case WM_LBUTTONDOWN: { SetFocus(h); int i = nav_hit(h, (short)LOWORD(l), (short)HIWORD(l)); if (i >= 0 && i != g_nav_sel) nav_select(h, i, true); return 0; }
     case WM_KEYDOWN:
         if (w == VK_LEFT && g_nav_sel > 0) nav_select(h, g_nav_sel - 1, true);
         if (w == VK_RIGHT && g_nav_sel < TAB_COUNT - 1) nav_select(h, g_nav_sel + 1, true);
@@ -2216,9 +2223,13 @@ static int tab_page(int t) {
     return t == TAB_SETTINGS ? g_settings_page : t >= 0 && t < TAB_COUNT ? P[t] : P_SETUP;
 }
 static wstr log_report();
+static void seg_pick(HWND h, int i, bool notify);
 static void select_page(int p) {
     if (g_tip) SendMessageW(g_tip, TTM_POP, 0, 0);                       // no tip left from the last page
-    if (p >= P_DISPLAY && p <= P_FIXES) g_settings_page = p;
+    if (p >= P_DISPLAY && p <= P_FIXES) {
+        g_settings_page = p;
+        for (int q = P_DISPLAY; q <= P_FIXES; ++q) if (g_subnav[q]) seg_pick(g_subnav[q], p - P_DISPLAY, false);
+    }
     g_shown = p;
     if (g_scroll) { g_scroll = 0; relayout(); }
     for (int i = 0; i < P_COUNT; ++i) if (g_pages[i]) ShowWindow(g_pages[i], i == p ? SW_SHOW : SW_HIDE);
@@ -2230,6 +2241,14 @@ static void select_page(int p) {
 static void select_tab(int t) {
     if (g_nav) nav_select(g_nav, t, false);
     select_page(tab_page(t));
+}
+// Opens a page by its Page number (what --tab passes, the same numbers as Materia 4.13) and selects its tab.
+static void open_page(int p) {
+    if (p < 0 || p >= P_COUNT) p = P_SETUP;
+    int t = p >= P_DISPLAY && p <= P_FIXES ? TAB_SETTINGS : p == P_MODS ? TAB_MODS : p == P_TOOLS ? TAB_TOOLS
+          : p == P_OPTIONS ? TAB_OPTIONS : p == P_ABOUT ? TAB_ABOUT : TAB_SETUP;
+    if (g_nav) nav_select(g_nav, t, false);
+    select_page(p);
 }
 static bool changed(int i);
 static COLORREF tone_color(int tone);
@@ -4386,12 +4405,18 @@ static void build_about_page() {
     for (int i = 0; i < 4; ++i) mk_text(pg, credits[i], 508, 208 + i * 32, 412, 28, TONE_DIM, nullptr, SS_LEFT | SS_CENTERIMAGE | SS_ENDELLIPSIS);
     g_ah = H_FIX; g_av = V_FIX;
 }
-static void ui_from_state() {
-    for (int i = 0; i < OPT_COUNT; ++i) if (g_combo[i]) SendMessageW(g_combo[i], CB_SETCURSEL, g_sel[i], 0);
+// The graphics-mode rows act as one radio group: only the selected row draws as selected and is a Tab stop.
+static void sync_mode_rows() {
     for (int s = 0; s < ST_COUNT; ++s) if (g_radio[s]) {
         if (s == g_stack) SetPropW(g_radio[s], L"MateriaSel", (HANDLE)1); else RemovePropW(g_radio[s], L"MateriaSel");
+        LONG st = GetWindowLongW(g_radio[s], GWL_STYLE);
+        SetWindowLongW(g_radio[s], GWL_STYLE, s == g_stack ? st | WS_TABSTOP : st & ~WS_TABSTOP);
         InvalidateRect(g_radio[s], nullptr, FALSE);
     }
+}
+static void ui_from_state() {
+    for (int i = 0; i < OPT_COUNT; ++i) if (g_combo[i]) SendMessageW(g_combo[i], CB_SETCURSEL, g_sel[i], 0);
+    sync_mode_rows();
     update_preset_desc();
     refresh_enabled();
     refresh_mod_list();
@@ -4525,13 +4550,13 @@ static void restore_settings(HWND h) {
 }
 static void restart_self(HWND h) {
     wchar_t self[MAX_PATH]; GetModuleFileNameW(nullptr, self, MAX_PATH);
-    wstr args = L"--dir \"" + g_game + L".\" --tab " + std::to_wstring(g_nav_sel) + L" --after " + std::to_wstring(GetCurrentProcessId());
+    wstr args = L"--dir \"" + g_game + L".\" --tab " + std::to_wstring(g_shown) + L" --after " + std::to_wstring(GetCurrentProcessId());
     ShellExecuteW(nullptr, nullptr, self, args.c_str(), nullptr, SW_SHOWNORMAL);
     DestroyWindow(h);
 }
 static void restart_elevated() {
     wchar_t self[MAX_PATH]; GetModuleFileNameW(nullptr, self, MAX_PATH);
-    wstr args = L"--dir \"" + g_game + L".\" --tab " + std::to_wstring(g_nav_sel) + L" --after " + std::to_wstring(GetCurrentProcessId());
+    wstr args = L"--dir \"" + g_game + L".\" --tab " + std::to_wstring(g_shown) + L" --after " + std::to_wstring(GetCurrentProcessId());
     if ((INT_PTR)ShellExecuteW(g_main, L"runas", self, args.c_str(), nullptr, SW_SHOWNORMAL) > 32) DestroyWindow(g_main);
 }
 static void set_dirty(bool d) {
@@ -4915,6 +4940,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (id == ID_RESET_ALL && code == STN_CLICKED) { load_preset(g_base); ui_from_state(); set_dirty(true); set_status(L"Every setting is back to the preset. Press Apply to save."); return 0; }
         if (id >= ID_RADIO0 && id < ID_RADIO0 + ST_COUNT && code == BN_CLICKED) {
             g_stack = id - ID_RADIO0;
+            sync_mode_rows();
             refresh_enabled();
             refresh_mod_list();
             refresh_defaults();
@@ -5179,7 +5205,7 @@ static void create_fonts() {
     g_title = make(28, FW_SEMIBOLD, false);                            // About: the app's name
     g_link = make(14, FW_NORMAL, true);
 }
-static void build_ui(int initial_tab) {
+static void build_ui(int initial_page) {
     const int W = WIN_W, H = WIN_H;
     g_dpi = text_dpi();
     create_fonts();
@@ -5221,8 +5247,7 @@ static void build_ui(int initial_tab) {
     refresh_copy_state();
     set_dirty(false);
     apply_theme(true);
-    if (initial_tab < 0 || initial_tab >= TAB_COUNT) initial_tab = 0;
-    select_tab(initial_tab);
+    open_page(initial_page);
     if (loader_missed() && g_startup_note.empty())
         g_startup_note = L"At the last launch the game didn't load FF7R Loader, so DX11 and the settings didn't apply. Tools: Copy report.";
     if (g_startup_note.empty()) g_startup_note = loader_note();
@@ -5510,7 +5535,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
                 continue;
             }
         }
-        if (msg.message == WM_KEYDOWN && msg.wParam == VK_TAB && (GetKeyState(VK_CONTROL) & 0x8000) && IsChild(g_main, msg.hwnd)) {
+        if (msg.message == WM_KEYDOWN && msg.wParam == VK_TAB && (GetKeyState(VK_CONTROL) & 0x8000) && (msg.hwnd == g_main || IsChild(g_main, msg.hwnd))) {
             int t = (g_nav_sel + ((GetKeyState(VK_SHIFT) & 0x8000) ? TAB_COUNT - 1 : 1)) % TAB_COUNT;   // Ctrl+Tab: next tab
             nav_select(g_nav, t, true);
             continue;

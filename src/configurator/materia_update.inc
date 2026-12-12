@@ -546,7 +546,7 @@ static void on_update_msg(HWND h, UpdMsg* m) {
         wstr err = m->err;
         if (m->ok) {
             set_status(L"Installing Materia " + m->st.version + L"...");
-            wstr args = L"--dir \"" + g_game + L".\" --tab " + std::to_wstring(g_nav_sel);
+            wstr args = L"--dir \"" + g_game + L".\" --tab " + std::to_wstring(g_shown);
             if (update_swap_and_start(m->st, args, err)) { g_dirty = false; DestroyWindow(h); delete m; return; }
         }
         delete_tree(update_dir().substr(0, update_dir().size() - 1));

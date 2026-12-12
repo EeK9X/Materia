@@ -74,6 +74,8 @@ static std::vector<HWND> children(HWND parent, bool visible_only) {
 }
 static HWND child_by_class(HWND parent, const wchar_t* cls) { for (HWND c : children(parent, false)) if (class_of(c) == cls) return c; return nullptr; }
 static HWND child_by_text(HWND parent, const wchar_t* text) { for (HWND c : children(parent, false)) if (get_text(c) == text) return c; return nullptr; }
+// The Apply button ("Apply", or "Apply \x2022" with unsaved changes).
+static HWND apply_button(HWND main) { for (HWND c : children(main, false)) { wstr t = get_text(c); if (t == L"Apply" || t == L"Apply \x2022") return c; } return nullptr; }
 static wstr dialog_text(HWND td) {
     if (!OpenClipboard(nullptr)) return wstr();
     EmptyClipboard(); CloseClipboard();
@@ -318,6 +320,29 @@ int wmain(int argc, wchar_t** argv) {
         move(r.right - 4); pump(400);                                    // past the last tab: the hover goes away, one repaint
         check(paints() > b, "a hover change repaints the tab strip");
     }
+    {   // the graphics-mode rows are one radio group: a click selects that row and clears the old one
+        select_tab(main, TAB_SETUP);
+        HWND pg = shown_page(main), was = nullptr, other = nullptr;
+        for (const wchar_t* t : { L"DX11 + Luma", L"DX12 + Async Shader Compile", L"DX12, no mods", L"Game default" }) {
+            HWND r = child_by_text(pg, t);
+            if (r && GetPropW(r, L"MateriaSel")) was = r; else if (r && !other) other = r;
+        }
+        DWORD_PTR q;
+        if (other) SendMessageTimeoutW(other, BM_CLICK, 0, 0, SMTO_ABORTIFHUNG, 5000, &q);
+        pump(300);
+        check(other && GetPropW(other, L"MateriaSel") && (!was || !GetPropW(was, L"MateriaSel")), "clicking a graphics mode selects only that row");
+        int stops = 0;
+        for (HWND c : children(pg, true)) if ((GetWindowLongW(c, GWL_STYLE) & WS_TABSTOP) && GetPropW(c, L"MateriaKind") &&
+                                             (int)(INT_PTR)GetPropW(c, L"MateriaKind") == (int)(INT_PTR)GetPropW(other, L"MateriaKind")) ++stops;
+        check(stops == 1, "the graphics modes are one Tab stop", fmt(L"%d", stops));
+        if (was) SendMessageTimeoutW(was, BM_CLICK, 0, 0, SMTO_ABORTIFHUNG, 5000, &q);
+        pump(300);
+    }
+    {   // every Settings sub-page's switch shows the page that is open (each page has its own switch)
+        select_sub(main, 1); select_sub(main, 0);                       // Display -> Image -> Display
+        HWND seg = child_by_class(shown_page(main), L"MateriaSeg");
+        check(seg && get_text(seg) == L"Display", "the sub-page switch shows the open page", seg ? get_text(seg) : wstr(L"no switch"));
+    }
     check_tabs(main, "100%");
 
     // ---- Text size: each size opens at its default size, saved in the game's ff7r_loader.ini
@@ -340,7 +365,7 @@ int wmain(int argc, wchar_t** argv) {
     check_default_size(main, 100, "back to the default size at 100%");
 
     // ---- width scaling: a wider window makes the controls larger, in proportion
-    HWND apply = child_by_text(main, L"Apply");
+    HWND apply = apply_button(main);
     pump(1000);
     RECT a0, c0; GetWindowRect(apply, &a0); GetClientRect(main, &c0);
     RECT w0; GetWindowRect(main, &w0);
@@ -434,7 +459,7 @@ int wmain(int argc, wchar_t** argv) {
     if (main) {
         check_default_size(main, 100, "reopens at the default size, not the dragged one");
         // ---- Apply asks before it installs a download that changed since Install; No keeps the installed file
-        HWND apply = child_by_text(main, L"Apply");
+        HWND apply = apply_button(main);
         check(luma_ok && apply != nullptr, "Luma installed for the changed-download check");
         if (luma_ok && apply) {
             wstr src = g_dir + L"Mods\\Luma\\dxgi.dll", dst = g_game + L"dxgi.dll";
