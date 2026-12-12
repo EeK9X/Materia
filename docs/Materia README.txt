@@ -142,14 +142,14 @@ Uninstall            Options, Uninstall (or Materia.exe --uninstall). Undoes eve
                      pick), or delete everything (also the settings copy). Your mod downloads stay unless you
                      choose to delete them. It offers to turn the DLSS indicator off and move a moved shader
                      cache back. Close the game first.
-Back up settings     Options, Back up: copies Materia.ini, ff7r_loader.ini and ff7_cvars_user.txt to a folder. Restore
+Back up settings     Options, Back up settings: copies Materia.ini, ff7r_loader.ini and ff7_cvars_user.txt to a folder. Restore
                      puts them back (a settings copy works too).
 
 
 SETTINGS COPY
 Off by default. Options, Settings copy: keep a copy in %APPDATA%\Materia Settings or a folder you choose. It is
 updated on every save (not logs). A new Materia offers to restore it on first start; for
-another folder use Options, Restore. Coming from Materia 4.3-4.7: say Yes when Materia offers to move the settings
+another folder use Options, Restore settings. Coming from Materia 4.3-4.7: say Yes when Materia offers to move the settings
 from %LOCALAPPDATA%\Materia into its folder.
 
 

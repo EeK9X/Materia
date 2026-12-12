@@ -2330,7 +2330,7 @@ static void add_tip(HWND ctl, const wchar_t* text) {
 // A one-line edit box inside a drawn field (8 DU padding, text centered vertically).
 static HWND mk_field(HWND pg, const wchar_t* text, DWORD style, int x, int y, int w, int id) {
     deco(pg, DECO_FIELD, x, y, w, 32);
-    return mk(pg, L"EDIT", text, style | ES_AUTOHSCROLL | WS_TABSTOP, x + 8, y + 6, w - 16, 20, id);
+    return mk(pg, L"EDIT", text, style | ES_AUTOHSCROLL | WS_TABSTOP, x + 8, y + 7, w - 16, 19, id);
 }
 static void fill_key_combo(HWND c, const wstr& cur) {
     static const wchar_t* const names[] = { L"None", L"F1", L"F2", L"F3", L"F4", L"F5", L"F6", L"F7", L"F8", L"F9", L"F10", L"F11", L"F12",
@@ -4362,8 +4362,8 @@ static void build_options_page() {
     g_textsize = seg_create(pg, 124, 112, 336, 36, ID_TEXTSIZE, SIZE_SEG, 4, text_size_index());
     add_tip(g_textsize, L"Makes all text and controls larger. Dragging the window wider does too, until you reopen it.");
     deco(pg, DECO_CARD, 492, 16, 444, 148, L"Your settings");
-    add_tip(mk_btn(pg, L"Back up\x2026", BK_NORMAL, 508, 56, 202, 32, ID_T_BACKUP), L"Saves Materia's and the game's settings to a folder.");
-    add_tip(mk_btn(pg, L"Restore\x2026", BK_NORMAL, 718, 56, 202, 32, ID_T_RESTORE), L"Restores a backup or settings copy, then restarts Materia.");
+    add_tip(mk_btn(pg, L"Back up settings\x2026", BK_NORMAL, 508, 56, 202, 32, ID_T_BACKUP), L"Saves Materia's and the game's settings to a folder.");
+    add_tip(mk_btn(pg, L"Restore settings\x2026", BK_NORMAL, 718, 56, 202, 32, ID_T_RESTORE), L"Restores a backup or settings copy, then restarts Materia.");
     add_tip(mk_btn(pg, L"Settings copy\x2026", BK_NORMAL, 508, 112, 202, 32, ID_T_COPYSET), L"Keep a copy of your settings outside Materia's folder.");
     deco(pg, DECO_DIVIDER, 508, 102, 412, 1);
     g_copy_state = mk_text(pg, L"", 718, 112, 202, 32, TONE_DIM, nullptr, SS_LEFT | SS_CENTERIMAGE | SS_ENDELLIPSIS | SS_PATHELLIPSIS);
@@ -5190,6 +5190,7 @@ static void create_fonts() {
     SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0);
     LOGFONTW lf = ncm.lfMessageFont;                                   // Segoe UI (or Windows' own UI font)
     lf.lfQuality = CLEARTYPE_QUALITY;
+    if (td_has_variable_font()) wcscpy_s(lf.lfFaceName, L"Segoe UI Variable Text");   // Windows 11's UI font
     auto make = [&](int px, int weight, bool underline) {
         LOGFONTW f = lf; f.lfHeight = -S(px); f.lfWeight = weight; f.lfUnderline = underline; return CreateFontIndirectW(&f);
     };

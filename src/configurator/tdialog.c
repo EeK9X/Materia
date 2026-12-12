@@ -87,11 +87,33 @@ static void adjust(RECT *r, DWORD style, DWORD ex, UINT dpi)
 
 static int px(const TdDlg *d, float dip) { return (int)(dip * d->g + 0.5f); }
 
+static int CALLBACK font_found(const LOGFONTW *lf, const TEXTMETRICW *tm, DWORD type, LPARAM found)
+{
+    (void)lf; (void)tm; (void)type;
+    *(int *)found = 1;
+    return 0;
+}
+/* Windows 11's UI font, Segoe UI Variable, when it is installed. */
+int td_has_variable_font(void)
+{
+    static int known = -1;
+    if (known < 0) {
+        LOGFONTW lf = { 0 };
+        HDC dc = GetDC(NULL);
+        known = 0;
+        lf.lfCharSet = DEFAULT_CHARSET;
+        wcscpy_s(lf.lfFaceName, LF_FACESIZE, L"Segoe UI Variable Text");
+        EnumFontFamiliesExW(dc, &lf, font_found, (LPARAM)&known, 0);
+        ReleaseDC(NULL, dc);
+    }
+    return known;
+}
+
 static HFONT make_font(const TdDlg *d, float pt, int weight)
 {
     int h = -(int)(pt * (float)d->dpi * g_text_scale / 72.0f + 0.5f);
     return CreateFontW(h, 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                       CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+                       CLEARTYPE_QUALITY, DEFAULT_PITCH, td_has_variable_font() ? L"Segoe UI Variable Text" : L"Segoe UI");
 }
 
 static void free_fonts(TdDlg *d)

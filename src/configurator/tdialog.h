@@ -36,6 +36,7 @@ int td_option_chosen(int group);              /* id selected in group 0, 1, ... 
 
 /* dark: 1 dark, 0 light. text_scale: 1.0 = Segoe UI 10.5 pt (14 px) at the Windows scale (the app's Text size). */
 void td_set_style(int dark, float text_scale);
+int td_has_variable_font(void);               /* 1 when Segoe UI Variable (Windows 11) is installed */
 
 /* Shows a modal dialog over owner (or centered on the screen) and returns the pressed id, or cancel_id.
  * heading and text may be NULL. check_text non-NULL adds a check box; *check holds its state in and out. */
