@@ -110,7 +110,7 @@ same "G6 Engine.ini identical to before" $T/vanilla-docs.snap $T/g6-docs.snap
 echo "== G10 the loader finds every patch point in the game exe"
 if [ -f "$B/stub-game" ]; then echo "NOT RUN: G10 needs the game's ff7remake_.exe"
 elif [ -f "$B/ff7r_loader_test.log" ]; then
-    tr -d '\r' < "$B/ff7r_loader_test.log" | sed 's/^\[[0-9:]*\] *//' | grep -E '^(sig|hook|patch) ' | sort > $T/g10.txt
+    tr -d '\r' < "$B/ff7r_loader_test.log" | sed -n '/TEST image/,$p' | sed 's/^\[[0-9:]*\] *//' | grep -E '^(sig|hook|patch) ' | sort > $T/g10.txt   # the game exe's part of the log
     golden G10-loader-points.txt $T/g10.txt
 else bad "G10 needs ff7r_loader_test.log (run build.sh <dir> test)"; fi
 

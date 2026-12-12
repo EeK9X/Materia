@@ -9,7 +9,8 @@ replaces FFVIIHook.
   again, restoring every file it replaced. It bundles no mods.
 - **FF7R Loader** (`version.dll`, installed into the game as `xinput1_3.dll`): developer console, loose files,
   ini priority, exclusive fullscreen, FOV and an in-game settings window (ReShade overlay). Every game address is
-  found by signature, so it keeps working across game updates.
+  found by signature and cross-checked, so after a game update a feature it can't match safely stays off instead
+  of crashing the game.
 - **Undo everything:** Restore vanilla takes every Materia file out of the game, and Uninstall removes Materia
   completely.
 
@@ -49,8 +50,8 @@ This builds `out/Materia.exe` and `out/version.dll`. To run the tests (Wine, Xvf
 `sudo apt install wine64 xvfb imagemagick`):
 
 ```
-GAME_EXE=stub bash src/build.sh out test   # without the game
-bash src/build.sh out test                 # with a copy of the game's ff7remake_.exe in out/: adds the loader's signature tests
+GAME_EXE=stub bash src/build.sh out test   # without the game (the loader is tested on a stand-in game image)
+bash src/build.sh out test                 # with a copy of the game's ff7remake_.exe in out/: adds the checks against the game's own code
 bash tools/lint.sh                         # rule checks
 bash tools/package.sh out                  # Materia-<version>-portable.zip, SHA256SUMS.txt, latest.json
 ```

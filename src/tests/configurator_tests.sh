@@ -841,5 +841,37 @@ check "T36 DX12: listed as waiting for its mode" 'grep -q "^OptiScaler: .*DX11" 
 mx --apply --stack DX11
 check "T36 back in DX11: OptiScaler in again" '[ "$(cat "$GX/dxgi.dll")" = OPTI10 -a "$(cat "$GX/ReShade64.dll")" = LUMADXGI ]'
 
+echo "== T37 after a game update: the loader's last log becomes a short note, Apply is the retry"
+fresh t37; python3 "$(dirname "$0")/set_pe_stamp.py" "$GX/ff7remake_.exe" 0x70000001; mx --apply
+LV="$(grep -ao 'FF7R Loader v[0-9.]*' $M/version.dll | head -1)"
+# llog <loader line> <stamp> <build> <off> <fallback> <held> <safe>: what the loader leaves behind
+llog(){ printf '[00:00:00] %s (xinput1_3.dll) | FINAL FANTASY VII REMAKE | TimeDateStamp 0x%s (unlisted build) | base 0x140000000\r\n[00:00:01] summary: build=%s off=%s fallback=%s held=%s safe=%s\r\n' "$@" > "$GX/ff7r_loader.log"; }
+lnote(){ mx --status; grep '^loader note:' $T/cli.log; }
+rm -f "$GX/ff7r_loader.log"
+check "T37 no log: no note" 'lnote | grep -qx "loader note: none"'
+check "T37 backup patterns are off unless chosen" 'inisec "$GX/ff7r_loader.ini" Advanced | grep -qx "Fallbacks=0"'
+llog "$LV" 70000001 unlisted 0 3 0 0
+check "T37 unknown game build, every feature found: no note" 'lnote | grep -qx "loader note: none"'
+llog "$LV" 70000001 unlisted 2 1 0 0
+check "T37 features off: the note counts them and names the fix" 'lnote | grep -qx "loader note: Materia doesn.t know this game version (game update?): 2 loader features are off. Check for updates (Tools)."'
+llog "$LV" 70000001 unlisted 1 0 2 0
+check "T37 one feature off that backup patterns have: the note names the setting" 'lnote | grep -q ": 1 loader feature is off. Check for updates (Tools), or try After a game update (Fixes).$"'
+llog "$LV" 70000001 listed 1 0 0 0
+check "T37 a tested build: no note" 'lnote | grep -qx "loader note: none"'
+llog "$LV" 698BA49C unlisted 2 1 0 0
+check "T37 log from another game build: no note" 'lnote | grep -qx "loader note: none"'
+llog "FF7R Loader v0.1" 70000001 unlisted 2 1 0 0
+check "T37 log from another loader: no note" 'lnote | grep -qx "loader note: none"'
+llog "$LV" 70000001 unlisted 0 0 0 1; printf 'build=70000001 loader=%s phase=safe tries=1\r\n' "${LV#FF7R Loader v}" > "$GX/ff7r_loader.state"
+check "T37 safe mode: the note says so" 'lnote | grep -q "^loader note: The game failed to start with the loader (game update?), so the loader.s features are off"'
+mx --apply
+check "T37 Apply ends safe mode and says so" '[ $RC -eq 0 -a ! -e "$GX/ff7r_loader.state" ] && grep -q "tries its features again at the next game start" $T/cli.log'
+check "T37 after Apply: no note until the next game start" 'lnote | grep -qx "loader note: none"'
+printf 'build=70000001 loader=%s phase=ok tries=1\r\n' "${LV#FF7R Loader v}" > "$GX/ff7r_loader.state"
+mx --apply
+check "T37 Apply keeps a game version the loader has marked good" '[ $RC -eq 0 -a -f "$GX/ff7r_loader.state" ] && ! grep -q "tries its features again" $T/cli.log'
+mx --apply --set Fallbacks=1
+check "T37 the experimental setting reaches the loader" '[ $RC -eq 0 ] && inisec "$GX/ff7r_loader.ini" Advanced | grep -qx "Fallbacks=1"'
+
 echo; echo "TOTAL FAILURES: $FAIL"
 [ $FAIL -eq 0 ]
