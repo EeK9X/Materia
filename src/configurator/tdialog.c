@@ -14,12 +14,13 @@ typedef struct TdPalette {
     COLORREF page, surface, hover, text, muted, border, accent, accent_fill, on_accent, bad;
 } TdPalette;
 
-static const TdPalette kDark = {RGB(28, 28, 28), RGB(43, 43, 43), RGB(56, 56, 56), RGB(240, 240, 240),
-                                RGB(184, 184, 184), RGB(88, 88, 88), RGB(96, 165, 250), RGB(0, 95, 184),
-                                RGB(255, 255, 255), RGB(255, 122, 122)};
-static const TdPalette kLight = {RGB(240, 240, 240), RGB(255, 255, 255), RGB(234, 234, 234), RGB(26, 26, 26),
-                                 RGB(88, 88, 88), RGB(196, 196, 196), RGB(0, 95, 184), RGB(0, 95, 184),
-                                 RGB(255, 255, 255), RGB(196, 43, 28)};
+/* Materia's palette (the main window's, the same as Phosphor and Flatline). */
+static const TdPalette kDark = {RGB(30, 33, 39), RGB(40, 44, 52), RGB(52, 57, 67), RGB(238, 241, 245),
+                                RGB(166, 174, 187), RGB(118, 127, 141), RGB(74, 166, 255), RGB(36, 113, 204),
+                                RGB(255, 255, 255), RGB(245, 120, 120)};
+static const TdPalette kLight = {RGB(243, 244, 247), RGB(255, 255, 255), RGB(232, 235, 240), RGB(24, 28, 34),
+                                 RGB(84, 91, 103), RGB(128, 136, 150), RGB(0, 103, 201), RGB(0, 103, 201),
+                                 RGB(255, 255, 255), RGB(190, 36, 36)};
 
 static int g_dark = 1;
 static TdPicker g_picker = NULL;
@@ -230,9 +231,9 @@ static void layout(TdDlg *d)
     int h, room;
     free_fonts(d);
     d->g = (float)d->dpi / 96.0f * g_text_scale;
-    d->f_text = make_font(d, 9.0f, FW_NORMAL);
-    d->f_head = make_font(d, 12.0f, FW_SEMIBOLD);
-    d->f_bold = make_font(d, 10.0f, FW_SEMIBOLD);
+    d->f_text = make_font(d, 10.5f, FW_NORMAL);   /* 14 px at 100%: Windows 11 body text, as in the main window */
+    d->f_head = make_font(d, 13.5f, FW_SEMIBOLD);
+    d->f_bold = make_font(d, 10.5f, FW_SEMIBOLD);
     {
         LOGFONTW lf;
         GetObjectW(d->f_text, sizeof(lf), &lf);
@@ -351,7 +352,7 @@ static void paint(TdDlg *d, HDC out)
         } else {
             int primary = t->style == TD_PRIMARY;
             fill = primary ? p->accent_fill : hot ? p->hover : p->surface;
-            if (primary && hot) fill = down ? RGB(0, 80, 156) : RGB(26, 112, 196);
+            if (primary && hot) fill = down ? RGB(30, 96, 176) : RGB(48, 128, 222);
             line = t->style == TD_DANGER ? p->bad : primary ? p->accent_fill : p->border;
             ink = primary ? p->on_accent : t->style == TD_DANGER ? p->bad : p->text;
             fill_round(dc, &t->rc, px(d, 6), fill, line, px(d, 1) < 1 ? 1 : px(d, 1));

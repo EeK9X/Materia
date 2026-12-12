@@ -5,8 +5,10 @@
 #include <wchar.h>
 
 // ---------------------------------------------------------------- option schema
-enum Page { P_SETUP, P_DISPLAY, P_IMAGE, P_QUALITY, P_PERF, P_FIXES, P_TOOLS, P_COUNT };
-[[maybe_unused]] static const wchar_t* PAGE_NAMES[P_COUNT] = { L"Setup", L"Display", L"Image", L"Quality", L"Performance", L"Fixes", L"Tools" };
+// Pages of Materia's window (P_DISPLAY..P_FIXES are the Settings tab's sub-pages; the in-game window shows four of them).
+enum Page { P_SETUP, P_DISPLAY, P_IMAGE, P_QUALITY, P_PERF, P_FIXES, P_TOOLS, P_MODS, P_OPTIONS, P_ABOUT, P_COUNT };
+[[maybe_unused]] static const wchar_t* PAGE_NAMES[P_COUNT] = { L"Setup", L"Display", L"Image", L"Quality", L"Performance", L"Fixes",
+                                                               L"Tools", L"Mods", L"Options", L"About" };
 
 enum Tgt { T_RUN, T_START, T_LOADER, T_GAME, T_MOD };   // CVar payload files, Engine.ini, ff7r_loader.ini, game options file, mod settings
 enum Stack { ST_DX11, ST_DX12, ST_DX12N, ST_OFF, ST_COUNT };
@@ -397,10 +399,10 @@ static inline int opt_index(const wchar_t* key) { for (int i = 0; i < OPT_COUNT;
 struct StackDef { const wchar_t* id; const wchar_t* label; const wchar_t* desc; const wchar_t* folder; const wchar_t* mode; };
 [[maybe_unused]] static const StackDef STACKS[ST_COUNT] = {
     { L"DX11", L"DX11 + Luma",
-      L"DLSS upscaling, HDR, DLSS 5. Run SCSKiller against stutter.",
+      L"DLSS upscaling, HDR and DLSS 5.",
       L"DX11", L"DX11" },
     { L"DX12", L"DX12 + Async Shader Compile",
-      L"Fewer stutters. RenoDX: HDR, DLAA, Frame Generation. No DLSS upscaling.",
+      L"Fewer stutters. HDR, DLAA and frame gen via RenoDX.",
       L"DX12", L"DX12" },
     { L"DX12N", L"DX12, no mods",
       L"Plain DX12 with Materia's settings.",

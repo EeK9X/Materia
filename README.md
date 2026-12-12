@@ -24,9 +24,9 @@ The full guide is `Materia README.txt` in the zip ([docs/Materia README.txt](doc
 
 **Portable:** everything Materia keeps is in its own `Data` folder. A settings copy in `%APPDATA%\Materia Settings`
 (or a folder you pick) is opt-in.
-**Updates:** Materia only checks when you ask (Tools, Check for updates). It downloads the new version from this
+**Updates:** Materia only checks when you ask (About, Check for updates). It downloads the new version from this
 repo's `builds` branch, checks its SHA-256 and keeps your settings.
-**Uninstall:** Tools, Uninstall all. It undoes every change and you choose whether to keep your settings.
+**Uninstall:** Options, Uninstall. It undoes every change and you choose whether to keep your settings.
 **Admin rights:** only when the game is in a protected folder such as Program Files, because Materia has to write
 there.
 

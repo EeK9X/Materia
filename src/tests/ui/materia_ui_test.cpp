@@ -3,9 +3,10 @@
 //   materia_ui_test.exe <Materia.exe> <game Win64 folder> <docs folder> <version> [shots]
 //
 // Starts the real exe from a fresh portable folder, answers the first-run questions, then checks: the answers on
-// disk, the title, the default window size at every Text size, every tab's controls inside the window (and reachable
-// by scrolling), width scaling, that a dragged size is not kept, Light/Dark, the tooltip palette, About (version,
-// Ko-fi, credits) and that Uninstall's Cancel leaves everything. With "shots" it prints "SHOT <name>" and waits for
+// disk, the title, the default window size at every Text size, every tab's and Settings sub-page's controls inside the
+// window (and reachable by scrolling), that hovering the tab strip doesn't repaint it (the old flicker), width scaling,
+// that a dragged size is not kept, Light/Dark, the tooltip palette, the About tab (version, links, Ko-fi, credits, all
+// fitting at 300%) and that Uninstall's Cancel leaves everything. With "shots" it prints "SHOT <name>" and waits for
 // the file shot.ok next to Materia.exe, so the script can take a screenshot (Xvfb) at that moment.
 // Exit code: the number of failed checks. Test data is made up; every file stays in the test's own folders.
 #include <windows.h>
@@ -147,16 +148,16 @@ static HWND wait_dialog(const wchar_t* needle, int timeout_ms, wstr* text = null
     return nullptr;
 }
 
-// ---- size oracle: Text size 100% = the design (1000 x 660 DU) at 0.9 x the Windows scale; never past the work area
+// ---- size oracle: Text size 100% = the design (960 x 620 DU) at the Windows scale; never past the work area
 static int sys_dpi() { HDC dc = GetDC(nullptr); int d = GetDeviceCaps(dc, LOGPIXELSY); ReleaseDC(nullptr, dc); return d; }
 static SIZE expected_client(HWND main, int pct) {
     RECT wr, cr; GetWindowRect(main, &wr); GetClientRect(main, &cr);
     int fw = (wr.right - wr.left) - cr.right, fh = (wr.bottom - wr.top) - cr.bottom;
     MONITORINFO mi = { sizeof(mi) }; GetMonitorInfoW(MonitorFromWindow(main, MONITOR_DEFAULTTONEAREST), &mi);
     int aw = mi.rcWork.right - mi.rcWork.left, ah = mi.rcWork.bottom - mi.rcWork.top;
-    int d = sys_dpi() * 9 * pct / 1000, cw = MulDiv(1000, d, 96);
-    if (cw + fw > aw) { cw = aw - fw; d = MulDiv(cw, 96, 1000); }
-    int ch = MulDiv(660, d, 96);
+    int d = sys_dpi() * pct / 100, cw = MulDiv(960, d, 96);
+    if (cw + fw > aw) { cw = aw - fw; d = MulDiv(cw, 96, 960); }
+    int ch = MulDiv(620, d, 96);
     if (ch + fh > ah) ch = ah - fh;
     return { cw, ch };
 }
@@ -175,9 +176,18 @@ static HWND shown_page(HWND main) {
     for (HWND c : children(main, true)) if (class_of(c) == L"MateriaPage") return c;
     return nullptr;
 }
+enum { TAB_SETUP, TAB_MODS, TAB_SETTINGS, TAB_TOOLS, TAB_OPTIONS, TAB_ABOUT };
 static void select_tab(HWND main, int i) {
-    HWND tab = child_by_class(main, WC_TABCONTROLW);
+    HWND tab = child_by_class(main, L"MateriaNav");
     DWORD_PTR r; SendMessageTimeoutW(tab, TCM_SETCURFOCUS, i, 0, SMTO_ABORTIFHUNG, 5000, &r);
+    pump(300);
+}
+static const UINT SEG_PICK = WM_APP + 41;
+// The Settings tab's sub-page k (Display, Image, Quality, Performance, Fixes), through the shown page's switch.
+static void select_sub(HWND main, int k) {
+    select_tab(main, TAB_SETTINGS);
+    HWND pg = shown_page(main), seg = pg ? child_by_class(pg, L"MateriaSeg") : nullptr;
+    DWORD_PTR r; if (seg) SendMessageTimeoutW(seg, SEG_PICK, k, 0, SMTO_ABORTIFHUNG, 5000, &r);
     pump(300);
 }
 static void wheel(HWND main, int notches) {
@@ -186,39 +196,46 @@ static void wheel(HWND main, int notches) {
     }
     pump(200);
 }
-// Every visible control on every tab: inside the page horizontally, not overlapping another, and reachable by
+// Every visible control on the shown page: inside the page horizontally, not overlapping another, and reachable by
 // scrolling (after scrolling to the end nothing is below the page).
+static void check_page(HWND main, const std::string& nm) {
+    HWND pg = shown_page(main);
+    if (!pg) { check(false, (nm + " shows a page").c_str()); return; }
+    RECT pr; GetClientRect(pg, &pr);
+    wstr out, over;
+    std::vector<RECT> rs; std::vector<HWND> hs;
+    for (HWND c : children(pg, true)) {
+        RECT r; GetWindowRect(c, &r); MapWindowPoints(nullptr, pg, (POINT*)&r, 2);
+        if (r.left < -1 || r.right > pr.right + 1) out += get_text(c) + fmt(L"[%d..%d of %d] ", r.left, r.right, pr.right);
+        for (size_t k = 0; k < rs.size(); ++k) {
+            RECT x; if (IntersectRect(&x, &r, &rs[k]) && x.right - x.left > 2 && x.bottom - x.top > 2)
+                over += L"'" + get_text(c) + L"' x '" + get_text(hs[k]) + L"' ";
+        }
+        rs.push_back(r); hs.push_back(c);
+    }
+    check(out.empty(), (nm + ": controls inside the window").c_str(), out);
+    check(over.empty(), (nm + ": no overlapping controls").c_str(), over);
+    wheel(main, -40);
+    int bottom = 0; wstr low;
+    for (HWND c : children(pg, true)) {
+        RECT r; GetWindowRect(c, &r); MapWindowPoints(nullptr, pg, (POINT*)&r, 2);
+        if (r.bottom > bottom) { bottom = r.bottom; low = get_text(c); }
+    }
+    check(bottom <= pr.bottom + 1, (nm + ": nothing cut off at the bottom").c_str(), fmt(L"'%ls' ends at %d, page %d", low.c_str(), bottom, pr.bottom));
+    wheel(main, 40);
+}
 static void check_tabs(HWND main, const char* tag) {
-    HWND tab = child_by_class(main, WC_TABCONTROLW);
+    HWND tab = child_by_class(main, L"MateriaNav");
     int n = (int)SendMessageW(tab, TCM_GETITEMCOUNT, 0, 0);
-    check(n == 7, (std::string(tag) + ": 7 tabs").c_str(), fmt(L"%d", n));
+    check(n == 6, (std::string(tag) + ": 6 tabs").c_str(), fmt(L"%d", n));
     for (int i = 0; i < n; ++i) {
+        if (i == TAB_SETTINGS) {
+            for (int k = 0; k < 5; ++k) { select_sub(main, k); check_page(main, std::string(tag) + ": Settings page " + std::to_string(k)); }
+            select_sub(main, 0);
+            continue;
+        }
         select_tab(main, i);
-        HWND pg = shown_page(main);
-        std::string nm = std::string(tag) + ": tab " + std::to_string(i);
-        if (!pg) { check(false, (nm + " shows a page").c_str()); continue; }
-        RECT pr; GetClientRect(pg, &pr);
-        wstr out, over;
-        std::vector<RECT> rs; std::vector<HWND> hs;
-        for (HWND c : children(pg, true)) {
-            RECT r; GetWindowRect(c, &r); MapWindowPoints(nullptr, pg, (POINT*)&r, 2);
-            if (r.left < -1 || r.right > pr.right + 1) out += get_text(c) + fmt(L"[%d..%d of %d] ", r.left, r.right, pr.right);
-            for (size_t k = 0; k < rs.size(); ++k) {
-                RECT x; if (IntersectRect(&x, &r, &rs[k]) && x.right - x.left > 2 && x.bottom - x.top > 2)
-                    over += L"'" + get_text(c) + L"' x '" + get_text(hs[k]) + L"' ";
-            }
-            rs.push_back(r); hs.push_back(c);
-        }
-        check(out.empty(), (nm + ": controls inside the window").c_str(), out);
-        check(over.empty(), (nm + ": no overlapping controls").c_str(), over);
-        wheel(main, -40);
-        int bottom = 0; wstr low;
-        for (HWND c : children(pg, true)) {
-            RECT r; GetWindowRect(c, &r); MapWindowPoints(nullptr, pg, (POINT*)&r, 2);
-            if (r.bottom > bottom) { bottom = r.bottom; low = get_text(c); }
-        }
-        check(bottom <= pr.bottom + 1, (nm + ": nothing cut off at the bottom").c_str(), fmt(L"'%ls' ends at %d, page %d", low.c_str(), bottom, pr.bottom));
-        wheel(main, 40);
+        check_page(main, std::string(tag) + ": tab " + std::to_string(i));
     }
     select_tab(main, 0);
 }
@@ -281,17 +298,33 @@ int wmain(int argc, wchar_t** argv) {
     }
     {   // dark by default: the tooltips use the app's dark palette
         Tips tp = { g_pid, {} }; EnumWindows(tips_cb, (LPARAM)&tp);
-        bool dark = false; for (HWND h : tp.v) if (SendMessageW(h, TTM_GETTIPBKCOLOR, 0, 0) == RGB(45, 45, 45)) dark = true;
+        bool dark = false; for (HWND h : tp.v) if (SendMessageW(h, TTM_GETTIPBKCOLOR, 0, 0) == RGB(40, 44, 52)) dark = true;
         check(dark, "tooltips are dark", fmt(L"%d tooltips", (int)tp.v.size()));
         check(lum(page_pixel(main)) < 80, "page is dark by default", fmt(L"%06x", page_pixel(main)));
     }
     shot("setup-100");
+    {   // hovering the tab strip repaints it only when the hovered tab changes (it repainted on every move: flicker)
+        HWND nav = child_by_class(main, L"MateriaNav");
+        RECT r; GetClientRect(nav, &r);
+        auto move = [&](int x) { DWORD_PTR q; SendMessageTimeoutW(nav, WM_MOUSEMOVE, 0, MAKELPARAM(x, r.bottom / 2), SMTO_ABORTIFHUNG, 5000, &q); };
+        auto paints = [&] { DWORD_PTR q = 0; SendMessageTimeoutW(nav, WM_APP + 42, 0, 0, SMTO_ABORTIFHUNG, 5000, &q); return (long)q; };
+        int x0 = r.bottom * 3 / 4;                                       // inside the first tab (Setup)
+        move(x0); pump(400);
+        long a = paints();
+        for (int k = 1; k <= 5; ++k) { move(x0 + k); pump(60); }
+        pump(400);
+        long b = paints();
+        check(a > 0 && b == a, "hovering within a tab doesn't repaint the tab strip", fmt(L"%ld -> %ld paints", a, b));
+        move(r.right - 4); pump(400);                                    // past the last tab: the hover goes away, one repaint
+        check(paints() > b, "a hover change repaints the tab strip");
+    }
     check_tabs(main, "100%");
 
     // ---- Text size: each size opens at its default size, saved in the game's ff7r_loader.ini
-    select_tab(main, 6);
-    HWND pg = shown_page(main), seg = pg ? child_by_class(pg, L"MateriaSeg") : nullptr;
-    check(seg != nullptr, "Tools has a Text size control");
+    select_tab(main, TAB_OPTIONS);
+    HWND pg = shown_page(main), seg = nullptr, theme = nullptr;
+    for (HWND c : children(pg, false)) if (class_of(c) == L"MateriaSeg") { wstr t = get_text(c); if (!t.empty() && t.back() == L'%') seg = c; else theme = c; }
+    check(seg != nullptr, "Options has a Text size control");
     const int sizes[4] = { 100, 125, 150, 175 };
     for (int i = 1; i < 4 && seg; ++i) {
         DWORD_PTR r; SendMessageTimeoutW(seg, WM_APP + 41, i, 0, SMTO_ABORTIFHUNG, 10000, &r);
@@ -301,7 +334,7 @@ int wmain(int argc, wchar_t** argv) {
         check(read_file(g_game + L"ff7r_loader.ini").find(fmt(L"TextSize=%d", sizes[i])) != wstr::npos, ("Text size " + nm + " saved").c_str());
         check_default_size(main, sizes[i], ("resized to the default size at " + nm).c_str());
         check_tabs(main, nm.c_str());
-        if (i == 3) { shot("setup-175"); select_tab(main, 1); shot("display-175"); select_tab(main, 6); shot("tools-175"); }
+        if (i == 3) { select_tab(main, TAB_SETUP); shot("setup-175"); select_sub(main, 0); shot("display-175"); select_tab(main, TAB_OPTIONS); shot("options-175"); }
     }
     if (seg) { DWORD_PTR r; SendMessageTimeoutW(seg, WM_APP + 41, 0, 0, SMTO_ABORTIFHUNG, 10000, &r); pump(600); }
     check_default_size(main, 100, "back to the default size at 100%");
@@ -322,47 +355,62 @@ int wmain(int argc, wchar_t** argv) {
     shot("setup-wider");
 
     // ---- Light, then Dark again
-    HWND theme = nullptr;
-    select_tab(main, 6); pg = shown_page(main);
-    for (HWND c : children(pg, false)) if (class_of(c) == WC_COMBOBOXW && SendMessageW(c, CB_GETCOUNT, 0, 0) == 3) theme = c;
-    check(theme != nullptr, "Tools has the Theme list");
+    select_tab(main, TAB_OPTIONS); pg = shown_page(main);
+    check(theme != nullptr && get_text(theme) == L"Dark", "Options has the Theme choice, Dark by default", theme ? get_text(theme) : wstr());
     if (theme) {
-        int id = GetDlgCtrlID(theme);
-        SendMessageW(theme, CB_SETCURSEL, 1, 0);
-        SendMessageW(main, WM_COMMAND, MAKEWPARAM(id, CBN_SELCHANGE), (LPARAM)theme); pump(600);
+        DWORD_PTR r;
+        SendMessageTimeoutW(theme, SEG_PICK, 1, 0, SMTO_ABORTIFHUNG, 10000, &r); pump(600);
         check(lum(page_pixel(main)) > 200, "Light makes the page light", fmt(L"%06x", page_pixel(main)));
-        shot("tools-light");
-        SendMessageW(theme, CB_SETCURSEL, 2, 0);
-        SendMessageW(main, WM_COMMAND, MAKEWPARAM(id, CBN_SELCHANGE), (LPARAM)theme); pump(600);
+        check(read_file(g_game + L"ff7r_loader.ini").find(L"Theme=Light") != wstr::npos, "Light is saved");
+        if (g_shots) {
+            select_tab(main, TAB_SETUP); shot("setup-light"); select_tab(main, TAB_MODS); shot("mods-light");
+            select_sub(main, 0); shot("display-light"); select_tab(main, TAB_TOOLS); shot("tools-light");
+            select_tab(main, TAB_OPTIONS); shot("options-light"); select_tab(main, TAB_ABOUT); shot("about-light");
+            select_tab(main, TAB_OPTIONS);
+        }
+        SendMessageTimeoutW(theme, SEG_PICK, 0, 0, SMTO_ABORTIFHUNG, 10000, &r); pump(600);
         check(lum(page_pixel(main)) < 80, "Dark makes the page dark", fmt(L"%06x", page_pixel(main)));
+        if (g_shots) {
+            select_tab(main, TAB_MODS); shot("mods-dark"); select_sub(main, 0); shot("display-dark");
+            select_sub(main, 2); shot("quality-dark"); select_tab(main, TAB_TOOLS); shot("tools-dark");
+            select_tab(main, TAB_OPTIONS); shot("options-dark");
+        }
     }
 
-    // ---- About: version, Ko-fi link, credits, license
-    HWND about = child_by_text(pg, L"About");
-    check(about != nullptr, "Tools has About");
-    if (about) {
-        PostMessageW(main, WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(about), STN_CLICKED), (LPARAM)about);
-        td = find_top(L"TDialog");
-        t = td ? dialog_text(td) : wstr();
-        check(t.find(L"Materia " + g_version) != wstr::npos, "About shows the version", t);
-        check(t.find(L"Developed by EeK9X") != wstr::npos, "About shows the developer", t);
-        check(t.find(L"Support me on Ko-fi: ko-fi.com/eek9x") != wstr::npos, "About shows the Ko-fi link", t);
-        check(t.find(L"MinHook") != wstr::npos && t.find(L"ReShade") != wstr::npos, "About shows the credits", t);
-        check(t.find(L"[Check for updates]") != wstr::npos, "About has Check for updates", t);
-        check(t.find(L"GNU GPL v3") != wstr::npos && t.find(L"rights reserved") == wstr::npos, "About shows the GPL license only", t);
-        check(t.find(L"token") == wstr::npos, "About has no access token (public repo)", t);
-        if (td) {
-            RECT r; GetWindowRect(td, &r);
-            check(r.left >= mi.rcWork.left && r.right <= mi.rcWork.right && r.bottom <= mi.rcWork.bottom, "About fits on the screen");
+    // ---- About tab: version, developer, links (repo, license, Ko-fi), credits, Check for updates; all inside the page
+    select_tab(main, TAB_ABOUT); pg = shown_page(main);
+    {
+        wstr all; bool fits = true; HWND kofi = nullptr, upd = nullptr;
+        RECT pr; GetClientRect(pg, &pr);
+        for (HWND c : children(pg, true)) {
+            wstr ct = get_text(c); all += ct + L"\n";
+            RECT r; GetWindowRect(c, &r); MapWindowPoints(nullptr, pg, (POINT*)&r, 2);
+            if (r.right > pr.right || r.bottom > pr.bottom) fits = false;
+            if (ct == L"Support me on Ko-fi: ko-fi.com/eek9x") kofi = c;
+            if (ct == L"Check for updates") upd = c;
+        }
+        check(all.find(L"Version " + g_version) != wstr::npos, "About shows the version", all);
+        check(all.find(L"Developed by EeK9X") != wstr::npos, "About shows the developer", all);
+        check(kofi != nullptr && class_of(kofi) == L"Button", "About shows the Ko-fi link", all);
+        check(all.find(L"github.com/EeK9X/Materia") != wstr::npos, "About links the source code", all);
+        check(all.find(L"MinHook") != wstr::npos && all.find(L"ReShade") != wstr::npos, "About shows the credits", all);
+        check(upd != nullptr, "About has Check for updates");
+        check(all.find(L"GNU GPL v3") != wstr::npos && all.find(L"rights reserved") == wstr::npos, "About shows the GPL license only", all);
+        check(all.find(L"token") == wstr::npos, "About has no access token (public repo)", all);
+        check(fits, "About fits in the window");
+        if (kofi) {                                                     // the whole Ko-fi line shows (not cut off)
+            HDC dc = GetDC(kofi); HFONT f = (HFONT)SendMessageW(kofi, WM_GETFONT, 0, 0); HGDIOBJ of = SelectObject(dc, f);
+            SIZE sz; wstr kt = get_text(kofi); GetTextExtentPoint32W(dc, kt.c_str(), (int)kt.size(), &sz);
+            SelectObject(dc, of); ReleaseDC(kofi, dc);
+            RECT r; GetClientRect(kofi, &r);
+            check(sz.cx <= r.right, "the Ko-fi line fits", fmt(L"text %d px, link %d px", sz.cx, r.right));
         }
         shot("about");
-        if (td) PostMessageW(td, WM_CLOSE, 0, 0);
-        pump(600);
     }
-
     // ---- Uninstall, Cancel: nothing changes
-    HWND un = child_by_text(pg, L"Uninstall all");
-    check(un != nullptr, "Tools has Uninstall all");
+    select_tab(main, TAB_OPTIONS); pg = shown_page(main);
+    HWND un = child_by_text(pg, L"Uninstall\x2026");
+    check(un != nullptr, "Options has Uninstall");
     if (un) {
         PostMessageW(main, WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(un), BN_CLICKED), (LPARAM)un);
         td = find_top(L"TDialog");
