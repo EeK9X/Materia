@@ -44,8 +44,12 @@ V=$(grep -o 'define APP_VERSION L"[0-9.]*"' "$C/ff7r_configurator.cpp" | grep -o
 printf '#define VER_STR "%s"\n#define VER_NUM %s,0\n' "$V" "${V//./,}" > "$OUT/obj/materia_version.h"
 $WINDRES -I"$C" -I"$OUT/obj" "$C/ff7r_configurator.rc" -O coff -o "$OUT/obj/configurator_res.o"
 $CXX -O2 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -municode -mwindows -static \
-    -static-libgcc -static-libstdc++ -s -o "$OUT/Materia.exe" "$C/ff7r_configurator.cpp" "$C/tdialog.c" \
+    -static-libgcc -static-libstdc++ -Wl,--dynamicbase,--nxcompat,--high-entropy-va,--strip-debug -o "$OUT/Materia.exe" "$C/ff7r_configurator.cpp" "$C/tdialog.c" \
     "$OUT/obj/configurator_res.o" -lcomctl32 -lshell32 -lole32 -luuid -lcomdlg32 -lshlwapi -luxtheme -lbcrypt -lwintrust -lcrypt32 -lgdiplus
+# Antivirus ML models (Defender's "!ml") weigh stripped, checksum-less, unsigned MinGW programs against a file: keep
+# the symbol table (debug info only is dropped) and write the PE checksum.
+python3 -I "$SRC/tests/set_pe_checksum.py" "$OUT/Materia.exe"
+python3 -I "$SRC/tests/set_pe_checksum.py" --check "$OUT/Materia.exe"
 
 echo "built: $OUT/version.dll  $OUT/ff7r_test.exe  $OUT/Materia.exe"
 
