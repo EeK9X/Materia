@@ -72,7 +72,7 @@
 #include <cstdlib>
 
 #ifndef APP_VERSION                                // one place for the version (tests build a newer one with -D)
-#define APP_VERSION L"4.14.1"
+#define APP_VERSION L"4.15.0"
 #endif
 #define APP_TITLE   L"Materia " APP_VERSION
 #define APP_REPO    L"EeK9X/Materia"                   // updates (the builds branch) and About's links
@@ -129,10 +129,12 @@ static bool  g_scale_sync = false;     // the slider is writing the scale box
 static HFONT g_font, g_bold, g_small, g_head, g_title, g_link;
 static int   g_dpi = 96;                // pixels per inch the UI is laid out at now: Windows scale x Text size x window width
 static int   g_sys_dpi = 96;            // the monitor's (Windows scale)
-static int   g_text_pct = 100;          // Text size: 100, 125, 150 or 175
-static const int TEXT_SIZES[4] = { 100, 125, 150, 175 };
-static int text_size_index() { for (int i = 0; i < 4; ++i) if (TEXT_SIZES[i] == g_text_pct) return i; return 0; }
+static int   g_text_pct = 100;          // Text size: one of TEXT_SIZES
+static const int TEXT_SIZES[7] = { 70, 85, 100, 125, 150, 175, 200 };   // the slider's stops; 100 is the default
+static const int TEXT_DEFAULT = 2;
+static int text_size_index() { for (int i = 0; i < 7; ++i) if (TEXT_SIZES[i] == g_text_pct) return i; return TEXT_DEFAULT; }
 static int parse_text_size(const wstr& v) { int t = _wtoi(v.c_str()); for (int s : TEXT_SIZES) if (s == t) return t; return 100; }
+static const int MIN_FONT_PX = 10;      // no text is drawn smaller than this at the Windows scale, at any Text size
 static void style_tips();
 static void paint_scroll_thumb(HWND pg, HDC dc);
 static wstr  g_game, g_docs_cfg, g_ini, g_root, g_self_dir;   // folders end with '\'
@@ -4261,6 +4263,98 @@ static HWND seg_create(HWND parent, int x, int y, int w, int h, int id, const wc
     SetWindowLongPtrW(s, GWLP_USERDATA, (LONG_PTR)new SegData{ sel, n, -1, labels });
     return s;
 }
+// ---- slider (Text size): a track with one stop per choice, a thumb and the chosen value. Click or drag; Left/Right,
+// Home and End when focused. The choice applies when the mouse is released. Its window text is the chosen label.
+// Tests: SEG_PICK (wParam = index) picks like a click.
+struct SliderData { int sel, n, drag; const wchar_t* const* labels; };   // drag: -1, or the stop under the thumb while dragging
+static SliderData* slider_data(HWND h) { return (SliderData*)GetWindowLongPtrW(h, GWLP_USERDATA); }
+static int slider_value(HWND h) { SliderData* d = h ? slider_data(h) : nullptr; return d ? d->sel : 0; }
+static void slider_pick(HWND h, int i, bool notify) {
+    SliderData* d = slider_data(h);
+    if (!d || i < 0 || i >= d->n || i == d->sel) return;
+    d->sel = i;
+    SetWindowTextW(h, d->labels[i]);
+    InvalidateRect(h, nullptr, FALSE);
+    if (notify) SendMessageW(GetParent(h), WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(h), 0), (LPARAM)h);
+}
+// The track runs x0..x1 (client pixels); the value is drawn to its right.
+static void slider_track(HWND h, const RECT& c, int& x0, int& x1) {
+    SliderData* d = slider_data(h);
+    int lw = 0; for (int i = 0; d && i < d->n; ++i) lw = std::max(lw, text_width(g_bold, d->labels[i]));
+    x0 = S(14); x1 = std::max(x0 + S(40), (int)c.right - lw - S(20));
+}
+static int slider_stop_at(HWND h, const RECT& c, int x) {
+    SliderData* d = slider_data(h); int x0, x1; slider_track(h, c, x0, x1);
+    int i = (int)(((double)(x - x0) * (d->n - 1)) / (x1 - x0) + 0.5 + 1e6) - 1000000;   // rounds toward the nearest stop, also left of x0
+    return i < 0 ? 0 : i > d->n - 1 ? d->n - 1 : i;
+}
+static LRESULT CALLBACK slider_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    SliderData* d = slider_data(h);
+    RECT c; GetClientRect(h, &c);
+    switch (m) {
+    case WM_NCDESTROY: delete d; SetWindowLongPtrW(h, GWLP_USERDATA, 0); break;
+    case WM_GETDLGCODE: return DLGC_WANTARROWS;
+    case WM_SETFOCUS: case WM_KILLFOCUS: InvalidateRect(h, nullptr, FALSE); return 0;
+    case WM_LBUTTONDOWN:
+        SetFocus(h);
+        if (d) { SetCapture(h); d->drag = slider_stop_at(h, c, (short)LOWORD(l)); InvalidateRect(h, nullptr, FALSE); }
+        return 0;
+    case WM_MOUSEMOVE:
+        if (d && d->drag >= 0) { int i = slider_stop_at(h, c, (short)LOWORD(l)); if (i != d->drag) { d->drag = i; InvalidateRect(h, nullptr, FALSE); } }
+        else if (d) { TRACKMOUSEEVENT te = { sizeof(te), TME_LEAVE, h, 0 }; TrackMouseEvent(&te); InvalidateRect(h, nullptr, FALSE); }
+        return 0;
+    case WM_MOUSELEAVE: InvalidateRect(h, nullptr, FALSE); return 0;
+    case WM_LBUTTONUP:
+        if (d && d->drag >= 0) { int i = d->drag; d->drag = -1; ReleaseCapture(); InvalidateRect(h, nullptr, FALSE); slider_pick(h, i, true); }
+        return 0;
+    case WM_CAPTURECHANGED: if (d && d->drag >= 0) { d->drag = -1; InvalidateRect(h, nullptr, FALSE); } return 0;
+    case WM_KEYDOWN:
+        if (!d) return 0;
+        if (w == VK_LEFT || w == VK_DOWN) slider_pick(h, d->sel - 1, true);
+        else if (w == VK_RIGHT || w == VK_UP) slider_pick(h, d->sel + 1, true);
+        else if (w == VK_HOME) slider_pick(h, 0, true);
+        else if (w == VK_END) slider_pick(h, d->n - 1, true);
+        return 0;
+    case WM_SETCURSOR: SetCursor(LoadCursor(nullptr, IDC_HAND)); return TRUE;
+    case WM_ERASEBKGND: return 1;
+    case WM_PAINT: {
+        PAINTSTRUCT ps; HDC target = BeginPaint(h, &ps);
+        if (d) {
+            Buffered b(target, c);
+            FillRect(b.dc, &c, brush_for(bg_behind(h)));
+            int x0, x1; slider_track(h, c, x0, x1);
+            int shown = d->drag >= 0 ? d->drag : d->sel, cy = c.bottom / 2;
+            bool focus = GetFocus() == h && keyboard_cues(h);
+            POINT mp; GetCursorPos(&mp); ScreenToClient(h, &mp);
+            bool hot = d->drag >= 0 || PtInRect(&c, mp);
+            auto stop_x = [&](int i) { return x0 + (x1 - x0) * i / (d->n - 1); };
+            {
+                Gfx g(b.dc);
+                float th = SF(4);
+                RECT t = { x0, (LONG)(cy - th / 2), x1, (LONG)(cy + th / 2 + 0.5f) };
+                g.fill(t, th / 2, col::border);
+                RECT f = { x0, t.top, stop_x(shown), t.bottom }; if (f.right > f.left) g.fill(f, th / 2, col::accent_fill);
+                for (int i = 0; i < d->n; ++i) g.line((float)stop_x(i), cy - SF(8), (float)stop_x(i), cy - SF(5), col::muted, hair());
+                float r = SF(hot ? 10.5f : 9.5f), cx = (float)stop_x(shown);
+                g.circle(cx, (float)cy, r + SF(1.5f), col::on_accent);
+                g.circle(cx, (float)cy, r, hot ? col::accent_hot : col::accent_fill);
+                if (focus) g.ring(cx, (float)cy, r + SF(5), col::accent, hair(2));
+            }
+            RECT lr = { x1 + S(16), c.top, c.right, c.bottom };
+            draw_text(b.dc, d->labels[shown], lr, g_bold, col::text, DT_SINGLELINE | DT_LEFT | DT_VCENTER);
+        }
+        EndPaint(h, &ps);
+        return 0;
+    }
+    }
+    if (m == SEG_PICK) { slider_pick(h, (int)w, true); return 0; }
+    return DefWindowProcW(h, m, w, l);
+}
+static HWND slider_create(HWND parent, int x, int y, int w, int h, int id, const wchar_t* const* labels, int n, int sel) {
+    HWND s = mk(parent, L"MateriaSlider", labels[sel], WS_TABSTOP, x, y, w, h, id);
+    SetWindowLongPtrW(s, GWLP_USERDATA, (LONG_PTR)new SliderData{ sel, n, -1, labels });
+    return s;
+}
 // Mods: the summary and the folders on top, the list, the selected mod's help, then its buttons.
 static void build_mods_page() {
     HWND pg = g_pages[P_MODS];
@@ -4348,7 +4442,7 @@ static void build_tools_page() {
 // Options: appearance, Materia's settings, and the two ways to undo everything.
 static const wchar_t* const THEME_SEG[3] = { L"Dark", L"Light", L"Match Windows" };
 static const int THEME_OF_SEG[3] = { TH_DARK, TH_LIGHT, TH_SYSTEM };
-static const wchar_t* const SIZE_SEG[4] = { L"100%", L"125%", L"150%", L"175%" };
+static const wchar_t* const SIZE_SEG[7] = { L"70%", L"85%", L"100%", L"125%", L"150%", L"175%", L"200%" };
 static void build_options_page() {
     HWND pg = g_pages[P_OPTIONS];
     g_ah = H_PROP; g_av = V_FIX;
@@ -4359,7 +4453,7 @@ static void build_options_page() {
     add_tip(g_theme_seg, L"Match Windows follows Windows' light or dark mode.");
     deco(pg, DECO_DIVIDER, 40, 102, 420, 1);
     mk_text(pg, L"Text size", 40, 112, 84, 36, TONE_NONE, nullptr, SS_LEFT | SS_CENTERIMAGE);
-    g_textsize = seg_create(pg, 124, 112, 336, 36, ID_TEXTSIZE, SIZE_SEG, 4, text_size_index());
+    g_textsize = slider_create(pg, 124, 112, 336, 36, ID_TEXTSIZE, SIZE_SEG, 7, text_size_index());
     add_tip(g_textsize, L"Makes all text and controls larger. Dragging the window wider does too, until you reopen it.");
     deco(pg, DECO_CARD, 492, 16, 444, 148, L"Your settings");
     add_tip(mk_btn(pg, L"Back up settings\x2026", BK_NORMAL, 508, 56, 202, 32, ID_T_BACKUP), L"Saves Materia's and the game's settings to a folder.");
@@ -4687,7 +4781,9 @@ static const DWORD MAIN_STYLE = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
 // Text size in ppi before the width zoom: 100% = 1 DU per pixel at the Windows scale (body text 14 px, the Windows 11
 // body size).
 static int text_dpi() { return g_sys_dpi * g_text_pct / 100; }
-static int zoom_lo() { int d = text_dpi() * 3 / 5; return d < 48 ? 48 : d; }
+// Smallest zoom a dragged-narrow window reaches: 60% of the Text size, but body text never under MIN_FONT_PX (the
+// window may open smaller than that, at Text size 70%).
+static int zoom_lo() { int lo = std::max(text_dpi() * 3 / 5, g_sys_dpi * 72 / 100); return std::min(lo, text_dpi()); }
 static int zoom_hi() { return text_dpi() * 2; }
 static int dpi_for_width(int cw) {
     int d = MulDiv(cw, 96, WIN_W);
@@ -5012,7 +5108,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             }
             return 0;
         case ID_APPLY: do_apply(false); return 0;
-        case ID_TEXTSIZE: set_text_size(TEXT_SIZES[seg_value(g_textsize) & 3]); return 0;
+        case ID_TEXTSIZE: set_text_size(TEXT_SIZES[slider_value(g_textsize)]); return 0;
         case ID_THEME:
             g_theme_pref = THEME_OF_SEG[seg_value(g_theme_seg) % 3];
             ini_set(L"Configurator", L"Theme", THEME_NAMES[g_theme_pref]);
@@ -5192,7 +5288,7 @@ static void create_fonts() {
     lf.lfQuality = CLEARTYPE_QUALITY;
     if (td_has_variable_font()) wcscpy_s(lf.lfFaceName, L"Segoe UI Variable Text");   // Windows 11's UI font
     auto make = [&](int px, int weight, bool underline) {
-        LOGFONTW f = lf; f.lfHeight = -S(px); f.lfWeight = weight; f.lfUnderline = underline; return CreateFontIndirectW(&f);
+        LOGFONTW f = lf; f.lfHeight = -std::max(S(px), MulDiv(MIN_FONT_PX, g_sys_dpi, 96)); f.lfWeight = weight; f.lfUnderline = underline; return CreateFontIndirectW(&f);
     };
     g_font = make(14, FW_NORMAL, false);                               // body (Windows 11: 14 px)
     g_bold = make(14, FW_SEMIBOLD, false);
@@ -5515,6 +5611,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     pc.lpfnWndProc = page_proc; pc.hInstance = inst; pc.hCursor = LoadCursor(nullptr, IDC_ARROW); pc.lpszClassName = L"MateriaPage";
     RegisterClassExW(&pc);
     pc.lpfnWndProc = seg_proc; pc.lpszClassName = L"MateriaSeg";
+    RegisterClassExW(&pc);
+    pc.lpfnWndProc = slider_proc; pc.lpszClassName = L"MateriaSlider";
     RegisterClassExW(&pc);
     pc.lpfnWndProc = nav_proc; pc.lpszClassName = L"MateriaNav";
     RegisterClassExW(&pc);
