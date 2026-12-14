@@ -112,6 +112,8 @@ int td_has_variable_font(void)
 static HFONT make_font(const TdDlg *d, float pt, int weight)
 {
     int h = -(int)(pt * (float)d->dpi * g_text_scale / 72.0f + 0.5f);
+    int floor_px = (int)(10.0f * (float)d->dpi / 96.0f + 0.5f);   /* no text under 10 px at the Windows scale */
+    if (-h < floor_px) h = -floor_px;
     return CreateFontW(h, 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                        CLEARTYPE_QUALITY, DEFAULT_PITCH, td_has_variable_font() ? L"Segoe UI Variable Text" : L"Segoe UI");
 }

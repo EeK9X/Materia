@@ -226,6 +226,19 @@ static void check_page(HWND main, const std::string& nm) {
     check(bottom <= pr.bottom + 1, (nm + ": nothing cut off at the bottom").c_str(), fmt(L"'%ls' ends at %d, page %d", low.c_str(), bottom, pr.bottom));
     wheel(main, 40);
 }
+// The Theme choice is words, the Text size slider is a number ("NN%").
+static bool theme_is_text_size(HWND h) { wstr t = get_text(h); return !t.empty() && t.back() == L'%'; }
+// No text under 10 px at the Windows scale (the app's own font floor) on any control of the main window.
+static void check_fonts(HWND main, const char* name) {
+    int floor_px = MulDiv(10, sys_dpi(), 96); wstr bad;
+    for (HWND c : children(main, true)) {
+        HFONT f = (HFONT)SendMessageW(c, WM_GETFONT, 0, 0); LOGFONTW lf;
+        if (!f || !GetObjectW(f, sizeof(lf), &lf)) continue;
+        int px = lf.lfHeight < 0 ? -lf.lfHeight : lf.lfHeight;
+        if (px < floor_px - 1) bad += fmt(L"%ls (%d px) ", get_text(c).substr(0, 20).c_str(), px);
+    }
+    check(bad.empty(), name, bad);
+}
 static void check_tabs(HWND main, const char* tag) {
     HWND tab = child_by_class(main, L"MateriaNav");
     int n = (int)SendMessageW(tab, TCM_GETITEMCOUNT, 0, 0);
@@ -345,23 +358,74 @@ int wmain(int argc, wchar_t** argv) {
     }
     check_tabs(main, "100%");
 
-    // ---- Text size: each size opens at its default size, saved in the game's ff7r_loader.ini
+    // ---- Text size: a slider with 7 stops; each opens at its default size (and fits at the smallest window), saved in the
+    // game's ff7r_loader.ini
     select_tab(main, TAB_OPTIONS);
     HWND pg = shown_page(main), seg = nullptr, theme = nullptr;
-    for (HWND c : children(pg, false)) if (class_of(c) == L"MateriaSeg") { wstr t = get_text(c); if (!t.empty() && t.back() == L'%') seg = c; else theme = c; }
-    check(seg != nullptr, "Options has a Text size control");
-    const int sizes[4] = { 100, 125, 150, 175 };
-    for (int i = 1; i < 4 && seg; ++i) {
+    for (HWND c : children(pg, false)) if (class_of(c) == L"MateriaSeg") theme = c; else if (class_of(c) == L"MateriaSlider") seg = c;
+    check(seg != nullptr, "Options has a Text size slider");
+    check(seg && get_text(seg) == L"100%", "the Text size slider starts at 100%", seg ? get_text(seg) : wstr());
+    check(theme && get_text(theme) == L"Dark" && !theme_is_text_size(theme), "Theme is still a choice of words");
+    const int sizes[7] = { 70, 85, 100, 125, 150, 175, 200 };
+    for (int i = 0; i < 7 && seg; ++i) {
+        select_tab(main, TAB_OPTIONS);
         DWORD_PTR r; SendMessageTimeoutW(seg, WM_APP + 41, i, 0, SMTO_ABORTIFHUNG, 10000, &r);
         pump(600);
         std::string nm = std::to_string(sizes[i]) + "%";
         check(get_text(seg) == fmt(L"%d%%", sizes[i]), ("Text size shows " + nm).c_str(), get_text(seg));
         check(read_file(g_game + L"ff7r_loader.ini").find(fmt(L"TextSize=%d", sizes[i])) != wstr::npos, ("Text size " + nm + " saved").c_str());
         check_default_size(main, sizes[i], ("resized to the default size at " + nm).c_str());
+        check_fonts(main, (nm + ": no text under 10 px").c_str());
         check_tabs(main, nm.c_str());
-        if (i == 3) { select_tab(main, TAB_SETUP); shot("setup-175"); select_sub(main, 0); shot("display-175"); select_tab(main, TAB_OPTIONS); shot("options-175"); }
+        if (sizes[i] == 70 || sizes[i] == 200) {
+            // the smallest window the app allows still fits, with no text under 10 px
+            RECT w; GetWindowRect(main, &w);
+            SetWindowPos(main, nullptr, w.left, w.top, 200, 200, SWP_NOZORDER | SWP_NOACTIVATE); pump(800);
+            RECT c; GetClientRect(main, &c);
+            check(c.right > 100 && c.right <= expected_client(main, sizes[i]).cx, (nm + ": the window has a smallest size").c_str(), fmt(L"client %dx%d", c.right, c.bottom));
+            check_fonts(main, (nm + " smallest window: no text under 10 px").c_str());
+            check_tabs(main, (nm + " smallest window").c_str());
+            if (g_shots) { select_tab(main, TAB_SETUP); shot(("setup-min-" + std::to_string(sizes[i])).c_str()); select_sub(main, 0); shot(("display-min-" + std::to_string(sizes[i])).c_str()); }
+            SIZE e = expected_client(main, sizes[i]); RECT cr; GetClientRect(main, &cr); RECT wr; GetWindowRect(main, &wr);
+            SetWindowPos(main, nullptr, wr.left, wr.top, (wr.right - wr.left) + e.cx - cr.right, (wr.bottom - wr.top) + e.cy - cr.bottom, SWP_NOZORDER | SWP_NOACTIVATE); pump(800);
+        }
+        if (sizes[i] == 70 || sizes[i] == 200) {
+            select_tab(main, TAB_SETUP); shot(("setup-" + std::to_string(sizes[i])).c_str()); select_sub(main, 0); shot(("display-" + std::to_string(sizes[i])).c_str());
+            select_tab(main, TAB_MODS); shot(("mods-" + std::to_string(sizes[i])).c_str());
+            select_tab(main, TAB_OPTIONS); shot(("options-" + std::to_string(sizes[i])).c_str());
+        }
     }
-    if (seg) { DWORD_PTR r; SendMessageTimeoutW(seg, WM_APP + 41, 0, 0, SMTO_ABORTIFHUNG, 10000, &r); pump(600); }
+    if (seg) {   // keyboard and mouse: Left/Right/Home/End step the stops; a click or a drag picks the nearest stop
+        select_tab(main, TAB_OPTIONS);
+        auto key = [&](WPARAM k) { DWORD_PTR r; SendMessageTimeoutW(seg, WM_KEYDOWN, k, 0, SMTO_ABORTIFHUNG, 10000, &r); pump(500); };
+        key(VK_HOME); check(get_text(seg) == L"70%", "Home picks the first stop", get_text(seg));
+        key(VK_LEFT); check(get_text(seg) == L"70%", "Left stops at the first stop", get_text(seg));
+        key(VK_RIGHT); check(get_text(seg) == L"85%", "Right picks the next stop", get_text(seg));
+        key(VK_END); check(get_text(seg) == L"200%", "End picks the last stop", get_text(seg));
+        key(VK_RIGHT); check(get_text(seg) == L"200%", "Right stops at the last stop", get_text(seg));
+        // Positions are in permille of the slider's width: picking a size resizes the window, and the slider with it.
+        auto mouse = [&](int from, bool drag_to_other, int to) {
+            RECT sc; GetClientRect(seg, &sc);
+            int x = sc.right * from / 1000, x2 = sc.right * to / 1000, y = sc.bottom / 2;
+            DWORD_PTR r; SendMessageTimeoutW(seg, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(x, y), SMTO_ABORTIFHUNG, 10000, &r);
+            if (drag_to_other) SendMessageTimeoutW(seg, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(x2, y), SMTO_ABORTIFHUNG, 10000, &r);
+            SendMessageTimeoutW(seg, WM_LBUTTONUP, 0, MAKELPARAM(drag_to_other ? x2 : x, y), SMTO_ABORTIFHUNG, 10000, &r);
+            pump(600);
+        };
+        mouse(0, false, 0); check(get_text(seg) == L"70%", "clicking the left end picks the first stop", get_text(seg));
+        mouse(995, false, 0); check(get_text(seg) == L"200%", "clicking past the right end picks the last stop", get_text(seg));
+        mouse(995, true, 0); check(get_text(seg) == L"70%", "dragging the thumb picks the stop it is released on", get_text(seg));
+        // clicking further right never picks a smaller stop, and the right-hand stops are reachable
+        int prev = 0;
+        for (int f = 0; f <= 1000; f += 50) {
+            mouse(f, false, 0); int v = _wtoi(get_text(seg).c_str());
+            int idx = 0; for (int i = 0; i < 7; ++i) if (sizes[i] == v) idx = i;
+            if (idx < prev) { check(false, "clicking further right never picks a smaller stop", fmt(L"at %d permille picked %d%%", f, v)); break; }
+            prev = idx;
+        }
+        check(prev == 6, "clicks along the track reach the last stop", fmt(L"last stop index %d", prev));
+        DWORD_PTR r; SendMessageTimeoutW(seg, WM_APP + 41, 2, 0, SMTO_ABORTIFHUNG, 10000, &r); pump(600);
+    }
     check_default_size(main, 100, "back to the default size at 100%");
 
     // ---- width scaling: a wider window makes the controls larger, in proportion
