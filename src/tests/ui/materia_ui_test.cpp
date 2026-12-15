@@ -367,7 +367,7 @@ int wmain(int argc, wchar_t** argv) {
     }
     check_tabs(main, "100%");
 
-    // ---- Text size: a slider with 7 stops; each opens at its default size (and fits at the smallest window), saved in the
+    // ---- Text size: a slider with 5 stops (100% in the middle); each opens at its default size (and fits at the smallest window), saved in the
     // game's ff7r_loader.ini
     select_tab(main, TAB_OPTIONS);
     HWND pg = shown_page(main), seg = nullptr, theme = nullptr;
@@ -375,8 +375,8 @@ int wmain(int argc, wchar_t** argv) {
     check(seg != nullptr, "Options has a Text size slider");
     check(seg && get_text(seg) == L"100%", "the Text size slider starts at 100%", seg ? get_text(seg) : wstr());
     check(theme && get_text(theme) == L"Dark" && !theme_is_text_size(theme), "Theme is still a choice of words");
-    const int sizes[7] = { 70, 85, 100, 125, 150, 175, 200 };
-    for (int i = 0; i < 7 && seg; ++i) {
+    const int sizes[5] = { 70, 85, 100, 125, 150 };
+    for (int i = 0; i < 5 && seg; ++i) {
         select_tab(main, TAB_OPTIONS);
         DWORD_PTR r; SendMessageTimeoutW(seg, WM_APP + 41, i, 0, SMTO_ABORTIFHUNG, 10000, &r);
         pump(600);
@@ -386,7 +386,7 @@ int wmain(int argc, wchar_t** argv) {
         check_default_size(main, sizes[i], ("resized to the default size at " + nm).c_str());
         check_fonts(main, (nm + ": no text under 10 px").c_str());
         check_tabs(main, nm.c_str());
-        if (sizes[i] == 70 || sizes[i] == 200) {
+        if (sizes[i] == 70 || sizes[i] == 150) {
             // the smallest window the app allows still fits, with no text under 10 px
             RECT w; GetWindowRect(main, &w);
             SetWindowPos(main, nullptr, w.left, w.top, 200, 200, SWP_NOZORDER | SWP_NOACTIVATE); pump(800);
@@ -398,7 +398,7 @@ int wmain(int argc, wchar_t** argv) {
             SIZE e = expected_client(main, sizes[i]); RECT cr; GetClientRect(main, &cr); RECT wr; GetWindowRect(main, &wr);
             SetWindowPos(main, nullptr, wr.left, wr.top, (wr.right - wr.left) + e.cx - cr.right, (wr.bottom - wr.top) + e.cy - cr.bottom, SWP_NOZORDER | SWP_NOACTIVATE); pump(800);
         }
-        if (sizes[i] == 70 || sizes[i] == 200) {
+        if (sizes[i] == 70 || sizes[i] == 150) {
             select_tab(main, TAB_SETUP); shot(("setup-" + std::to_string(sizes[i])).c_str()); select_sub(main, 0); shot(("display-" + std::to_string(sizes[i])).c_str());
             select_tab(main, TAB_MODS); shot(("mods-" + std::to_string(sizes[i])).c_str());
             select_tab(main, TAB_OPTIONS); shot(("options-" + std::to_string(sizes[i])).c_str());
@@ -410,8 +410,8 @@ int wmain(int argc, wchar_t** argv) {
         key(VK_HOME); check(get_text(seg) == L"70%", "Home picks the first stop", get_text(seg));
         key(VK_LEFT); check(get_text(seg) == L"70%", "Left stops at the first stop", get_text(seg));
         key(VK_RIGHT); check(get_text(seg) == L"85%", "Right picks the next stop", get_text(seg));
-        key(VK_END); check(get_text(seg) == L"200%", "End picks the last stop", get_text(seg));
-        key(VK_RIGHT); check(get_text(seg) == L"200%", "Right stops at the last stop", get_text(seg));
+        key(VK_END); check(get_text(seg) == L"150%", "End picks the last stop", get_text(seg));
+        key(VK_RIGHT); check(get_text(seg) == L"150%", "Right stops at the last stop", get_text(seg));
         // Positions are in permille of the slider's width: picking a size resizes the window, and the slider with it.
         auto mouse = [&](int from, bool drag_to_other, int to) {
             RECT sc; GetClientRect(seg, &sc);
@@ -422,17 +422,17 @@ int wmain(int argc, wchar_t** argv) {
             pump(600);
         };
         mouse(0, false, 0); check(get_text(seg) == L"70%", "clicking the left end picks the first stop", get_text(seg));
-        mouse(995, false, 0); check(get_text(seg) == L"200%", "clicking past the right end picks the last stop", get_text(seg));
+        mouse(995, false, 0); check(get_text(seg) == L"150%", "clicking past the right end picks the last stop", get_text(seg));
         mouse(995, true, 0); check(get_text(seg) == L"70%", "dragging the thumb picks the stop it is released on", get_text(seg));
         // clicking further right never picks a smaller stop, and the right-hand stops are reachable
         int prev = 0;
         for (int f = 0; f <= 1000; f += 50) {
             mouse(f, false, 0); int v = _wtoi(get_text(seg).c_str());
-            int idx = 0; for (int i = 0; i < 7; ++i) if (sizes[i] == v) idx = i;
+            int idx = 0; for (int i = 0; i < 5; ++i) if (sizes[i] == v) idx = i;
             if (idx < prev) { check(false, "clicking further right never picks a smaller stop", fmt(L"at %d permille picked %d%%", f, v)); break; }
             prev = idx;
         }
-        check(prev == 6, "clicks along the track reach the last stop", fmt(L"last stop index %d", prev));
+        check(prev == 4, "clicks along the track reach the last stop", fmt(L"last stop index %d", prev));
         DWORD_PTR r; SendMessageTimeoutW(seg, WM_APP + 41, 2, 0, SMTO_ABORTIFHUNG, 10000, &r); pump(600);
     }
     check_default_size(main, 100, "back to the default size at 100%");
@@ -526,11 +526,22 @@ int wmain(int argc, wchar_t** argv) {
 
     // ---- a dragged size is not kept
     check(close_app(main), "closes");
+    {   // a Text size saved by an older version (200%) loads as 150%
+        wstr ini = g_game + L"ff7r_loader.ini", body = read_file(ini); size_t p = body.find(L"TextSize=100");
+        if (p != wstr::npos) { body.replace(p, 12, L"TextSize=200"); std::string nb(body.begin(), body.end()); put_file(ini, nb.c_str()); }
+        check(p != wstr::npos, "an old 200% Text size is set up for the reopen");
+    }
     check(start(), "starts again");
     main = find_top(L"Materia", 30000);
     check(main != nullptr, "opens again without questions");
     if (main) {
-        check_default_size(main, 100, "reopens at the default size, not the dragged one");
+        check_default_size(main, 150, "reopens at the default size, not the dragged one; an old 200% loads as 150%");
+        select_tab(main, TAB_OPTIONS);
+        HWND pg2 = shown_page(main), s2 = nullptr;
+        for (HWND c : children(pg2, false)) if (class_of(c) == L"MateriaSlider") s2 = c;
+        check(s2 && get_text(s2) == L"150%", "an old 200% Text size shows as 150%", s2 ? get_text(s2) : wstr());
+        if (s2) { DWORD_PTR r2; SendMessageTimeoutW(s2, WM_APP + 41, 2, 0, SMTO_ABORTIFHUNG, 10000, &r2); pump(800); }
+        check_default_size(main, 100, "back to 100% for the rest of the run");
         // ---- Apply asks before it installs a download that changed since Install; No keeps the installed file
         HWND apply = apply_button(main);
         check(luma_ok && apply != nullptr, "Luma installed for the changed-download check");

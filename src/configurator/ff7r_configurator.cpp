@@ -72,7 +72,7 @@
 #include <cstdlib>
 
 #ifndef APP_VERSION                                // one place for the version (tests build a newer one with -D)
-#define APP_VERSION L"4.15.1"
+#define APP_VERSION L"4.15.2"
 #endif
 #define APP_TITLE   L"Materia " APP_VERSION
 #define APP_REPO    L"EeK9X/Materia"                   // updates (the builds branch) and About's links
@@ -130,10 +130,11 @@ static HFONT g_font, g_bold, g_small, g_head, g_title, g_link;
 static int   g_dpi = 96;                // pixels per inch the UI is laid out at now: Windows scale x Text size x window width
 static int   g_sys_dpi = 96;            // the monitor's (Windows scale)
 static int   g_text_pct = 100;          // Text size: one of TEXT_SIZES
-static const int TEXT_SIZES[7] = { 70, 85, 100, 125, 150, 175, 200 };   // the slider's stops; 100 is the default
+static const int TEXT_SIZES[5] = { 70, 85, 100, 125, 150 };   // the slider's stops; 100 is the default, in the middle
 static const int TEXT_DEFAULT = 2;
-static int text_size_index() { for (int i = 0; i < 7; ++i) if (TEXT_SIZES[i] == g_text_pct) return i; return TEXT_DEFAULT; }
-static int parse_text_size(const wstr& v) { int t = _wtoi(v.c_str()); for (int s : TEXT_SIZES) if (s == t) return t; return 100; }
+static int text_size_index() { for (int i = 0; i < 5; ++i) if (TEXT_SIZES[i] == g_text_pct) return i; return TEXT_DEFAULT; }
+// A saved 175 or 200 (older versions had those stops) loads as 150; anything else that is not a stop loads as 100.
+static int parse_text_size(const wstr& v) { int t = _wtoi(v.c_str()); for (int s : TEXT_SIZES) if (s == t) return t; return t == 175 || t == 200 ? 150 : 100; }
 static const int MIN_FONT_PX = 10;      // no text is drawn smaller than this at the Windows scale, at any Text size
 static void style_tips();
 static void paint_scroll_thumb(HWND pg, HDC dc);
@@ -4263,7 +4264,7 @@ static HWND seg_create(HWND parent, int x, int y, int w, int h, int id, const wc
     SetWindowLongPtrW(s, GWLP_USERDATA, (LONG_PTR)new SegData{ sel, n, -1, labels });
     return s;
 }
-// ---- slider (Text size): a track with one stop per choice, a thumb and the chosen value. Click or drag; Left/Right,
+// ---- slider (Text size): a track with a dot at each stop, a thumb and the chosen value. Click or drag; Left/Right,
 // Home and End when focused. The choice applies when the mouse is released. Its window text is the chosen label.
 // Tests: SEG_PICK (wParam = index) picks like a click.
 struct SliderData { int sel, n, drag; const wchar_t* const* labels; };   // drag: -1, or the stop under the thumb while dragging
@@ -4330,14 +4331,15 @@ static LRESULT CALLBACK slider_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             auto stop_x = [&](int i) { return x0 + (x1 - x0) * i / (d->n - 1); };
             {
                 Gfx g(b.dc);
-                float th = SF(4);
+                float th = SF(4);                                   // track 4 px, a dot 8 px at every stop, thumb 20 px (at 100% scale)
                 RECT t = { x0, (LONG)(cy - th / 2), x1, (LONG)(cy + th / 2 + 0.5f) };
                 g.fill(t, th / 2, col::border);
                 RECT f = { x0, t.top, stop_x(shown), t.bottom }; if (f.right > f.left) g.fill(f, th / 2, col::accent_fill);
-                for (int i = 0; i < d->n; ++i) g.line((float)stop_x(i), cy - SF(8), (float)stop_x(i), cy - SF(5), col::muted, hair());
-                float r = SF(hot ? 10.5f : 9.5f), cx = (float)stop_x(shown);
-                g.circle(cx, (float)cy, r + SF(1.5f), col::on_accent);
-                g.circle(cx, (float)cy, r, hot ? col::accent_hot : col::accent_fill);
+                for (int i = 0; i < d->n; ++i) g.circle((float)stop_x(i), (float)cy, SF(4), i <= shown ? col::accent : col::muted);
+                float r = SF(hot ? 10.5f : 10), cx = (float)stop_x(shown);
+                g.circle(cx, (float)cy, r, col::border);
+                g.circle(cx, (float)cy, r - hair(1), col::surface);
+                g.circle(cx, (float)cy, SF(hot ? 6.5f : 6), hot ? col::accent_hot : col::accent);
                 if (focus) g.ring(cx, (float)cy, r + SF(5), col::accent, hair(2));
             }
             RECT lr = { x1 + S(16), c.top, c.right, c.bottom };
@@ -4442,7 +4444,7 @@ static void build_tools_page() {
 // Options: appearance, Materia's settings, and the two ways to undo everything.
 static const wchar_t* const THEME_SEG[3] = { L"Dark", L"Light", L"Match Windows" };
 static const int THEME_OF_SEG[3] = { TH_DARK, TH_LIGHT, TH_SYSTEM };
-static const wchar_t* const SIZE_SEG[7] = { L"70%", L"85%", L"100%", L"125%", L"150%", L"175%", L"200%" };
+static const wchar_t* const SIZE_SEG[5] = { L"70%", L"85%", L"100%", L"125%", L"150%" };
 static void build_options_page() {
     HWND pg = g_pages[P_OPTIONS];
     g_ah = H_PROP; g_av = V_FIX;
@@ -4453,7 +4455,7 @@ static void build_options_page() {
     add_tip(g_theme_seg, L"Match Windows follows Windows' light or dark mode.");
     deco(pg, DECO_DIVIDER, 40, 102, 420, 1);
     mk_text(pg, L"Text size", 40, 112, 84, 36, TONE_NONE, nullptr, SS_LEFT | SS_CENTERIMAGE);
-    g_textsize = slider_create(pg, 124, 112, 336, 36, ID_TEXTSIZE, SIZE_SEG, 7, text_size_index());
+    g_textsize = slider_create(pg, 124, 112, 336, 36, ID_TEXTSIZE, SIZE_SEG, 5, text_size_index());
     add_tip(g_textsize, L"Makes all text and controls larger. Dragging the window wider does too, until you reopen it.");
     deco(pg, DECO_CARD, 492, 16, 444, 148, L"Your settings");
     add_tip(mk_btn(pg, L"Back up settings\x2026", BK_NORMAL, 508, 56, 202, 32, ID_T_BACKUP), L"Saves Materia's and the game's settings to a folder.");
