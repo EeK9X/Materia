@@ -196,8 +196,10 @@ static void delete_self_later() {
     if (!is_file(g_self_dir + L"Materia.exe") || ieq(full_path(g_self_dir), full_path(g_game)) || dir.size() < 4) return;
     wchar_t sys[MAX_PATH]; GetSystemDirectoryW(sys, MAX_PATH);
     wstr cmd = L"\"" + with_slash(sys) + L"cmd.exe\" /c ping -n 4 127.0.0.1 >nul & del /f /q \"" + g_self_dir + L"Materia.exe\" & rmdir \"" + dir + L"\"";
+    // CREATE_NO_WINDOW alone: with DETACHED_PROCESS too, Windows ignores it and ping opens a console.
     STARTUPINFOW si = { sizeof(si) }; PROCESS_INFORMATION pi = {};
-    if (CreateProcessW(nullptr, &cmd[0], nullptr, nullptr, FALSE, CREATE_NO_WINDOW | DETACHED_PROCESS, nullptr, sys, &si, &pi)) {
+    si.dwFlags = STARTF_USESHOWWINDOW; si.wShowWindow = SW_HIDE;
+    if (CreateProcessW(nullptr, &cmd[0], nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, sys, &si, &pi)) {
         CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
     }
 }
