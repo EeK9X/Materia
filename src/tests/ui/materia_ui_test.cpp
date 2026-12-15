@@ -52,6 +52,15 @@ static void put_file(const wstr& p, const char* text) {
     DWORD n; WriteFile(h, text, (DWORD)strlen(text), &n, nullptr); CloseHandle(h);
 }
 
+// Console windows (the self-delete helper must never show one): visible top-level windows of a console class.
+#include <set>
+static BOOL CALLBACK console_cb(HWND h, LPARAM l) {
+    wstr c = class_of(h);
+    if ((c == L"ConsoleWindowClass" || c == L"WineConsoleClass") && IsWindowVisible(h)) ((std::set<HWND>*)l)->insert(h);
+    return TRUE;
+}
+static std::set<HWND> console_windows() { std::set<HWND> s; EnumWindows(console_cb, (LPARAM)&s); return s; }
+
 struct Find { DWORD pid; const wchar_t* cls; HWND out; };
 static BOOL CALLBACK find_top_cb(HWND h, LPARAM l) {
     Find* f = (Find*)l; DWORD pid = 0; GetWindowThreadProcessId(h, &pid);
@@ -552,10 +561,20 @@ int wmain(int argc, wchar_t** argv) {
             if (d) { PostMessageW(d, WM_COMMAND, IDOK, 0); pump(600); }
         }
         // ---- Uninstall and delete everything while the window is open: it closes the window first
+        std::set<HWND> before = console_windows(), seen;   // console windows that appear from the uninstall until the exe is gone + 2 s
         HANDLE un2 = start_other(L"--uninstall delete");
-        bool done = un2 && WaitForSingleObject(un2, 60000) == WAIT_OBJECT_0;
+        bool done = false;
+        for (int t = 0; t < 60000 && un2; t += 50) {
+            if (!done && WaitForSingleObject(un2, 0) == WAIT_OBJECT_0) done = true;
+            for (HWND h : console_windows()) if (!before.count(h)) seen.insert(h);
+            if (done && !exists(g_exe)) break;
+            Sleep(50);
+        }
+        for (int t = 0; t < 2000; t += 50) { for (HWND h : console_windows()) if (!before.count(h)) seen.insert(h); Sleep(50); }
         if (un2 && !done) TerminateProcess(un2, 1);
         if (un2) CloseHandle(un2);
+        check(done && !exists(g_exe), "Uninstall removes Materia.exe after it exits");
+        check(seen.empty(), "Uninstall shows no console window", fmt(L"%d seen", (int)seen.size()));
         pump(500);
         check(done && !IsWindow(main), "Uninstall closes the open window first");
         check(!exists(g_dir + L"Data\\Materia.ini") && !exists(g_game + L"ff7r_loader.ini") && !exists(g_game + L"xinput1_3.dll"),
