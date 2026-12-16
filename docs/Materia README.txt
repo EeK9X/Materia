@@ -91,7 +91,7 @@ Presets: Vanilla + fixes, Recommended (high-end, the default). A preset fills ev
 Any change makes the preset Custom. Save as preset (Setup) keeps it under your name, with the graphics mode;
 saved presets are in Materia.ini. Picking Custom again brings back your last changes.
 Rename and Delete (next to Save as preset) change your saved presets. Built-in presets stay.
-Text size (Options): a slider from 70% to 200%. A wider window makes everything larger; Materia opens at the default size again.
+Text size (Options): a slider with 5 stops, 70% to 150%. A wider window makes everything larger; Materia opens at the default size again.
 Pages too tall for the window scroll (mouse wheel, Page Up/Down).
 "(preset)" marks the preset's value. A changed setting turns amber with a dot and gets a reset button. Apply saves.
 In game     Home opens ReShade; the Materia tab changes render scale, frame cap, FOV and more while you play.
