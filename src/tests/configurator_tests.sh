@@ -873,5 +873,43 @@ check "T37 Apply keeps a game version the loader has marked good" '[ $RC -eq 0 -
 mx --apply --set Fallbacks=1
 check "T37 the experimental setting reaches the loader" '[ $RC -eq 0 ] && inisec "$GX/ff7r_loader.ini" Advanced | grep -qx "Fallbacks=1"'
 
+gmode(){ tr -d '\r' < "$GX/ff7r_loader.ini" | awk -F= '/^\[Stack\]/{s=1;next} /^\[/{s=0} s&&$1=="Mode"{print $2}'; }
+gowned(){ tr -d '\r' < "$GX/materia/installed.txt" | OW="G\\$1" awk -F'\t' '$1=="F"&&$3==ENVIRON["OW"]{print $2}'; }
+echo "== T38 Luma 3.x (Nexus): standalone, no ReShade, own folders; optional DX12 renderer"
+fresh t38; mx --apply
+L="$MX/Mods/Luma"; mkdir -p "$L/Luma/Bin/DXC" "$L/Luma/Bin/DLSS" "$L/Luma/Shaders"
+printf LUMA3DXGI > "$L/dxgi.dll"; printf DXC > "$L/Luma/Bin/DXC/dxcompiler.dll"; printf DXIL > "$L/Luma/Bin/DXC/dxil.dll"
+printf DLSS3 > "$L/Luma/Bin/DLSS/nvngx_dlss.dll"; printf hlsl > "$L/Luma/Shaders/a.hlsl"
+mkdir -p "$MX/Mods/Streamline"; printf SLX > "$MX/Mods/Streamline/sl.interposer.dll"
+mx --status
+check "T38 recognized as Luma, not another mod" 'grep -q "^Luma: Unverified: " $T/cli.log && ! grep -q "^Luma: Wrong folder" $T/cli.log'
+mx --mod-install Luma --allow-unverified --stack DX11
+check "T38 its own dxgi.dll and Luma\\Bin files in place" '[ $RC -eq 0 -a "$(cat "$GX/dxgi.dll")" = LUMA3DXGI -a "$(cat "$GX/Luma/Bin/DXC/dxcompiler.dll")" = DXC -a -f "$GX/Luma/Shaders/a.hlsl" ]'
+check "T38 listed as Luma's, no ReShade profile" '[ "$(gowned dxgi.dll)" = Luma ] && ! tr -d "\r" < $GX/materia/installed.txt | grep -q "^R"'
+mx --apply --stack DX11
+check "T38 Apply writes no ReShade.ini for it, mode DX11" '[ $RC -eq 0 -a ! -e "$GX/ReShade.ini" -a "$(gmode)" = DX11 ]'
+mx --apply --stack DX11 --set DLSSPreset=3
+check "T38 DLSS model choice: pointed to Luma's own menu" 'grep -q "Luma 3.x keeps its own settings" $T/cli.log && [ ! -e "$GX/ReShade.ini" ]'
+printf RSDXGI > "$MX/Mods/ReShade/dxgi.dll"
+mx --mod-install ReShade --allow-unverified --stack DX11
+check "T38 a ReShade copy goes beside Luma as ReShade64.dll" '[ "$(cat "$GX/ReShade64.dll")" = RSDXGI -a "$(cat "$GX/dxgi.dll")" = LUMA3DXGI ]'
+O="$MX/Mods/OptiScaler"; printf OPTI10 > "$O/OptiScaler.dll"; printf 'Dx11Upscaler=auto\r\n' > "$O/OptiScaler.ini"
+mx --mod-install OptiScaler --allow-unverified --stack DX11
+check "T38 OptiScaler stays out (both are dxgi.dll) and says so" '[ "$(cat "$GX/dxgi.dll")" = LUMA3DXGI -a ! -e "$GX/OptiScaler.ini" ] && grep -q "OptiScaler is not used with Luma 3.x" $T/cli.log'
+mx --mod-remove OptiScaler --stack DX11; mx --mod-remove ReShade --stack DX11
+mx --apply --stack DX11 --set LumaDx12=1
+check "T38 DX12 renderer: the loader starts DX12 and the Luma settings apply there" '[ $RC -eq 0 ] && [ "$(gmode)" = DX12 ] && grep -q "r.DynamicRes.MinScreenPercentage 67" $GX/ff7_cvars_dx12.txt && grep -q "Luma runs on DX12" $T/cli.log'
+mx --apply --stack DX11 --set LumaDx12=0
+check "T38 DX12 renderer off: back to DX11 and the DX12 file is the plain one" '[ "$(gmode)" = DX11 ] && ! grep -q "r.DynamicRes.MinScreenPercentage 67" $GX/ff7_cvars_dx12.txt'
+mx --mod-remove Luma --stack DX11
+check "T38 Luma out: its files and folders are gone" '[ ! -e "$GX/dxgi.dll" -a ! -e "$GX/Luma" ]'
+
+echo "== T39 the DX12 renderer needs Luma 3.x: with the GitHub line it is ignored"
+fresh t39; mx --apply
+L="$MX/Mods/Luma"; printf luma > "$L/Luma-Final Fantasy VII Remake.addon"; printf LUMADXGI > "$L/dxgi.dll"
+mx --mod-install Luma --allow-unverified --stack DX11
+mx --apply --stack DX11 --set LumaDx12=1
+check "T39 stays on DX11 and says why" '[ $RC -eq 0 ] && [ "$(gmode)" = DX11 ] && grep -q "needs Luma 3.x" $T/cli.log'
+
 echo; echo "TOTAL FAILURES: $FAIL"
 [ $FAIL -eq 0 ]

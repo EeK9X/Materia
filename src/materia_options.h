@@ -336,6 +336,12 @@ static const Opt OPTS[] = {
         { L"Keep running (game default)", "" },
         { L"Pause rendering", "t.IdleWhenNotForeground 1\n" } } },
 
+    { L"LumaDx12", P_PERF, L"Luma renderer (experimental)",
+      L"DX11 is the tested path. DX12 needs Luma 3.x (Nexus 1974) and has not beaten RenoDX DLAA in speed yet.",
+      T_MOD, M_DX11, { 0, 0 }, {
+        { L"DX11", "dx 11" },
+        { L"DX12 (Luma 3.x)", "dx 12" } } },
+
     // ---------------- Fixes (loader features)
     { L"DevConsole", P_FIXES, L"Developer console (~ key)",
       L"Unreal's console (~ key), e.g. stat fps.",

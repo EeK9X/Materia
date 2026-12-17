@@ -72,7 +72,7 @@
 #include <cstdlib>
 
 #ifndef APP_VERSION                                // one place for the version (tests build a newer one with -D)
-#define APP_VERSION L"4.15.2"
+#define APP_VERSION L"4.16.0"
 #endif
 #define APP_TITLE   L"Materia " APP_VERSION
 #define APP_REPO    L"EeK9X/Materia"                   // updates (the builds branch) and About's links
@@ -141,6 +141,7 @@ static void paint_scroll_thumb(HWND pg, HDC dc);
 static wstr  g_game, g_docs_cfg, g_ini, g_root, g_self_dir;   // folders end with '\'
 static int   g_sel[64];
 static int   g_stack = ST_DX11;
+static bool luma_dx12();                                                   // Luma 3.x on DX12 (opt-in)
 static bool  g_cli = false;
 static bool  g_denied = false;          // a write failed with access denied
 static wstr  g_cli_log, g_custom_cli, g_scale_cli, g_startup_note;
@@ -1014,7 +1015,7 @@ static bool write_loader_ini(wstr& err) {
             }
         }
     }
-    ini_set(L"Stack", L"Mode", STACKS[g_stack].mode);
+    ini_set(L"Stack", L"Mode", luma_dx12() ? L"DX12" : STACKS[g_stack].mode);
     ini_set(L"Configurator", L"Version", APP_VERSION);
     ini_set(L"Configurator", L"Stack", STACKS[g_stack].id);
     ini_set(L"Configurator", L"Preset", preset_id(g_base));
@@ -1793,7 +1794,7 @@ static bool apply_all(wstr& summary) {
     mode_notes(notes);
     if (!write_loader_ini(err)) { summary = err; return false; }
     if (!write_cvar_file(L"ff7_cvars_dx11.txt", M_DX11, L"the DX11 + Luma mode", err, notes)) { summary = err; return false; }
-    if (!write_cvar_file(L"ff7_cvars_dx12.txt", M_DX12, L"the DX12 modes", err, notes)) { summary = err; return false; }
+    if (!write_cvar_file(L"ff7_cvars_dx12.txt", luma_dx12() ? M_DX11 : M_DX12, luma_dx12() ? L"Luma on DX12 (experimental)" : L"the DX12 modes", err, notes)) { summary = err; return false; }
     if (!write_cvar_file(L"ff7_cvars.txt", M_OFF, L"the game-default mode", err, notes)) { summary = err; return false; }
     ensure_user_file();
     if (!write_engine_ini(err, notes)) { summary = err; return false; }
@@ -2068,13 +2069,13 @@ static bool has_flag(const wstr& opts, std::initializer_list<const wchar_t*> fla
         if (iswspace(o[p - 1]) && iswspace(o[p + wcslen(f)])) return true;
     return false;
 }
-static const wchar_t* mode_flag() { return g_stack == ST_DX11 ? L"-dx11" : (g_stack == ST_DX12 || g_stack == ST_DX12N) ? L"-dx12" : L""; }
+static const wchar_t* mode_flag() { return luma_dx12() ? L"-dx12" : g_stack == ST_DX11 ? L"-dx11" : (g_stack == ST_DX12 || g_stack == ST_DX12N) ? L"-dx12" : L""; }
 // A renderer flag in Steam's launch options that fights the chosen mode when the loader doesn't run ("" = fine).
 static wstr steam_option_conflict() {
     if (g_sys.store != L"Steam" || !*mode_flag()) return L"";
     wstr o = steam_launch_options();
     bool dx11 = has_flag(o, { L"-dx11", L"-d3d11" }), dx12 = has_flag(o, { L"-dx12", L"-d3d12" });
-    if (g_stack == ST_DX11 ? !dx12 : !dx11) return L"";
+    if (!wcscmp(mode_flag(), L"-dx11") ? !dx12 : !dx11) return L"";
     return wstr(L"Steam's launch options have ") + (dx12 ? L"-dx12" : L"-dx11") + L": clear them (Materia sets the mode).";
 }
 // True when the last game start ran this Materia's loader and the loader forced the renderer flag: then the
@@ -2094,7 +2095,7 @@ static bool loader_proven(wstr& why) {
 }
 // Flag for the store URL. DX12 modes need none: without the loader the game starts in DX12 anyway.
 static const wchar_t* launch_flag(wstr& why) {
-    if (g_stack != ST_DX11) { why = L"not needed for this mode"; return L""; }
+    if (g_stack != ST_DX11 || luma_dx12()) { why = L"not needed for this mode"; return L""; }
     if (!steam_option_conflict().empty()) { why = L"Steam's launch options conflict"; return L"-dx11"; }
     if (g_sys.store == L"Steam" && has_flag(steam_launch_options(), { L"-dx11", L"-d3d11" })) { why = L"already in Steam's launch options"; return L""; }
     return loader_proven(why) ? L"" : L"-dx11";
@@ -2833,9 +2834,9 @@ static const ModDef MODS[] = {
     { L"RenoDX", L"RenoDX", L"HDR; Discord build adds DLAA, FG, DLSS 5 (DX12)", M_DX12, K_FILES, false,
       L"https://github.com/clshortfuse/renodx/wiki/Mods", L"renodx-ff7remake.addon64 (Snapshot: HDR only; DLAA, FG, DLSS 5: RenoDX Discord)",
       L"renodx-ff7*.addon64", L"renodx-ff7*" },
-    { L"Luma", L"Luma", L"DLSS upscaling, DLAA, FSR, HDR (DX11)", M_DX11, K_FILES, false,
-      L"https://github.com/Filoppi/Luma-Framework/releases/latest", L"Luma-Final_Fantasy_VII_Remake.zip (the Nexus copy is outdated)",
-      L"Luma*.addon*;dxgi.dll", L"Luma*.addon*;dxgi.dll;nvngx_dlss.dll;Luma\\*;amd_fidelityfx*.dll;ffx_*.dll;libxess*.dll" },
+    { L"Luma", L"Luma", L"DLSS upscaling, DLAA, FSR, HDR (DX11; 3.x also DX12)", M_DX11, K_FILES, false,
+      L"https://github.com/Filoppi/Luma-Framework/releases/latest", L"Luma-Final_Fantasy_VII_Remake.zip (GitHub: ReShade line) or the Nexus 1974 zip (3.x, standalone)",
+      L"Luma*.addon*|dxcompiler.dll;dxgi.dll", L"Luma*.addon*;dxgi.dll;nvngx_dlss.dll;Luma\\*;amd_fidelityfx*.dll;ffx_*.dll;libxess*.dll" },
     { L"DLSS5", L"DLSS 5 (RenoDX add-on)", L"DLSS 5 on Luma through ReShade (DX11)", M_DX11, K_FILES, false,
       L"https://www.nexusmods.com/finalfantasy7remake/mods/2231?tab=files", L"the main file (zip); newest renodx-dlss5.addon64 from the RenoDX Discord",
       L"renodx-dlss5*.addon64", L"renodx-dlss5*.addon64;dlss5*;dxgi.dll;REMAKE.ini;ReShade.ini;ReShadePreset.ini;reshade-shaders\\*" },
@@ -2889,6 +2890,22 @@ static const Known KNOWN[] = {
     { L"Luma", L"libxess_dx11.dll", "c7cfe86f0c9d94e4fb3696d3cd5035e2bbb6a8b1b0572f8b7395a4cdfd0c625e", L"Intel" },
     // Luma latest-840 (GitHub, 2026-11-16): new add-on; other DLLs as latest-780, DLSS 310.9.16 NVIDIA-signed
     { L"Luma", L"Luma-Final Fantasy VII Remake.addon", "5856434465227316c98f7cab68acb11f4df3dd9b3b85426f14b92d77e8379c05", L"GitHub 2026-11-16" },
+    // Luma 3.1 (Nexus 1974, 2026-12-13): the standalone framework, no ReShade or add-on. Third-party DLLs sit under Luma\\Bin
+    // (NVIDIA's are accepted by signature); dxgi.dll is Luma itself.
+    { L"Luma", L"dxgi.dll", "4fd8d9f907b5d3deaec29a93220f4eaae111fd28cd2397419e1b5b33a7a09854", L"Luma 3.1 (Nexus 2026-12-13)" },
+    { L"Luma", L"Luma\\Bin\\FidelityFXFG\\amd_fidelityfx_framegeneration_dx12.dll", "e6843252f58b0341a0d80f6a20bc0d840643ee95bc48c22cac08745344577bb6", L"AMD" },
+    { L"Luma", L"Luma\\Bin\\FidelityFXFG\\amd_fidelityfx_loader_dx12.dll", "e2191d3c0828be45eb8affd4e3ec0378f2293adc345b772a7170edcf3b021ecb", L"AMD" },
+    { L"Luma", L"Luma\\Bin\\FidelityFXSR\\amd_fidelityfx_loader_dx12.dll", "e2191d3c0828be45eb8affd4e3ec0378f2293adc345b772a7170edcf3b021ecb", L"AMD" },
+    { L"Luma", L"Luma\\Bin\\FidelityFXSR\\amd_fidelityfx_upscaler_dx12.dll", "aad4fccccb29084a655f9a4f9f613bd22c8c03fb4a0f8840148cc6543b4ccace", L"AMD" },
+    { L"Luma", L"Luma\\Bin\\XeSS\\libxell.dll", "d2030dcd694fda8f2ec7e044b13e6db8f0b56d4ba9113a5efad334e3f3ded8c7", L"Intel" },
+    { L"Luma", L"Luma\\Bin\\XeSS\\libxess.dll", "251659dd84a3e84de67c886a4186e01f3eca49b00641906fe38bb6b807e5d5b7", L"Intel" },
+    { L"Luma", L"Luma\\Bin\\XeSS\\libxess_dx11.dll", "c7cfe86f0c9d94e4fb3696d3cd5035e2bbb6a8b1b0572f8b7395a4cdfd0c625e", L"Intel" },
+    { L"Luma", L"Luma\\Bin\\XeSS\\libxess_fg.dll", "ec5e0c65e075570c6ede72618bb666d0be0c2e10b2ea9762c0fe8cb8e375ab27", L"Intel" },
+    { L"Luma", L"Luma\\Bin\\DXC\\dxcompiler.dll", "5da37a35d53123274e2e4e7e247148350871df8ae9ecc05778bf2ac2057932be", L"Microsoft" },
+    { L"Luma", L"Luma\\Bin\\DXC\\dxil.dll", "ba2f78f784b39b6e1af3a90ec99ab794953b09f4f617a5db765f800bec22d360", L"Microsoft" },
+    // Luma GitHub latest (2026-12-17): the ReShade + add-on line; other files as latest-840
+    { L"Luma", L"Luma-Final Fantasy VII Remake.addon", "d31652c418872a2d0be938be43ca2e9ddcb1450db79ad3023fd9a33789e4602f", L"GitHub 2026-12-17" },
+    { L"Luma", L"dxgi.dll", "4f98eb917676411d52fb65ea68ddc4f3434822d4e1dc368da3fa54762d3215ba", L"ReShade 6.8.0.1" },
     { L"DLSS5", L"dxgi.dll", "0cee63f9c9f13f3ac909c5b4903f4dbb4b719a7ab3b4f13b0deaf83c814b94f7", L"ReShade 6.8.0.2155" },
     { L"DLSS5", L"renodx-dlss5.addon64", "d5adf82eb44b065f4c590ac91fe824bab07afea0eb9f994bde936710c8593952", L"Nexus 2231" },
     { L"DLSS5", L"dlss5-feed.addon64", "e5a90bebdee0cee92ae59648a2bf2fef68410562aa2bd2a6bdb0b116aebe48f5", L"0.14" },
@@ -2962,6 +2979,7 @@ static int detect_folder(const wstr& dir) {
         }
         if (!all_main) continue;
         if (!wcscmp(id, L"DLSS-NR") && (has(L"nvngx_dlss.dll") || has(L"nvngx_dlssg.dll"))) continue;   // a DLSS SDK
+        if (!wcscmp(id, L"Streamline") && has(L"dxcompiler.dll")) continue;                              // Luma 3.x carries its own Streamline
         return m;
     }
     return -1;
@@ -3293,7 +3311,7 @@ static ModScan scan_mod_now(int m) {
         for (const Known& k : KNOWN)
             if (ieq(k.mod, d.id) && (ieq(k.file, rel) || (flat_mod(d) && ieq(k.file, name))) && h == k.sha) {
                 it.verified = true;
-                if (s.build.empty() && wild_any(d.main, name) && (!ieq(name, L"dxgi.dll") || ieq(d.id, L"OptiScaler"))) s.build = k.what;
+                if (s.build.empty() && wild_any(d.main, name) && (!ieq(name, L"dxgi.dll") || ieq(d.id, L"OptiScaler") || !wcsncmp(k.what, L"Luma", 4))) s.build = k.what;
             }
         if (!it.verified && (wild(L"nvngx_*.dll", name.c_str()) || wild(L"sl.*.dll", name.c_str())) && signed_by(it.src, L"NVIDIA Corporation") == 1)
             it.verified = true;
@@ -3442,6 +3460,19 @@ static bool optiscaler_merge(const wstr& gen, const wstr& game) {
     return t == was || write_file(game, t);
 }
 static bool active_in(int m, int stack) { return (MODS[m].modes & STACK_MASK[stack]) && MODS[m].kind == K_FILES; }
+// Luma 3.x (Nexus) is a standalone framework: its dxgi.dll is Luma itself (no ReShade, no add-on) and its files sit under
+// Luma\Bin. The GitHub line is ReShade's dxgi.dll plus an add-on.
+static bool luma_standalone(const ModScan& s) {
+    for (const ModItem& it : s.items) if (!_wcsnicmp(it.dest.c_str(), L"G\\Luma\\Bin\\", 11)) return true;
+    return false;
+}
+// "Luma renderer: DX12" is on and Luma 3.x is the Luma in use: the DX11 mode then starts the game in DX12.
+static bool luma_dx12() {
+    int o = opt_index(L"LumaDx12"), lm = mod_index(L"Luma");
+    if (g_stack != ST_DX11 || o < 0 || g_sel[o] != 1 || lm < 0 || !mod_on(lm)) return false;
+    ModScan s = scan_mod(lm);
+    return s.state == SC_READY && luma_standalone(s);
+}
 // A mod's files go into the game only when each one is audited, NVIDIA-signed or trusted by the user (Install asks).
 // A download that changed since then is "held": its wants are marked, Apply asks again, and until the user says yes
 // sync_mods leaves what is installed as it is. The mod still counts for everything else (ReShade route, add-ons).
@@ -3465,11 +3496,14 @@ static std::vector<Want> wanted(int stack, bool vanilla, wstr& notes, std::vecto
     int opti = mod_index(L"OptiScaler");
     bool use[MOD_COUNT] = {};
     for (int m = 0; m < MOD_COUNT; ++m) use[m] = mod_on(m) && active_in(m, stack) && sc[m].state == SC_READY;
+    bool luma3 = use[luma] && luma_standalone(sc[luma]);
+    if (luma3 && use[opti]) { use[opti] = false; notes += L" OptiScaler is not used with Luma 3.x yet (both are dxgi.dll), so it stays out."; }
+    if (luma3 && use[dlss5]) { use[dlss5] = false; notes += L" The DLSS 5 add-on needs the ReShade line of Luma, so it stays out with Luma 3.x."; }
     if (use[dlss5] && !use[luma]) { use[dlss5] = false; notes += L" The DLSS 5 add-on needs Luma, so it stays out."; }
     if (use[dlss5] && use[opti]) { use[dlss5] = false; notes += L" OptiScaler gives DLSS 5, so the RenoDX DLSS 5 add-on stays out."; }
     int apso = mod_index(L"AsyncPSO"), async = mod_index(L"Async");
     if (use[apso] && use[async]) { use[async] = false; notes += L" ReShade Async PSO is on, so Async Shader Compile stays out."; }
-    bool reshade_needed = use[luma] || use[dlss5] || use[reno] || use[apso];   // Async PSO is itself a ReShade
+    bool reshade_needed = (use[luma] && !luma3) || use[dlss5] || use[reno] || use[apso];   // Async PSO is itself a ReShade
     // With OptiScaler, its dxgi.dll is the proxy and it loads ReShade as ReShade64.dll ([Plugins] LoadReShade).
     wstr reshade_dest = use[opti] ? L"G\\ReShade64.dll" : L"G\\dxgi.dll";
     for (int m = 0; m < MOD_COUNT; ++m) {
@@ -3477,7 +3511,7 @@ static std::vector<Want> wanted(int stack, bool vanilla, wstr& notes, std::vecto
         for (const ModItem& it : sc[m].items) {
             wstr name = file_part(it.dest);
             if (matches(name, RESHADE_PROFILE)) continue;                     // ReShade's own settings: see sync_profile
-            if (ieq(it.dest, L"G\\dxgi.dll") && m != opti) continue;         // ReShade: picked below
+            if (ieq(it.dest, L"G\\dxgi.dll") && m != opti && !(m == luma && luma3)) continue;   // ReShade: picked below
             if (m == opti && ieq(it.dest, L"G\\OptiScaler.ini")) {           // Materia's settings on top of the pack's
                 int po = opt_index(L"DLSSPreset");
                 wstr gen = optiscaler_ini(it.src, reshade_needed, po >= 0 && applies(po, STACK_MASK[stack]) ? dlss_preset() : 0);
@@ -3490,6 +3524,9 @@ static std::vector<Want> wanted(int stack, bool vanilla, wstr& notes, std::vecto
     if (use[opti])                                                            // OptiScaler loads DLSS 5 from its folder too
         for (size_t i = 0; i < w.size(); ++i)
             if (ieq(w[i].dest, L"G\\nvngx_dlssnr.dll")) { Want x = w[i]; put(L"G\\OptiScaler\\nvngx_dlssnr.dll", x.src, x.mod); break; }
+    if (luma3 && mod_on(rs) && sc[rs].state == SC_READY) {                    // Luma 3.x loads a ReShade64.dll beside it
+        for (const ModItem& it : sc[rs].items) if (ieq(it.dest, L"G\\dxgi.dll")) { put(L"G\\ReShade64.dll", it.src, rs); break; }
+    }
     if (reshade_needed) {                                                     // one ReShade for every add-on
         int from = -1;
         if (use[apso]) from = apso;                                          // the anti-stutter ReShade wins
@@ -3683,9 +3720,10 @@ static bool sync_mods(int stack, bool vanilla, bool undo_all, wstr& err, wstr& n
         }
     // 3. ReShade settings follow the mode.
     bool reshade = false, dlss5 = false;
-    int d5 = mod_index(L"DLSS5");
+    int d5 = mod_index(L"DLSS5"), lm = mod_index(L"Luma");
+    bool luma3 = lm >= 0 && luma_standalone(sc[lm]);
     for (const Want& x : w) {
-        if ((ieq(x.dest, L"G\\dxgi.dll") && x.mod != op) || ieq(x.dest, L"G\\ReShade64.dll")) reshade = true;
+        if ((ieq(x.dest, L"G\\dxgi.dll") && x.mod != op && !(x.mod == lm && luma3)) || ieq(x.dest, L"G\\ReShade64.dll")) reshade = true;
         if (x.mod == d5) dlss5 = true;
     }
     if (kept_reshade) reshade = true;
@@ -3729,6 +3767,12 @@ static bool mod_ready(int m) { return m >= 0 && scan_mod(m).state == SC_READY; }
 static void luma_settings(wstr& notes) {
     State st = read_state();
     if (!mod_on(mod_index(L"Luma"))) return;
+    if (luma_standalone(scan_mod(mod_index(L"Luma")))) {                 // 3.x: Luma.toml and its own menu, no ReShade.ini
+        int vo3 = opt_index(L"Vignette");
+        if (dlss_preset() != 0 || (vo3 >= 0 && g_sel[vo3] == 1))
+            notes += L" Luma 3.x keeps its own settings (DLSS model, vignette): use its menu in the game.";
+        return;
+    }
     wstr ini = ieq(st.profile, STACKS[ST_DX11].id) ? g_game + L"ReShade.ini" : state_dir() + L"reshade\\DX11\\ReShade.ini";
     if (!ieq(st.profile, STACKS[ST_DX11].id) && !is_file(ini)) return;
     str d;
@@ -3754,6 +3798,9 @@ static void mode_notes(wstr& notes) {
     int luma = mod_index(L"Luma"), async = mod_index(L"Async"), reno = mod_index(L"RenoDX"), d5 = mod_index(L"DLSS5");
     if (g_stack == ST_DX11 && !mod_installed(luma, st))
         notes += L" DX11 + Luma needs Luma: unzip it into Mods\\Luma, then Install (Mods).";
+    { int o = opt_index(L"LumaDx12");
+      if (g_stack == ST_DX11 && o >= 0 && g_sel[o] == 1)
+          notes += luma_dx12() ? L" Luma runs on DX12 (experimental)." : L" Luma on DX12 needs Luma 3.x (Nexus 1974): the game stays on DX11."; }
     if (g_stack == ST_DX12 && !mod_installed(async, st) && !mod_installed(mod_index(L"AsyncPSO"), st) && !scs_recorder())
         notes += L" Async Shader Compile isn't installed: unzip it into Mods\\Async, then Install (Mods).";
     if (g_stack == ST_DX11 && mod_installed(d5, st) && !is_file(g_game + L"nvngx_dlssnr.dll"))
