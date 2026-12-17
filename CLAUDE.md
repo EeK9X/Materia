@@ -47,3 +47,4 @@ EeK's app rules come from dev-rules (EeK9X/dev-rules, APP_RULES.md). Where this 
 - C++ (MinGW-w64), Win32 UI in `src/configurator/ff7r_configurator.cpp`; version is `APP_VERSION` there.
 - Checks: `bash tools/lint.sh`, then `GAME_EXE=stub bash src/build.sh out test` (needs wine64, Xvfb, ImageMagick; run Wine under `env -i` with PATH, HOME, XDG_RUNTIME_DIR, WINEPREFIX, WINEDEBUG). `UI_SHOTS=<dir>` keeps screenshots.
 - Text size slider: 5 stops (70/85/100/125/150), a dot on the track at each stop; a saved 175 or 200 loads as 150.
+- Branch rule (2026-12-17): `main` requires the `gate` check, so every change, docs included, goes through a pull request; Claude merges a docs-only one once `gate` passes. Never make `gate` conditional or require any other job.
