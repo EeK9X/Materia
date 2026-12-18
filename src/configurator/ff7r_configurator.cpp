@@ -1794,7 +1794,8 @@ static bool apply_all(wstr& summary) {
     mode_notes(notes);
     if (!write_loader_ini(err)) { summary = err; return false; }
     if (!write_cvar_file(L"ff7_cvars_dx11.txt", M_DX11, L"the DX11 + Luma mode", err, notes)) { summary = err; return false; }
-    if (!write_cvar_file(L"ff7_cvars_dx12.txt", luma_dx12() ? M_DX11 : M_DX12, luma_dx12() ? L"Luma on DX12 (experimental)" : L"the DX12 modes", err, notes)) { summary = err; return false; }
+    bool ld = luma_dx12();                                               // Luma 3.x on DX12: the DX12 file carries the DX11 + Luma settings
+    if (!write_cvar_file(L"ff7_cvars_dx12.txt", ld ? M_DX11 : M_DX12, ld ? L"Luma on DX12 (experimental)" : L"the DX12 modes", err, notes)) { summary = err; return false; }
     if (!write_cvar_file(L"ff7_cvars.txt", M_OFF, L"the game-default mode", err, notes)) { summary = err; return false; }
     ensure_user_file();
     if (!write_engine_ini(err, notes)) { summary = err; return false; }
@@ -3311,7 +3312,9 @@ static ModScan scan_mod_now(int m) {
         for (const Known& k : KNOWN)
             if (ieq(k.mod, d.id) && (ieq(k.file, rel) || (flat_mod(d) && ieq(k.file, name))) && h == k.sha) {
                 it.verified = true;
-                if (s.build.empty() && wild_any(d.main, name) && (!ieq(name, L"dxgi.dll") || ieq(d.id, L"OptiScaler") || !wcsncmp(k.what, L"Luma", 4))) s.build = k.what;
+                bool is_main = false;                                          // main = "a|b;c": every ';' part, either '|' side
+                for (const wstr& need : split(d.main, L';')) for (const wstr& alt : split(need.c_str(), L'|')) if (wild(alt.c_str(), name.c_str())) is_main = true;
+                if (s.build.empty() && is_main && (!ieq(name, L"dxgi.dll") || ieq(d.id, L"OptiScaler") || !wcsncmp(k.what, L"Luma", 4))) s.build = k.what;
             }
         if (!it.verified && (wild(L"nvngx_*.dll", name.c_str()) || wild(L"sl.*.dll", name.c_str())) && signed_by(it.src, L"NVIDIA Corporation") == 1)
             it.verified = true;
@@ -3466,12 +3469,14 @@ static bool luma_standalone(const ModScan& s) {
     for (const ModItem& it : s.items) if (!_wcsnicmp(it.dest.c_str(), L"G\\Luma\\Bin\\", 11)) return true;
     return false;
 }
-// "Luma renderer: DX12" is on and Luma 3.x is the Luma in use: the DX11 mode then starts the game in DX12.
+// "Luma renderer: DX12" is on and Luma 3.x is installed (read from Materia's list of installed files, no folder scan):
+// the DX11 mode then starts the game in DX12.
 static bool luma_dx12() {
     int o = opt_index(L"LumaDx12"), lm = mod_index(L"Luma");
     if (g_stack != ST_DX11 || o < 0 || g_sel[o] != 1 || lm < 0 || !mod_on(lm)) return false;
-    ModScan s = scan_mod(lm);
-    return s.state == SC_READY && luma_standalone(s);
+    State st = read_state();
+    int d = find_owned(st, L"G\\dxgi.dll");
+    return d >= 0 && ieq(st.files[d].mod, MODS[lm].id) && is_dir(g_game + L"Luma\\Bin\\");
 }
 // A mod's files go into the game only when each one is audited, NVIDIA-signed or trusted by the user (Install asks).
 // A download that changed since then is "held": its wants are marked, Apply asks again, and until the user says yes
