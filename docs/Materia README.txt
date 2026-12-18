@@ -39,7 +39,8 @@ on first start or with Mods, DLSS folder. DLSS updates then come from there.
   ReShade Async PSO   RenoDX Discord (Ritsu), dxgi.dll; instead of Async Shader     Mods\AsyncPSO
   RenoDX              github.com/clshortfuse/renodx/wiki/Mods, FF7 Remake snapshot  Mods\RenoDX
                       (HDR only; DLAA, FG and DLSS 5 build: RenoDX Discord)
-  Luma                github.com/Filoppi/Luma-Framework/releases, FF7 Remake zip     Mods\Luma
+  Luma                github.com/Filoppi/Luma-Framework/releases, FF7 Remake zip    Mods\Luma
+                      (or the 3.x file on nexusmods.com/finalfantasy7remake/mods/1974)
   OptiScaler          github.com/wilsjo2/OptiScaler-DLSSNR-PreSR-Multipass/releases  Mods\OptiScaler
                       (OptiScaler-NR-<version>.zip; its nvfp4 folder is optional)
   DLSS-NR (DLSS 5)    github.com/RankFTW/rhi-repo/releases, newest dlssnr release   Mods\DLSS-NR
@@ -53,7 +54,11 @@ on first start or with Mods, DLSS folder. DLSS updates then come from there.
 
 Recommended setup (RTX): DX11 + Luma + OptiScaler + DLSS-NR, then SCSKiller (Compile shaders).
   Each mod does one job; shared files are installed once:
-  Luma        Replaces TAA with DLSS (Super Resolution) and adds HDR. Get it from GitHub: the Nexus copy is outdated.
+  Luma        Replaces TAA with DLSS (Super Resolution) and adds HDR. Two lines: GitHub (ReShade + add-on, DX11) and
+              Nexus 1974 3.x (standalone, no ReShade; also DX12, frame generation, a stutter fix, AO choices). With 3.x
+              Materia leaves OptiScaler and the DLSS 5 add-on out (both need dxgi.dll or ReShade) and does not write its
+              settings: use Luma's own menu. Performance > Luma renderer (experimental) starts it on DX12. DX12 Luma has
+              not beaten RenoDX DLAA in speed so far, so DX11 stays the default.
   OptiScaler  DX11 only. Takes Luma's DLSS and adds DLSS 5 and Frame Generation. Insert opens its menu. Materia sets DLSS as
               its upscaler, loads ReShade through it and turns its update check off. Its engine.ini is not used.
   DLSS-NR     The DLSS 5 model, nvngx_dlssnr.dll, used by OptiScaler and the DLSS 5 add-on. RHI releases
