@@ -87,9 +87,12 @@
 #include <cmath>
 #include <cstdint>
 #include <string>
-#include <dxgi.h>
+#include <vector>
+#include <dxgi1_6.h>
+#include <d3d11.h>
 #include "minhook/MinHook.h"
 #include "materia_options.h"
+#include "materia_gui.h"
 // ReShade 6.8 add-on API and its Dear ImGui 1.92.5 function table (in-game Materia window). Vendored, see reshade/.
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wignored-qualifiers"
@@ -786,8 +789,10 @@ struct Config {
     int CacheCCDAffinity;         // 0 off, 1 auto
     int InGameWindow;             // Materia window in the ReShade overlay
     int SafeMode;                 // unlisted game build: no game features at the start after a failed start
+    int OwnMenu;                  // Materia's own in-game menu (experimental, DX11 only)
+    int OwnMenuKey;               // its key (virtual-key code)
 };
-static Config g_cfg = { 1, 1, 1, 1, 1, 0, 1, 1,  3, 20,  0, 1,  1, 1 };
+static Config g_cfg = { 1, 1, 1, 1, 1, 0, 1, 1,  3, 20,  0, 1,  1, 1,  0, VK_END };
 // [FOV]: gameplay field of view (cutscene cameras keep theirs), adjustable in game
 struct FovConfig {
     int   Enabled, Hotkeys;
@@ -860,7 +865,8 @@ static int parse_key(const wchar_t* v, int def) {
     if (_wcsnicmp(v, L"Num", 3) == 0 && v[3] >= L'0' && v[3] <= L'9' && !v[4]) return VK_NUMPAD0 + (v[3] - L'0');
     static const struct { const wchar_t* n; int vk; } named[] = {
         { L"NumPlus", VK_ADD }, { L"NumMinus", VK_SUBTRACT }, { L"PageUp", VK_PRIOR }, { L"PageDown", VK_NEXT },
-        { L"Insert", VK_INSERT }, { L"Delete", VK_DELETE }, { L"Home", VK_HOME }, { L"End", VK_END } };
+        { L"Insert", VK_INSERT }, { L"Delete", VK_DELETE }, { L"Home", VK_HOME }, { L"End", VK_END },
+        { L"Pause", VK_PAUSE }, { L"ScrollLock", VK_SCROLL } };
     for (const auto& k : named) if (_wcsicmp(v, k.n) == 0) return k.vk;
     if (v[0] == L'0' && (v[1] == L'x' || v[1] == L'X')) { long n = wcstol(v, nullptr, 16); if (n > 0 && n < 256) return (int)n; }
     return def;
@@ -913,6 +919,7 @@ static void load_config() {
     g_cfg.CVarPayload         = ini_int(F, L"CVarPayload",         g_cfg.CVarPayload);
     g_cfg.ExitGuard           = ini_int(F, L"ExitGuard",           g_cfg.ExitGuard);
     g_cfg.InGameWindow        = ini_int(F, L"InGameWindow",        g_cfg.InGameWindow);
+    g_cfg.OwnMenu             = ini_int(F, L"OwnMenu",             g_cfg.OwnMenu) != 0;
     g_cfg.ExitGuardSeconds    = ini_int(L"Advanced", L"ExitGuardSeconds", g_cfg.ExitGuardSeconds);
     g_cfg.ReassertSeconds     = ini_int(L"Advanced", L"ReassertSeconds",  g_cfg.ReassertSeconds);
     g_cfg.SafeMode            = ini_int(L"Advanced", L"SafeMode",  g_cfg.SafeMode) != 0;
@@ -941,6 +948,7 @@ static void load_config() {
     if (!(g_fov.Value <= FOV_MAX)) g_fov.Value = FOV_MAX;
     if (!(g_fov.Step >= 0.5f && g_fov.Step <= 20.0f)) g_fov.Step = 5.0f;
     if (!(g_fov.GameFOV >= 20.0f && g_fov.GameFOV <= 120.0f)) g_fov.GameFOV = g_prof->game_fov;
+    ini_str(F, L"OwnMenuKey", L"", v, 32);     g_cfg.OwnMenuKey = parse_key(v, VK_END);
     ini_str(L"FOV", L"KeyDown", L"", v, 32);   g_fov.KeyDown   = parse_key(v, VK_F7);
     ini_str(L"FOV", L"KeyUp", L"", v, 32);     g_fov.KeyUp     = parse_key(v, VK_F8);
     ini_str(L"FOV", L"KeyToggle", L"", v, 32); g_fov.KeyToggle = parse_key(v, VK_F9);
@@ -1770,6 +1778,7 @@ static DWORD WINAPI cvar_worker(LPVOID) {
 }
 
 #include "materia_window.inc"
+#include "materia_overlay.inc"
 
 // --- exit guard ---
 struct FindCtx { DWORD pid; HWND hwnd; };
@@ -2159,11 +2168,17 @@ BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved) {
         HANDLE k = CreateThread(nullptr, 0, fov_keys, nullptr, 0, nullptr);
         if (k) CloseHandle(k);
     }
+    const bool own = g_cfg.OwnMenu && g_stack == STACK_DX11;
+    if (g_cfg.OwnMenu && !own) logln("menu: OwnMenu=1 but the graphics mode is not DX11; no menu of its own");
     if (safe) {}
-    else if (g_cfg.InGameWindow) {
+    else if (g_cfg.InGameWindow || own) {
         HANDLE w = CreateThread(nullptr, 0, win_thread, nullptr, 0, nullptr);
         if (w) CloseHandle(w);
     } else logln("window: InGameWindow=0, no Materia window");
+    if (!safe && own) {
+        HANDLE m = CreateThread(nullptr, 0, ovl_thread, nullptr, 0, nullptr);
+        if (m) CloseHandle(m);
+    }
     if (g_guard.phase == PH_STARTING) {
         HANDLE c = CreateThread(nullptr, 0, guard_confirm, nullptr, 0, nullptr);
         if (c) CloseHandle(c);
@@ -2528,9 +2543,246 @@ static void synthetic_tests() {
     g_cfg.ExclusiveFullscreen = 0;
 }
 
+// ---- Materia's own menu: rules, Dear ImGui, and (under Wine on Xvfb, --overlay) the real swap chain path ----
+static const mgui::Content* ovl_test_content(int which) {      // one page per frame: every page's widgets draw
+    static int cur = 0;
+    cur = which;
+    static const mgui::Content c = { 1, [](int) { return "Test"; }, win_draw_header, [](int) { win_draw_page(WIN_PAGES[cur]); }, win_draw_footer };
+    return &c;
+}
+static void ovl_logic_tests() {
+    OvlState s = { false, false };
+    OvlInput none = { false, false, false, false }, key = { true, false, false, false };
+    CHECK(!ovl_step(s, none) && !s.open, "menu: closed until the key");
+    CHECK(ovl_step(s, key) && s.open, "menu: the key opens it");
+    CHECK(ovl_step(s, none) && s.open, "menu: stays open");
+    CHECK(!ovl_step(s, key) && !s.open, "menu: the key closes it");
+    ovl_step(s, key);
+    OvlInput rs = { false, false, true, false };
+    CHECK(!ovl_step(s, rs) && !s.open, "menu: ReShade's overlay closes it");
+    OvlInput rskey = { true, false, true, false };
+    CHECK(!ovl_step(s, rskey) && !s.open, "menu: the key does nothing while ReShade's overlay is open");
+    CHECK(ovl_step(s, key) && s.open, "menu: opens again once ReShade's overlay is gone");
+    OvlInput ins_no_luma = { false, true, false, false }, ins_luma = { false, true, false, true };
+    CHECK(ovl_step(s, ins_no_luma) && s.open && !s.luma_open, "menu: Insert means nothing without Luma");
+    CHECK(!ovl_step(s, ins_luma) && !s.open && s.luma_open, "menu: Luma's key (Insert) closes it");
+    CHECK(!ovl_step(s, key) && !s.open, "menu: the key does nothing while Luma's overlay is open");
+    CHECK(!ovl_step(s, ins_luma) && !s.luma_open && !s.open, "menu: Insert again hands the screen back");
+    CHECK(ovl_step(s, key) && s.open, "menu: and the key opens it");
+    CHECK(ovl_swallow(WM_MOUSEMOVE) && ovl_swallow(WM_LBUTTONDOWN) && ovl_swallow(WM_MOUSEWHEEL) && ovl_swallow(WM_XBUTTONDOWN) &&
+          ovl_swallow(WM_KEYDOWN) && ovl_swallow(WM_CHAR) && ovl_swallow(WM_INPUT) && ovl_swallow(WM_SETCURSOR),
+          "menu: mouse, key presses and raw input are kept from the game");
+    CHECK(!ovl_swallow(WM_KEYUP) && !ovl_swallow(WM_SYSKEYDOWN) && !ovl_swallow(WM_SYSKEYUP),
+          "menu: key releases and Alt combinations (Alt+F4) still reach the game");
+    CHECK(ovl_menu_wants(WM_KEYUP) && ovl_menu_wants(WM_MOUSEMOVE) && ovl_menu_wants(WM_CHAR) && !ovl_menu_wants(WM_PAINT),
+          "menu: the menu hears keys (also releases) and the mouse");
+    CHECK(!ovl_swallow(WM_PAINT) && !ovl_swallow(WM_SIZE) && !ovl_swallow(WM_ACTIVATE) && !ovl_swallow(WM_CLOSE) && !ovl_swallow(WM_DESTROY) && !ovl_swallow(WM_KILLFOCUS),
+          "menu: window messages still reach the game");
+    CHECK(ovl_pick_mode(DXGI_FORMAT_R8G8B8A8_UNORM, true) == mgui::CM_SDR && ovl_pick_mode(DXGI_FORMAT_R16G16B16A16_FLOAT, false) == mgui::CM_SCRGB &&
+          ovl_pick_mode(DXGI_FORMAT_R10G10B10A2_UNORM, true) == mgui::CM_HDR10 && ovl_pick_mode(DXGI_FORMAT_R10G10B10A2_UNORM, false) == mgui::CM_SDR,
+          "menu: color mode follows the swap chain format and the output's HDR state");
+    CHECK(ovl_view_format(DXGI_FORMAT_R8G8B8A8_UNORM_SRGB) == DXGI_FORMAT_R8G8B8A8_UNORM && ovl_view_format(DXGI_FORMAT_R10G10B10A2_TYPELESS) == DXGI_FORMAT_R10G10B10A2_UNORM &&
+          ovl_view_format(DXGI_FORMAT_R16G16B16A16_FLOAT) == DXGI_FORMAT_R16G16B16A16_FLOAT, "menu: back buffer view formats carry no extra sRGB");
+    CHECK(fabsf(ovl_text_px(100, 1080) - 14.0f) < 0.01f && fabsf(ovl_text_px(150, 1080) - 21.0f) < 0.01f && ovl_text_px(70, 1080) == 10.0f &&
+          fabsf(ovl_text_px(100, 2160) - 28.0f) < 0.01f && ovl_text_px(100, 720) == 14.0f && ovl_text_px(5, 1080) == 10.0f && ovl_text_px(200, 1080) == 21.0f,
+          "menu: text is 14 px at 100%%, follows the slider (70 to 150%%, 10 px floor) and the window height (never smaller for a small window)");
+    CHECK(fabsf(mgui::srgb_to_linear(0.5f) - 0.21404f) < 0.001f && mgui::srgb_to_linear(0) == 0 && fabsf(mgui::srgb_to_linear(1) - 1) < 0.0001f,
+          "menu: sRGB to linear");
+    CHECK(fabsf(mgui::pq_encode(203.0f) - 0.5807f) < 0.002f && mgui::pq_encode(0) < 0.00001f && fabsf(mgui::pq_encode(10000.0f) - 1.0f) < 0.0001f,
+          "menu: PQ encode (203 nits = %.4f)", (double)mgui::pq_encode(203.0f));
+    // config: off by default, key End
+    del_file(L"ff7r_loader.ini");
+    load_config();
+    CHECK(g_cfg.OwnMenu == 0 && g_cfg.OwnMenuKey == VK_END, "menu: off by default, key End");
+    write_str(L"ff7r_loader.ini", "[Features]\r\nOwnMenu=1\r\nOwnMenuKey=Delete\r\n");
+    load_config();
+    CHECK(g_cfg.OwnMenu == 1 && g_cfg.OwnMenuKey == VK_DELETE, "menu: OwnMenu=1 and its key read from the ini");
+    write_str(L"ff7r_loader.ini", "[Features]\r\nOwnMenu=1\r\nOwnMenuKey=Nonsense\r\n");
+    load_config();
+    CHECK(g_cfg.OwnMenuKey == VK_END, "menu: an unknown key name falls back to End");
+    del_file(L"ff7r_loader.ini");
+    load_config();
+}
+// Dear ImGui without a renderer: every page draws through the function table, and the table has every function the draw code calls.
+static void ovl_imgui_tests() {
+    CHECK(mgui::init_headless(14.0f), "menu: Dear ImGui context starts");
+    const imgui_function_table* t = (const imgui_function_table*)mgui::function_table();
+    CHECK(t && t->GetVersion && !strcmp(t->GetVersion(), "1.92.5"), "menu: Dear ImGui is 1.92.5 (the ReShade table's version)");
+    const imgui_function_table*& inst = imgui_function_table_instance();
+    const imgui_function_table* saved = inst;
+    inst = t;
+    g_win_mask = M_DX11;
+    win_load();
+    int verts[WIN_PAGE_COUNT];
+    bool all = true;
+    for (int p = 0; p < WIN_PAGE_COUNT; ++p) { verts[p] = mgui::frame_headless(1280, 720, *ovl_test_content(p)); all = all && verts[p] > 400; }
+    CHECK(all, "menu: all four pages draw (vertices %d, %d, %d, %d)", verts[0], verts[1], verts[2], verts[3]);
+    int win = mgui::frame_headless(1280, 720, OVL_CONTENT);
+    CHECK(win > 400, "menu: the window with its tabs draws (%d vertices)", win);
+    inst = saved;
+    mgui::shutdown_headless();
+    CHECK(!mgui::ready(), "menu: Dear ImGui context ends");
+}
+
+// ---- graphics (Wine on Xvfb) ----
+static bool half_to_float(WORD h, float& f) {
+    int e = (h >> 10) & 31, m = h & 1023; float v;
+    if (e == 0) v = m / 1024.0f / 16384.0f; else if (e == 31) return false; else v = (1.0f + m / 1024.0f) * powf(2.0f, (float)(e - 15));
+    f = (h & 0x8000) ? -v : v; return true;
+}
+struct Shot { UINT w, h; DXGI_FORMAT f; std::vector<BYTE> px; };
+static bool shot_read(ID3D11Device* dev, ID3D11DeviceContext* ctx, ID3D11Texture2D* tex, Shot& out) {
+    D3D11_TEXTURE2D_DESC d; tex->GetDesc(&d);
+    d.Usage = D3D11_USAGE_STAGING; d.BindFlags = 0; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ; d.MiscFlags = 0;
+    ID3D11Texture2D* st = nullptr;
+    if (FAILED(dev->CreateTexture2D(&d, nullptr, &st))) return false;
+    ctx->CopyResource(st, tex);
+    D3D11_MAPPED_SUBRESOURCE mp;
+    bool ok = SUCCEEDED(ctx->Map(st, 0, D3D11_MAP_READ, 0, &mp));
+    if (ok) {
+        UINT bpp = d.Format == DXGI_FORMAT_R16G16B16A16_FLOAT ? 8 : 4;
+        out.w = d.Width; out.h = d.Height; out.f = d.Format; out.px.assign((size_t)d.Width * d.Height * bpp, 0);
+        for (UINT y = 0; y < d.Height; ++y) memcpy(&out.px[(size_t)y * d.Width * bpp], (BYTE*)mp.pData + (size_t)y * mp.RowPitch, (size_t)d.Width * bpp);
+        ctx->Unmap(st, 0);
+    }
+    st->Release();
+    return ok;
+}
+static void shot_rgb(const Shot& s, UINT x, UINT y, float rgb[3]) {      // what the pixel holds, as a 0..1 number per channel (PQ code, linear, or sRGB)
+    size_t i = ((size_t)y * s.w + x);
+    if (s.f == DXGI_FORMAT_R16G16B16A16_FLOAT) { for (int k = 0; k < 3; ++k) half_to_float(((const WORD*)&s.px[i * 8])[k], rgb[k]); }
+    else if (s.f == DXGI_FORMAT_R10G10B10A2_UNORM) { DWORD v = ((const DWORD*)&s.px[i * 4])[0]; rgb[0] = (v & 1023) / 1023.0f; rgb[1] = ((v >> 10) & 1023) / 1023.0f; rgb[2] = ((v >> 20) & 1023) / 1023.0f; }
+    else { for (int k = 0; k < 3; ++k) rgb[k] = s.px[i * 4 + k] / 255.0f; }
+}
+static void shot_save(const Shot& s, const wchar_t* name) {            // 8-bit shots only: a PPM that the test script turns into a PNG
+    if (s.f != DXGI_FORMAT_R8G8B8A8_UNORM) return;
+    char hdr[64]; int n = _snprintf(hdr, sizeof(hdr), "P6\n%u %u\n255\n", s.w, s.h);
+    std::string o(hdr, n);
+    for (size_t i = 0; i < (size_t)s.w * s.h; ++i) o.append((const char*)&s.px[i * 4], 3);
+    write_file(name, o.data(), o.size());
+}
+static volatile LONG g_test_keys = 0, g_test_mice = 0, g_test_other = 0;
+static LRESULT CALLBACK test_wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == WM_KEYDOWN) InterlockedIncrement(&g_test_keys);
+    else if (m == WM_MOUSEMOVE) InterlockedIncrement(&g_test_mice);
+    else if (m == WM_USER + 1) InterlockedIncrement(&g_test_other);
+    return DefWindowProcW(h, m, w, l);
+}
+static void ovl_graphics_tests() {
+    HMODULE d3d = LoadLibraryA("d3d11.dll");
+    typedef HRESULT (WINAPI *CreateDevFn)(IDXGIAdapter*, D3D_DRIVER_TYPE, HMODULE, UINT, const D3D_FEATURE_LEVEL*, UINT, UINT, ID3D11Device**, D3D_FEATURE_LEVEL*, ID3D11DeviceContext**);
+    typedef HRESULT (WINAPI *CreateDevSwapFn)(IDXGIAdapter*, D3D_DRIVER_TYPE, HMODULE, UINT, const D3D_FEATURE_LEVEL*, UINT, UINT, const DXGI_SWAP_CHAIN_DESC*, IDXGISwapChain**, ID3D11Device**, D3D_FEATURE_LEVEL*, ID3D11DeviceContext**);
+    CreateDevFn cd = d3d ? (CreateDevFn)(void*)GetProcAddress(d3d, "D3D11CreateDevice") : nullptr;
+    CreateDevSwapFn cds = d3d ? (CreateDevSwapFn)(void*)GetProcAddress(d3d, "D3D11CreateDeviceAndSwapChain") : nullptr;
+    ID3D11Device* dev = nullptr; ID3D11DeviceContext* ctx = nullptr; D3D_FEATURE_LEVEL fl;
+    if (!cd || FAILED(cd(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &dev, &fl, &ctx)) || !dev) {
+        logln("NOT RUN: menu drawing tests (no Direct3D 11 device here)"); return;
+    }
+    WNDCLASSW wc = {}; wc.lpfnWndProc = test_wndproc; wc.hInstance = GetModuleHandleW(nullptr); wc.lpszClassName = L"MateriaMenuTest";
+    RegisterClassW(&wc);
+    HWND wnd = CreateWindowW(L"MateriaMenuTest", L"t", WS_POPUP | WS_VISIBLE, 0, 0, 1280, 720, nullptr, nullptr, wc.hInstance, nullptr);
+    CHECK(wnd != nullptr, "menu: test window");
+    g_win_mask = M_DX11;
+    win_load();
+    const imgui_function_table*& inst = imgui_function_table_instance();
+    const imgui_function_table* saved = inst;
+    inst = (const imgui_function_table*)mgui::function_table();
+    CHECK(mgui::init(wnd, dev, ctx), "menu: Dear ImGui starts on a Direct3D 11 device");
+    // The window's background pixel in each output: sRGB, linear FP16 at 203 nits, PQ 10 bit. Palette 30,33,39, window alpha 0.97 over black.
+    const struct { DXGI_FORMAT f; mgui::ColorMode m; const wchar_t* shot; } modes[] = {
+        { DXGI_FORMAT_R8G8B8A8_UNORM, mgui::CM_SDR, L"menu-sdr.ppm" }, { DXGI_FORMAT_R16G16B16A16_FLOAT, mgui::CM_SCRGB, nullptr },
+        { DXGI_FORMAT_R10G10B10A2_UNORM, mgui::CM_HDR10, nullptr } };
+    for (const auto& md : modes) {
+        D3D11_TEXTURE2D_DESC td = {}; td.Width = 1280; td.Height = 720; td.MipLevels = 1; td.ArraySize = 1; td.Format = md.f; td.SampleDesc.Count = 1;
+        td.Usage = D3D11_USAGE_DEFAULT; td.BindFlags = D3D11_BIND_RENDER_TARGET;
+        ID3D11Texture2D* tex = nullptr; ID3D11RenderTargetView* rtv = nullptr;
+        bool made = SUCCEEDED(dev->CreateTexture2D(&td, nullptr, &tex)) && SUCCEEDED(dev->CreateRenderTargetView(tex, nullptr, &rtv));
+        CHECK(made, "menu: render target (format %d)", (int)md.f);
+        if (!made) { if (tex) tex->Release(); continue; }
+        const float clear[4] = { 0, 0, 0, 1 };
+        ctx->ClearRenderTargetView(rtv, clear);
+        mgui::configure(14.0f, md.m, 203.0f);
+        bool open = true;
+        for (int f = 0; f < 3; ++f) open = mgui::frame(1280, 720, 1280, 720, OVL_CONTENT) && open;   // the tab bar lays out on the second frame
+        mgui::render(rtv);
+        Shot sh;
+        bool read = shot_read(dev, ctx, tex, sh);
+        CHECK(open && read, "menu: frame drawn and read back (format %d)", (int)md.f);
+        if (read) {
+            float v[3]; shot_rgb(sh, 338, 360, v);                 // left padding of the centered window
+            float lin[3]; const float pal[3] = { 30 / 255.0f, 33 / 255.0f, 39 / 255.0f };
+            for (int k = 0; k < 3; ++k) lin[k] = mgui::srgb_to_linear(pal[k]);
+            float want[3];
+            if (md.m == mgui::CM_SDR) for (int k = 0; k < 3; ++k) want[k] = pal[k] * 0.97f;
+            else if (md.m == mgui::CM_SCRGB) for (int k = 0; k < 3; ++k) want[k] = lin[k] * (203.0f / 80.0f) * 0.97f;
+            else {
+                const float b[3] = { 0.627404f * lin[0] + 0.329283f * lin[1] + 0.043313f * lin[2], 0.069097f * lin[0] + 0.919540f * lin[1] + 0.011362f * lin[2],
+                                     0.016391f * lin[0] + 0.088013f * lin[1] + 0.895595f * lin[2] };
+                for (int k = 0; k < 3; ++k) want[k] = mgui::pq_encode(b[k] * 203.0f) * 0.97f;
+            }
+            bool close_ok = true;
+            for (int k = 0; k < 3; ++k) close_ok = close_ok && fabsf(v[k] - want[k]) <= 0.012f + 0.03f * want[k];
+            CHECK(close_ok, "menu: window color in format %d is %.4f %.4f %.4f (want %.4f %.4f %.4f)", (int)md.f, (double)v[0], (double)v[1], (double)v[2], (double)want[0], (double)want[1], (double)want[2]);
+            // the accent (checkbox and slider colors) shows somewhere: the frame is not just a flat panel
+            int lit = 0; float first[3]; shot_rgb(sh, 338, 360, first);
+            for (UINT y = 100; y < 620; y += 4) for (UINT x = 330; x < 950; x += 4) { float c[3]; shot_rgb(sh, x, y, c); if (fabsf(c[0] - first[0]) + fabsf(c[1] - first[1]) + fabsf(c[2] - first[2]) > 0.08f) ++lit; }
+            CHECK(lit > 300, "menu: text and controls are on the window (%d sample points differ from the background)", lit);
+            if (md.shot) shot_save(sh, md.shot);
+        }
+        rtv->Release(); tex->Release();
+    }
+    mgui::shutdown();
+    CHECK(!mgui::ready(), "menu: Dear ImGui stops");
+
+    // The real path: a swap chain made while the factory hooks are in place, the key, ReShade's overlay.
+    g_cfg.OwnMenu = 1;
+    ovl_thread(nullptr);
+    DXGI_SWAP_CHAIN_DESC sd = {};
+    sd.BufferDesc.Width = 1280; sd.BufferDesc.Height = 720; sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM; sd.SampleDesc.Count = 1;
+    sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT; sd.BufferCount = 2; sd.OutputWindow = wnd; sd.Windowed = TRUE; sd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+    IDXGISwapChain* sc = nullptr; ID3D11Device* dev2 = nullptr; ID3D11DeviceContext* ctx2 = nullptr;
+    bool made = cds && SUCCEEDED(cds(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &sd, &sc, &dev2, &fl, &ctx2)) && sc;
+    CHECK(made, "menu: swap chain created");
+    if (made) {
+        CHECK(g_ovl_hooked, "menu: the factory hook caught the game's swap chain and hooked Present");
+        OvlInput none = { false, false, false, false }, key = { true, false, false, false }, rs = { false, false, true, false };
+        g_ovl_script = &none;
+        sc->Present(0, 0);
+        CHECK(!g_ovl.open && g_ovl_frames == 0 && !mgui::ready(), "menu: a Present without the key draws nothing and loads nothing");
+        g_ovl_script = &key;
+        sc->Present(0, 0);
+        g_ovl_script = &none;
+        CHECK(g_ovl.open && g_ovl_open_flag == 1 && g_ovl_frames == 1 && mgui::ready(), "menu: the key opens the menu on a Present and a frame is drawn");
+        sc->Present(0, 0);
+        CHECK(g_ovl_frames == 2, "menu: and again each Present while open");
+        // input: the game's window procedure no longer sees the mouse or keyboard while open, and the cursor stays where the user put it
+        SendMessageW(wnd, WM_KEYDOWN, 'W', 0); SendMessageW(wnd, WM_MOUSEMOVE, 0, MAKELPARAM(10, 10)); SendMessageW(wnd, WM_USER + 1, 0, 0);
+        CHECK(g_test_keys == 0 && g_test_mice == 0 && g_test_other == 1, "menu: while open the game's window gets no keys or mouse, but its other messages");
+        SetCursorPos(100, 100);
+        POINT p0; GetCursorPos(&p0);
+        SetCursorPos(300, 300);
+        POINT p1; GetCursorPos(&p1);
+        CHECK(p1.x == p0.x && p1.y == p0.y, "menu: the game cannot move the cursor while the menu is open");
+        g_ovl_script = &rs;
+        sc->Present(0, 0);
+        g_ovl_script = nullptr;
+        CHECK(!g_ovl.open && g_ovl_open_flag == 0 && g_ovl_frames == 2, "menu: ReShade's overlay closes it and nothing is drawn");
+        SetCursorPos(300, 300);
+        GetCursorPos(&p1);
+        CHECK(p1.x == 300 && p1.y == 300, "menu: closed, the cursor moves as the game asks");
+        SendMessageW(wnd, WM_KEYDOWN, 'W', 0); SendMessageW(wnd, WM_MOUSEMOVE, 0, MAKELPARAM(10, 10));
+        CHECK(g_test_keys == 1 && g_test_mice == 1, "menu: closed, keys and mouse reach the game again");
+        sc->Release(); ctx2->Release(); dev2->Release();
+    }
+    inst = saved;
+    mgui::shutdown();
+    DestroyWindow(wnd);
+    ctx->Release(); dev->Release();
+}
+
 int wmain(int argc, wchar_t** argv) {
     // ff7r_test.exe [game exe]: without the game, the stand-in image and the pure logic only
-    const bool real = argc >= 2;
+    const bool real = argc >= 2 && wcscmp(argv[1], L"--overlay") != 0;
     InitializeCriticalSection(&g_logcs);
     g_self = GetModuleHandleW(nullptr);
     dll_dir(g_dir, MAX_PATH);
@@ -2539,7 +2791,17 @@ int wmain(int argc, wchar_t** argv) {
     g_prof = &PROFILES[0];
     scan_mods();
     load_config();                       // no ini next to the test exe: defaults
+    if (argc >= 2 && !wcscmp(argv[1], L"--overlay")) {         // the drawing tests: run on a display (Xvfb)
+        g_prof = &PROFILES[0];
+        MH_Initialize();
+        ovl_graphics_tests();
+        logln("OVERLAY TEST RESULT: %d failure(s)", g_fail);
+        printf("%d failure(s)\n", g_fail);
+        return g_fail ? 1 : 0;
+    }
     synthetic_tests();
+    ovl_logic_tests();
+    ovl_imgui_tests();
     if (!real) logln("NOT RUN: the checks against the game's own code (no game exe given)");
     else {
     HMODULE m = LoadLibraryExW(argv[1], nullptr, DONT_RESOLVE_DLL_REFERENCES);

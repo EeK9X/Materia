@@ -8,7 +8,7 @@ replaces FFVIIHook.
 - **Mods, done safely:** you download each mod from its own page, and Materia checks it, installs it and removes it
   again, restoring every file it replaced. It bundles no mods.
 - **FF7R Loader** (`version.dll`, installed into the game as `xinput1_3.dll`): developer console, loose files,
-  ini priority, exclusive fullscreen, FOV and an in-game settings window (ReShade overlay). Every game address is
+  ini priority, exclusive fullscreen, FOV and an in-game settings window (ReShade overlay, or Materia's own menu, experimental). Every game address is
   found by signature and cross-checked, so after a game update a feature it can't match safely stays off instead
   of crashing the game.
 - **Undo everything:** Restore vanilla takes every Materia file out of the game, and Uninstall removes Materia
@@ -63,7 +63,7 @@ Copyright (c) 2026 EeK9X. Materia and FF7R Loader are free software under the
 
 Includes [MinHook](https://github.com/TsudaKageyu/minhook) (BSD 2-Clause), the
 [ReShade](https://github.com/crosire/reshade) add-on API headers (BSD 3-Clause) and
-[Dear ImGui](https://github.com/ocornut/imgui) headers (MIT). Their license files are in `src/`.
+[Dear ImGui](https://github.com/ocornut/imgui) (MIT). Their license files are in `src/` and `third_party/`.
 
 FINAL FANTASY VII REMAKE is a trademark of Square Enix. This project isn't affiliated with Square Enix or with the
 authors of the mods it manages.

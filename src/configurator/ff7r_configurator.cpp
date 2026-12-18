@@ -72,7 +72,7 @@
 #include <cstdlib>
 
 #ifndef APP_VERSION                                // one place for the version (tests build a newer one with -D)
-#define APP_VERSION L"4.15.3"
+#define APP_VERSION L"4.17.0"
 #endif
 #define APP_TITLE   L"Materia " APP_VERSION
 #define APP_REPO    L"EeK9X/Materia"                   // updates (the builds branch) and About's links
@@ -4500,7 +4500,7 @@ static void build_about_page() {
             SS_LEFT | SS_CENTERIMAGE | SS_ENDELLIPSIS);
     deco(pg, DECO_CARD, 492, 168, 444, 168, L"Credits");
     static const wchar_t* const credits[] = { L"MinHook: BSD 2-Clause, Tsuda Kageyu", L"ReShade add-on headers: BSD 3-Clause, Patrick Mours",
-                                              L"Dear ImGui headers: MIT, Omar Cornut", L"Mods belong to their authors. Materia bundles none." };
+                                              L"Dear ImGui: MIT, Omar Cornut", L"Mods belong to their authors. Materia bundles none." };
     for (int i = 0; i < 4; ++i) mk_text(pg, credits[i], 508, 208 + i * 32, 412, 28, TONE_DIM, nullptr, SS_LEFT | SS_CENTERIMAGE | SS_ENDELLIPSIS);
     g_ah = H_FIX; g_av = V_FIX;
 }

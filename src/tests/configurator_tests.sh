@@ -873,5 +873,14 @@ check "T37 Apply keeps a game version the loader has marked good" '[ $RC -eq 0 -
 mx --apply --set Fallbacks=1
 check "T37 the experimental setting reaches the loader" '[ $RC -eq 0 ] && inisec "$GX/ff7r_loader.ini" Advanced | grep -qx "Fallbacks=1"'
 
+echo "== T38 Materia's own in-game menu: off by default, DX11 only, its key reaches the loader"
+run --apply --preset recommended --stack DX11
+check "T38 off by default, key End" '[ $RC -eq 0 -a "$(iniget Features OwnMenu)" = 0 -a "$(iniget Features OwnMenuKey)" = End -a "$(iniget Configurator OwnMenu)" = Off ]'
+run --apply --stack DX11 --set OwnMenu=1 --set OwnMenuKey=2
+check "T38 On with Page Down" '[ $RC -eq 0 -a "$(iniget Features OwnMenu)" = 1 -a "$(iniget Features OwnMenuKey)" = PageDown -a "$(iniget Configurator OwnMenu)" = "On (experimental)" ]'
+run --apply --stack DX12 --set OwnMenu=1 --set OwnMenuKey=2
+check "T38 not in DX12: the loader gets the default" '[ $RC -eq 0 -a "$(iniget Features OwnMenu)" = 0 -a "$(iniget Features OwnMenuKey)" = End ]'
+run --apply --preset recommended --stack DX11
+
 echo; echo "TOTAL FAILURES: $FAIL"
 [ $FAIL -eq 0 ]
