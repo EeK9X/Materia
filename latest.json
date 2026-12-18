@@ -1,0 +1,6 @@
+{
+  "version": "4.15.3",
+  "notes": "Fixes blurry names of grayed-out settings. New Refresh button on the Mods tab.",
+  "zip": "Materia-4.15.3-portable.zip",
+  "sha256": "da0db2f3856dc5d4de4ab3441ffbcabee7ecccc11fd2132bfdb336bbd9dabf8c"
+}
