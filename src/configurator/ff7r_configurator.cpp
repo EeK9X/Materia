@@ -5410,6 +5410,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     int uninstall_mode = 0;                                   // 1 ask (window), 2 keep settings, 3 delete everything
     wstr dir, docs, preset, stack, mod_add, mod_del, cache_to, save_preset, del_preset, ren_from, ren_to; int tab = 0; bool apply = false, uninstall = false, vanilla = false, migrate = false, status = false;
     std::vector<wstr> sets; wstr mods_arg = L"?", move_to, dlss_arg = L"?";
+#ifdef MATERIA_SCREENSHOTS
+    bool demo = false;
+#endif
     for (int i = first; i < argc; ++i) {
         wstr a = argv[i];
         if (a == L"--dir" && i + 1 < argc) dir = argv[++i];
@@ -5454,6 +5457,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         else if (a == L"--move-mods" && i + 1 < argc) move_to = argv[++i];  // move the downloads there and use it
         else if (a == L"--dlss-dir" && i + 1 < argc) dlss_arg = argv[++i];  // "" = DLSS updates from the Mods folder
         else if (a == L"--shader-cache" && i + 1 < argc) cache_to = argv[++i];
+#ifdef MATERIA_SCREENSHOTS
+        else if (a == L"--screenshot-demo") demo = true;      // README pictures only: SCREENSHOTS=1 bash src/build.sh
+#endif
     }
     g_cli = apply || uninstall || vanilla || migrate || status || !mod_add.empty() || !mod_del.empty() || !cache_to.empty() || !del_preset.empty() || !ren_from.empty()
             || check_update || install_update || !move_to.empty() || uninstall_mode >= 2
@@ -5487,6 +5493,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     wstr d = docs.empty() ? known_folder(FOLDERID_Documents) : full_path(docs);
     g_docs_cfg = with_slash(d) + L"My Games\\FINAL FANTASY VII REMAKE\\Saved\\Config\\WindowsNoEditor\\";
     detect_store(); detect_gpu(); detect_cpu();
+#ifdef MATERIA_SCREENSHOTS
+    if (demo) { g_sys.gpu = L"NVIDIA GeForce RTX 4080 SUPER"; g_sys.vram_mb = 16376; g_sys.cpu = L"AMD Ryzen 7 7800X3D 8-Core Processor"; g_sys.l3 = 1; g_sys.vcache = false; }   // a sample PC
+#endif
 
     if (g_cli) {
         int rc = 0;

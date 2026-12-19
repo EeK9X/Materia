@@ -43,13 +43,16 @@ C="$SRC/configurator"
 V=$(grep -o 'define APP_VERSION L"[0-9.]*"' "$C/ff7r_configurator.cpp" | grep -o '[0-9][0-9.]*')
 printf '#define VER_STR "%s"\n#define VER_NUM %s,0\n' "$V" "${V//./,}" > "$OUT/obj/materia_version.h"
 $WINDRES -I"$C" -I"$OUT/obj" "$C/ff7r_configurator.rc" -O coff -o "$OUT/obj/configurator_res.o"
-$CXX -O2 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -municode -mwindows -static \
+$CXX -O2 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -municode -mwindows -static ${SCREENSHOTS:+-DMATERIA_SCREENSHOTS} \
     -static-libgcc -static-libstdc++ -Wl,--dynamicbase,--nxcompat,--high-entropy-va,--strip-debug -o "$OUT/Materia.exe" "$C/ff7r_configurator.cpp" "$C/tdialog.c" \
     "$OUT/obj/configurator_res.o" -lcomctl32 -lshell32 -lole32 -luuid -lcomdlg32 -lshlwapi -luxtheme -lbcrypt -lwintrust -lcrypt32 -lgdiplus
 # Antivirus ML models (Defender's "!ml") weigh stripped, checksum-less, unsigned MinGW programs against a file: keep
 # the symbol table (debug info only is dropped) and write the PE checksum.
 python3 -I "$SRC/tests/set_pe_checksum.py" "$OUT/Materia.exe"
 python3 -I "$SRC/tests/set_pe_checksum.py" --check "$OUT/Materia.exe"
+# README pictures (dev-rules APP_RULES "README screenshots"): SCREENSHOTS=1 builds a copy with --screenshot-demo, which
+# shows a sample PC on Setup. It is never published: a normal build must not hold it (tools/package.sh checks again).
+python3 -I "$SRC/tests/screenshot_mode.py" "$OUT/Materia.exe" ${SCREENSHOTS:+--expect}
 
 echo "built: $OUT/version.dll  $OUT/ff7r_test.exe  $OUT/Materia.exe"
 

@@ -9,6 +9,7 @@ cfgtest/
 bundled/
 *.sav
 out/
+out-shots/
 
 # user data and local files
 Data/

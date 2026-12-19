@@ -14,6 +14,25 @@ replaces FFVIIHook.
 - **Undo everything:** Restore vanilla takes every Materia file out of the game, and Uninstall removes Materia
   completely.
 
+## Screenshots
+
+<table>
+<tr>
+<td><a href="docs/screenshots/setup.png"><img src="docs/screenshots/setup.png" width="400" alt="Setup tab: graphics mode DX11 + Luma selected, the Recommended preset, mods ready and this PC's game build, GPU and CPU"></a><br>Setup: pick a graphics mode and preset; Materia checks the mods it needs.</td>
+<td><a href="docs/screenshots/mods.png"><img src="docs/screenshots/mods.png" width="400" alt="Mods tab: list of supported mods with what each does, where to get it and whether it is installed"></a><br>Mods: every supported mod, what it does, where to get it and its status.</td>
+</tr>
+<tr>
+<td><a href="docs/screenshots/settings-display.png"><img src="docs/screenshots/settings-display.png" width="400" alt="Settings tab, Display page: render scale, frame rate cap, V-Sync, HDR, fullscreen type, field of view and FOV hotkeys"></a><br>Settings, Display: render scale, frame cap, V-Sync, HDR, field of view and hotkeys.</td>
+<td><a href="docs/screenshots/settings-quality.png"><img src="docs/screenshots/settings-quality.png" width="400" alt="Settings tab, Quality page: shadows, view distance, texture filtering, fog and detail settings"></a><br>Settings, Quality: shadows, view distance, filtering and detail beyond the in-game menu.</td>
+</tr>
+<tr>
+<td><a href="docs/screenshots/tools.png"><img src="docs/screenshots/tools.png" width="400" alt="Tools tab: shader compiling, troubleshooting buttons, folder shortcuts and what the loader did at the last game start"></a><br>Tools: compile shaders, open folders and see what the loader did at the last start.</td>
+<td><a href="docs/screenshots/options.png"><img src="docs/screenshots/options.png" width="400" alt="Options tab: theme, text size, settings backup, Restore vanilla and Uninstall"></a><br>Options: theme, text size, settings backup, Restore vanilla and Uninstall.</td>
+</tr>
+</table>
+
+The pictures use made-up sample data: no real PC, account or mod files. To make them again: `bash tools/screenshots.sh <wine prefix>`.
+
 ## Download and install
 
 1. Download `Materia-<version>-portable.zip` from [Releases](../../releases).
