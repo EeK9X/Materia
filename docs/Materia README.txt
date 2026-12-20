@@ -64,9 +64,10 @@ Recommended setup (RTX): DX11 + Luma + OptiScaler + DLSS-NR, then SCSKiller (Com
   Luma        Replaces TAA with DLSS (Super Resolution) and adds HDR. Two lines: GitHub (ReShade + add-on, DX11) and
               Nexus 1974 3.x (standalone, no ReShade; also DX12, frame generation, a stutter fix, AO choices). With 3.x
               Materia leaves OptiScaler and the DLSS 5 add-on out (both need dxgi.dll or ReShade) and does not write its
-              settings: use Luma's own menu. Streamline stays out too (3.x brings its own), and DLSS updates go into
-              Luma\Bin, where 3.x loads them. Performance > Luma renderer (experimental) starts it on DX12. DX12 Luma
-              has not beaten RenoDX DLAA in speed so far, so DX11 stays the default.
+              settings: Luma's own menu (Insert key) wins, so Materia's Bloom, Vignette and DLSS model settings are grayed
+              out while it is in use. Streamline stays out too (3.x brings its own), and DLSS updates go into Luma\Bin,
+              where 3.x loads them. Performance > Luma renderer (experimental) starts it on DX12. DX12 Luma has not
+              beaten RenoDX DLAA in speed so far, so DX11 stays the default.
   OptiScaler  DX11 only. Takes Luma's DLSS and adds DLSS 5 and Frame Generation. Insert opens its menu. Materia sets DLSS as
               its upscaler, loads ReShade through it and turns its update check off. Its engine.ini is not used.
   DLSS-NR     The DLSS 5 model, nvngx_dlssnr.dll, used by OptiScaler and the DLSS 5 add-on. RHI releases

@@ -888,8 +888,12 @@ check "T38 its own dxgi.dll and Luma\\Bin files in place" '[ $RC -eq 0 -a "$(cat
 check "T38 listed as Luma's, no ReShade profile" '[ "$(gowned dxgi.dll)" = Luma ] && ! tr -d "\r" < $GX/materia/installed.txt | grep -q "^R"'
 mx --apply --stack DX11
 check "T38 Apply writes no ReShade.ini for it, mode DX11" '[ $RC -eq 0 -a ! -e "$GX/ReShade.ini" -a "$(gmode)" = DX11 ]'
-mx --apply --stack DX11 --set DLSSPreset=3
-check "T38 DLSS model choice: pointed to Luma's own menu" 'grep -q "Luma 3.x keeps its own settings" $T/cli.log && [ ! -e "$GX/ReShade.ini" ]'
+mx --apply --stack DX11 --set Bloom=1 --set Vignette=1 --set MotionBlur=2 --set DLSSPreset=3
+check "T38 Luma's own settings win: Bloom and Vignette are not written, others still are" '[ $RC -eq 0 ] && grep -q "r.MotionBlurQuality 0" $GX/ff7_cvars_dx11.txt && ! grep -q "r.BloomQuality" $GX/ff7_cvars_dx11.txt && ! grep -q "ShowFlag.Vignette" $GX/ff7_cvars_dx11.txt && [ ! -e "$GX/ReShade.ini" ]'
+check "T38 and it says so" 'grep -q "Luma 3.x has its own settings, so they win" $T/cli.log'
+mx --apply --stack DX12 --set Bloom=1 --set Vignette=1
+check "T38 Luma not in use (DX12 mode): Materia's Bloom and Vignette are written again" '[ $RC -eq 0 ] && grep -q "r.BloomQuality 0" $GX/ff7_cvars_dx11.txt && grep -q "ShowFlag.Vignette 0" $GX/ff7_cvars_dx11.txt'
+mx --apply --stack DX11 --set Bloom=0 --set Vignette=0 --set MotionBlur=0 --set DLSSPreset=1
 printf RSDXGI > "$MX/Mods/ReShade/dxgi.dll"
 mx --mod-install ReShade --allow-unverified --stack DX11
 check "T38 a ReShade copy goes beside Luma as ReShade64.dll" '[ "$(cat "$GX/ReShade64.dll")" = RSDXGI -a "$(cat "$GX/dxgi.dll")" = LUMA3DXGI ]'

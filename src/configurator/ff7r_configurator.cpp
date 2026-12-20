@@ -142,6 +142,7 @@ static wstr  g_game, g_docs_cfg, g_ini, g_root, g_self_dir;   // folders end wit
 static int   g_sel[64];
 static int   g_stack = ST_DX11;
 static bool luma_dx12();                                                   // Luma 3.x on DX12 (opt-in)
+static bool luma3_active();                                                // Luma 3.x installed and in use (DX11 mode)
 static bool  g_cli = false;
 static bool  g_denied = false;          // a write failed with access denied
 static wstr  g_cli_log, g_custom_cli, g_scale_cli, g_startup_note;
@@ -718,7 +719,11 @@ static int extra_changes() {
     if ((picks(L"Upscale", "{SCALE}") || picks(L"ResScale", "{SCALE}")) && render_scale() != u.scale) ++n;
     return n;
 }
-static bool applies(int i, int mode) { return (OPTS[i].modes & mode) != 0; }
+// Settings Luma 3.x has its own slider or menu entry for: while Luma 3.x is in use, Luma's win and these are off here.
+static bool luma_owned(int i) { return !wcscmp(OPTS[i].key, L"Bloom") || !wcscmp(OPTS[i].key, L"Vignette") || !wcscmp(OPTS[i].key, L"DLSSPreset"); }
+static bool applies(int i, int mode) {
+    return (OPTS[i].modes & mode) && !((mode & M_DX11) && luma_owned(i) && luma3_active());
+}
 static str expand(int i, int c, int mode, wstr* err) {
     str s = OPTS[i].ch[c].lines;
     if (s.find("{MODE}") != str::npos) {
@@ -2205,6 +2210,8 @@ static void refresh_enabled() {
 // The help line at the bottom of each Settings page: the pointed-at setting, or the page's own note.
 static int g_help_shown = -2;
 static const wchar_t* page_note(int p) {
+    if ((p == P_IMAGE || p == P_DISPLAY) && luma3_active())
+        return L"Luma 3.x is on: it has its own settings (Insert key in game) and they win. Bloom, Vignette and DLSS model are off here; sharpness and grain are Luma's too.";
     if (p == P_IMAGE) return L"With Luma, use its own sliders (Home key in game) for sharpness, grain and bloom.";
     if (p == P_PERF) return L"Stutter: compile shaders with SCSKiller (Tools) before playing. In DX12, Async Shader Compile catches the rest. "
                             L"Don't run SCSKiller's recorder with Async: both use d3d12.dll.";
@@ -2216,7 +2223,8 @@ static void show_help(int i) {
         if (!g_help_pg[p]) continue;
         if (i < 0 || OPTS[i].page != p) { SetWindowTextW(g_help_pg[p], page_note(p)); continue; }
         wstr t = wstr(OPTS[i].label) + L": " + OPTS[i].help;
-        if (OPTS[i].modes != M_ALL) {
+        if (luma_owned(i) && luma3_active()) t += L" Off while Luma 3.x is on: use its own menu (Insert key in game).";
+        else if (OPTS[i].modes != M_ALL) {
             static const wchar_t* names[ST_COUNT] = { L"DX11 + Luma", L"DX12 + Async", L"DX12 no mods", L"game default" };
             t += L" Used in: ";
             bool first = true;
@@ -2244,6 +2252,7 @@ static void select_page(int p) {
     g_shown = p;
     if (g_scroll) { g_scroll = 0; relayout(); }
     for (int i = 0; i < P_COUNT; ++i) if (g_pages[i]) ShowWindow(g_pages[i], i == p ? SW_SHOW : SW_HIDE);
+    if (p >= P_DISPLAY && p <= P_FIXES) refresh_enabled();              // a mod installed or removed since may change what is Luma's
     if (p == P_TOOLS && g_report_edit) SetWindowTextW(g_report_edit, log_report().c_str());
     bool about = p == P_ABOUT;                                          // About has nothing to apply
     for (HWND b : { g_apply_btn, g_play_btn }) if (b) ShowWindow(b, about ? SW_HIDE : SW_SHOW);
@@ -3498,12 +3507,16 @@ static bool luma_standalone(const ModScan& s) {
 }
 // "Luma renderer: DX12" is on and Luma 3.x is installed (read from Materia's list of installed files, no folder scan):
 // the DX11 mode then starts the game in DX12.
-static bool luma_dx12() {
-    int o = opt_index(L"LumaDx12"), lm = mod_index(L"Luma");
-    if (g_stack != ST_DX11 || o < 0 || g_sel[o] != 1 || lm < 0 || !mod_on(lm)) return false;
+static bool luma3_active() {
+    int lm = mod_index(L"Luma");
+    if (g_stack != ST_DX11 || lm < 0 || !mod_on(lm)) return false;
     State st = read_state();
     int d = find_owned(st, L"G\\dxgi.dll");
     return d >= 0 && ieq(st.files[d].mod, MODS[lm].id) && is_dir(g_game + L"Luma\\Bin\\");
+}
+static bool luma_dx12() {
+    int o = opt_index(L"LumaDx12");
+    return o >= 0 && g_sel[o] == 1 && luma3_active();
 }
 // Which enabled mods go into the game in 'stack' (use), and why one stays out: another mod includes it or can't run
 // beside it. why[m]: a few words for the Mods list; notes: a sentence for Apply. 'assume' counts as ready (the list
@@ -3822,9 +3835,10 @@ static void luma_settings(wstr& notes) {
     State st = read_state();
     if (!mod_on(mod_index(L"Luma"))) return;
     if (luma_standalone(scan_mod(mod_index(L"Luma")))) {                 // 3.x: Luma.toml and its own menu, no ReShade.ini
-        int vo3 = opt_index(L"Vignette");
-        if (dlss_preset() != 0 || (vo3 >= 0 && g_sel[vo3] == 1))
-            notes += L" Luma 3.x keeps its own settings (DLSS model, vignette): use its menu in the game.";
+        bool set = false;                                                // a Luma-owned setting Materia would have changed
+        for (int i = 0; i < OPT_COUNT; ++i) if (luma_owned(i) && g_sel[i] != 0 && wcscmp(OPTS[i].key, L"DLSSPreset")) set = true;
+        if (set && luma3_active())
+            notes += L" Luma 3.x has its own settings, so they win: Materia's Bloom and Vignette settings are off. Use Luma's menu (Insert key in game).";
         return;
     }
     wstr ini = ieq(st.profile, STACKS[ST_DX11].id) ? g_game + L"ReShade.ini" : state_dir() + L"reshade\\DX11\\ReShade.ini";
