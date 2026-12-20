@@ -110,6 +110,10 @@ Pages too tall for the window scroll (mouse wheel, Page Up/Down).
 In game     Home opens ReShade; the Materia tab changes render scale, frame cap, FOV and more while you play.
             Changes are saved for Materia. "After restart" ones apply at the next start. Needs ReShade (Luma, or
             RenoDX in DX12: install RenoDX first).
+Own menu    Fixes, "Materia menu in game (experimental)", off by default, DX11 mode only. Opens the same pages with a
+            key (End; change it under "Menu key") without ReShade. Mouse and keyboard go to the menu while it is open;
+            the gamepad still plays the game. It closes when ReShade's overlay opens. If Luma's own menu (Insert) is open,
+            the key waits. Turn it off if the game crashes or the key clashes.
 Frame rate  The engine maxes out at 120. With G-Sync/FreeSync: 120 for 144 Hz+, 116 for 120 Hz, V-Sync on.
 HDR         Display page, HDR (Windows): On at launch turns Windows HDR on when you use Apply and launch, and off
             when the game closes. HDR settings in the game, Luma and RenoDX stay at their defaults.
@@ -185,5 +189,5 @@ Engine.ini       Documents\My Games\FINAL FANTASY VII REMAKE\Saved\Config\Window
 LICENSE
 Materia and FF7R Loader: Copyright (c) 2026 EeK9X, free software under the GNU General Public License v3
 (LICENSE.txt, or gnu.org/licenses/gpl-3.0). No warranty. Source: github.com/EeK9X/Materia
-Includes MinHook (BSD 2-Clause), ReShade add-on headers (BSD 3-Clause) and Dear ImGui headers (MIT).
+Includes MinHook (BSD 2-Clause), ReShade add-on headers (BSD 3-Clause) and Dear ImGui (MIT).
 Not affiliated with Square Enix. Mods named here belong to their authors; Materia links to them and bundles none.

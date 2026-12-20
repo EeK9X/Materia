@@ -15,6 +15,7 @@
 # it as an image (no game code runs) and checks every signature, fallback and patch. tests/configurator_tests.sh drives
 # Materia.exe (--apply, --mod-install, --restore-vanilla, --uninstall...) through scenario checks in a fake game folder.
 # tests/golden_tests.sh checks the golden paths against exact results in tests/golden/.
+# tests/overlay_tests.sh draws Materia's own in-game menu on a Direct3D 11 device (Wine on Xvfb) and runs its swap chain path.
 # tests/ui_tests.sh drives the real window from tests/ui/materia_ui_test.exe on Xvfb at 100% and 300% (needs Xvfb and
 # ImageMagick; UI_SHOTS=<dir> keeps screenshots).
 set -euo pipefail
@@ -31,12 +32,29 @@ for f in buffer hook trampoline; do $CC -O2 -c "$SRC/minhook/$f.c" -o "$OUT/obj/
 $CC -O2 -c "$SRC/minhook/hde/hde64.c" -o "$OUT/obj/hde64.o"
 MH=("$OUT/obj/buffer.o" "$OUT/obj/hook.o" "$OUT/obj/trampoline.o" "$OUT/obj/hde64.o")
 
+# Materia's own in-game menu (experimental): Dear ImGui 1.92.5 (MIT, third_party/imgui, unmodified) under the namespace
+# MGui (-DImGui=MGui) so it never meets ReShade's ImGui wrappers in the loader; its DX11 backend gets D3DCompile from
+# materia_gui.cpp (loaded on first use, never at start) and no gamepad or shell code.
+TP="$SRC/../third_party/imgui"
+IMF=(-O2 -DNDEBUG -fno-exceptions -fno-rtti -w -DImGui=MGui -DIMGUI_IMPL_WIN32_DISABLE_GAMEPAD -DIMGUI_DISABLE_DEMO_WINDOWS
+     -DIMGUI_DISABLE_DEBUG_TOOLS -DIMGUI_DISABLE_DEFAULT_SHELL_FUNCTIONS -I"$SRC/reshade" -I"$TP" -I"$TP/backends")
+sed -n '/^struct imgui_function_table_19250/,/^};/p' "$SRC/reshade/reshade_overlay.hpp" | sed 's/imgui_function_table_19250/mgui_function_table/' > "$OUT/obj/mgui_table.h"
+rm -f "$OUT"/obj/ig_*.o "$OUT/obj/materia_gui.o"
+PIDS=()
+for f in imgui imgui_draw imgui_tables imgui_widgets; do $CXX "${IMF[@]}" -c "$TP/$f.cpp" -o "$OUT/obj/ig_$f.o" & PIDS+=($!); done
+$CXX "${IMF[@]}" -c "$TP/backends/imgui_impl_win32.cpp" -o "$OUT/obj/ig_win32.o" & PIDS+=($!)
+$CXX "${IMF[@]}" -DD3DCompile=Materia_D3DCompile -c "$TP/backends/imgui_impl_dx11.cpp" -o "$OUT/obj/ig_dx11.o" & PIDS+=($!)
+$CXX -O2 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -fno-exceptions -fno-rtti -DImGui=MGui -I"$SRC/reshade" -I"$TP" -I"$TP/backends" -I"$OUT/obj" \
+    -c "$SRC/materia_gui.cpp" -o "$OUT/obj/materia_gui.o" & PIDS+=($!)
+for p in "${PIDS[@]}"; do wait "$p"; done        # set -e does not see a failed background job: check each
+GUI=("$OUT"/obj/ig_*.o "$OUT/obj/materia_gui.o")
+
 # FF7R Loader: version.dll proxy that forwards the 17 real exports and loads the features into the game
-$CXX -O2 -Wall -Wextra -Wno-unused-parameter -shared -s -static -static-libgcc -static-libstdc++ \
-    -o "$OUT/version.dll" "$SRC/ff7r_loader.cpp" "${MH[@]}" "$SRC/version.def" -luser32 -ldxguid
+$CXX -O2 -Wall -Wextra -Wno-unused-parameter -shared -s -static -static-libgcc -static-libstdc++ -I"$OUT/obj" \
+    -o "$OUT/version.dll" "$SRC/ff7r_loader.cpp" "${MH[@]}" "${GUI[@]}" "$SRC/version.def" -luser32 -lgdi32 -ldxguid
 # Offline test harness: ff7r_test.exe [path to ff7remake_.exe]  ->  ff7r_loader_test.log next to it
-$CXX -O2 -Wall -Wextra -Wno-unused-parameter -DFF7R_TEST -municode -static -static-libgcc -static-libstdc++ \
-    -o "$OUT/ff7r_test.exe" "$SRC/ff7r_loader.cpp" "${MH[@]}" -luser32 -ldxguid
+$CXX -O2 -Wall -Wextra -Wno-unused-parameter -DFF7R_TEST -municode -static -static-libgcc -static-libstdc++ -I"$OUT/obj" \
+    -o "$OUT/ff7r_test.exe" "$SRC/ff7r_loader.cpp" "${MH[@]}" "${GUI[@]}" -luser32 -lgdi32 -ldxguid
 
 # Materia (settings and mod manager)
 C="$SRC/configurator"
@@ -88,10 +106,16 @@ if [ "${2:-}" = "test" ]; then
     fi
     echo "LOADER TESTS: $(grep -c ' PASS ' "$OUT/ff7r_loader_test.log") passed, $(grep -c ' FAIL ' "$OUT/ff7r_loader_test.log") failed"
     grep -q "TEST RESULT: 0 failure" "$OUT/ff7r_loader_test.log" || { grep ' FAIL ' "$OUT/ff7r_loader_test.log"; echo "loader tests FAILED, see $OUT/ff7r_loader_test.log"; exit 1; }
+    # The loader is a proxy DLL that loads before the game: it may import only these (Direct3D, DXGI and the shader
+    # compiler are reached through COM and loaded when the menu first opens, never linked).
+    IMPORTS=$(x86_64-w64-mingw32-objdump -p "$OUT/version.dll" | sed -n 's/.*DLL Name: //p' | tr 'A-Z' 'a-z' | sort | tr '\n' ' ')
+    [ "$IMPORTS" = "gdi32.dll kernel32.dll msvcrt.dll user32.dll " ] || { echo "loader imports changed: $IMPORTS"; exit 1; }
+    echo "LOADER IMPORTS: $IMPORTS"
     $CXX -O2 -Wall -municode -static -static-libgcc -static-libstdc++ -s -o "$OUT/materia_ui_test.exe" "$SRC/tests/ui/materia_ui_test.cpp" -luser32 -lgdi32
     $CC -O2 -s -o "$OUT/tar_stub.exe" "$SRC/tests/tar_stub.c"            # Windows' tar.exe, for the Add download tests
     bash "$SRC/tests/configurator_tests.sh" "$OUT" && CT=0 || CT=$?   # run every suite, then fail
     bash "$SRC/tests/golden_tests.sh" "$OUT" && GT=0 || GT=$?
     bash "$SRC/tests/ui_tests.sh" "$OUT" "${UI_SHOTS:-}" && UT=0 || UT=$?
-    [ $CT -eq 0 ] && [ $GT -eq 0 ] && [ $UT -eq 0 ]
+    bash "$SRC/tests/overlay_tests.sh" "$OUT" "${UI_SHOTS:-}" && OT=0 || OT=$?
+    [ $CT -eq 0 ] && [ $GT -eq 0 ] && [ $UT -eq 0 ] && [ $OT -eq 0 ]
 fi
