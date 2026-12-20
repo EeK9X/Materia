@@ -3263,6 +3263,7 @@ static ModScan scan_mod_now(int m) {
     // they are still Luma's: they go to <game>\Luma.
     bool inner = ieq(d.id, L"Luma") && !is_dir(root + L"Luma") && is_dir(root + L"Bin") && (is_dir(root + L"Shaders") || is_dir(root + L"Bin\\DXC"));
     auto packed = [&](const wstr& r) { return inner && !ieq(r, L"dxgi.dll") ? L"Luma\\" + r : r; };
+    auto own = [&](const wstr& r) { return wild_any(d.files, flat_mod(d) ? file_part(r) : packed(r)); };   // one of d's files
     std::vector<wstr> all; walk(root, L"", all, 0);
     std::vector<wstr> outside; walk(dir, L"", outside, 0);
     for (const wstr& r : outside) {                     // programs anywhere in the folder are reported
@@ -3282,7 +3283,7 @@ static ModScan scan_mod_now(int m) {
             continue;
         }
         if (ieq(d.id, L"OptiScaler") && ieq(name, L"nvngx_dlssnr.dll")) { s.unknown.push_back(r); continue; }   // from Mods\\DLSS-NR
-        if (wild_any(d.files, flat ? name : packed(r)) && !matches(name, ARCHIVE_EXT)) {
+        if (own(r) && !matches(name, ARCHIVE_EXT)) {
             ModItem it; it.src = root + r; it.rel = packed(r);
             wstr dr = it.rel;
             if (d.paks || flat) dr = name;
@@ -3320,7 +3321,7 @@ static ModScan scan_mod_now(int m) {
                 bool f = false;
                 for (const wstr& alt : split(need.c_str(), L'|'))
                     for (const wstr& r : all)
-                        if (wild(alt.c_str(), file_part(r).c_str()) && !wild_any(d.files, flat_mod(d) ? file_part(r) : packed(r))) f = true;
+                        if (wild(alt.c_str(), file_part(r).c_str()) && !own(r)) f = true;
                 if (!f) all_main = false;
             }
             if (all_main) { s.state = SC_WRONG; s.other = MODS[o].id; }
@@ -3561,8 +3562,10 @@ static std::vector<Want> wanted(int stack, bool vanilla, wstr& notes, std::vecto
             wstr name = file_part(it.dest);
             if (matches(name, RESHADE_PROFILE)) continue;                     // ReShade's own settings: see sync_profile
             if (ieq(it.dest, L"G\\dxgi.dll") && m != opti && !(m == luma && luma3)) continue;   // ReShade: picked below
-            if (m == dlss && luma3 && ieq(name, L"nvngx_dlss.dll")) { put(L"G\\Luma\\Bin\\DLSS\\" + name, it.src, m); continue; }   // where Luma 3.x
-            if (m == dlss && luma3 && ieq(name, L"nvngx_dlssg.dll")) { put(L"G\\Luma\\Bin\\Streamline\\" + name, it.src, m); continue; }  // loads them
+            if (m == dlss && luma3 && (ieq(name, L"nvngx_dlss.dll") || ieq(name, L"nvngx_dlssg.dll"))) {   // where Luma 3.x loads them
+                put(wstr(L"G\\Luma\\Bin\\") + (ieq(name, L"nvngx_dlss.dll") ? L"DLSS\\" : L"Streamline\\") + name, it.src, m);
+                continue;
+            }
             if (m == opti && ieq(it.dest, L"G\\OptiScaler.ini")) {           // Materia's settings on top of the pack's
                 int po = opt_index(L"DLSSPreset");
                 wstr gen = optiscaler_ini(it.src, reshade_needed, po >= 0 && applies(po, STACK_MASK[stack]) ? dlss_preset() : 0);
@@ -4087,8 +4090,9 @@ static void refresh_mod_list() {
             it.pszText = (LPWSTR)MODS[m].name;
             ListView_InsertItem(g_mods_list, &it);
             ListView_SetItemText(g_mods_list, row, 1, (LPWSTR)MODS[m].role);
-            wstr ntxt = need == 0 && !g_super[m].empty() ? g_super[m] : NEED[need];
-            g_mod_ntone[m] = need == 0 && !g_super[m].empty() ? TONE_INFO : g_mod_need[m] == 0 ? TONE_DIM : TONE_NONE;
+            bool kept_out = need == 0 && !g_super[m].empty();               // the reason instead of "Not in this mode"
+            wstr ntxt = kept_out ? g_super[m] : NEED[need];
+            g_mod_ntone[m] = kept_out ? TONE_INFO : need == 0 ? TONE_DIM : TONE_NONE;
             ListView_SetItemText(g_mods_list, row, 2, (LPWSTR)ntxt.c_str());
             ListView_SetItemText(g_mods_list, row, 3, (LPWSTR)ftxt.c_str());
             ListView_SetItemText(g_mods_list, row, 4, (LPWSTR)stx.c_str());
@@ -4224,6 +4228,14 @@ static void review_held(HWND owner) {
         if (yes) trust_files(h);                                          // exactly the files shown
     }
 }
+// Moves everything in 'from' into 'to'; false at the first entry that won't move (its name in 'failed').
+static bool move_all(const wstr& from, const wstr& to, wstr* failed = nullptr) {
+    for (const wstr& n : list_dir(from, L"*", true))
+        if (!move_file(from + n, to + n)) { if (failed) *failed = n; return false; }
+    return true;
+}
+// After files moved in the Mods folder: find the mods again.
+static void invalidate_scans() { g_found.clear(); if (g_scans) g_scans->clear(); }
 static bool mod_install(HWND owner, int m, wstr& msg) {
     const ModDef& d = MODS[m];
     if (d.kind == K_STATUS) { msg = L"FF7R Loader comes with Materia: Apply installs it."; return false; }
@@ -4242,9 +4254,9 @@ static bool mod_install(HWND owner, int m, wstr& msg) {
         if (ieq(mod_dir(m), from) && list_dir(to, L"*", true).empty()) {
             wstr q = mod_label(m) + L" holds " + MODS[o].name + L" files. Move them to Mods\\" + s.other + L"?";
             if (owner && td_message_box(owner, q.c_str(), APP_TITLE, MB_YESNO | MB_ICONQUESTION) != IDYES) { msg = scan_problem(m, s); return false; }
-            for (const wstr& n : list_dir(from, L"*", true))
-                if (!move_file(from + n, to + n)) { msg = L"Could not move " + n + L" to Mods\\" + s.other + L"."; return false; }
-            g_found.clear(); if (g_scans) g_scans->clear();
+            wstr bad;
+            if (!move_all(from, to, &bad)) { msg = L"Could not move " + bad + L" to Mods\\" + s.other + L"."; return false; }
+            invalidate_scans();
             msg = wstr(MODS[o].name) + L" files moved to Mods\\" + s.other + L". Install " + MODS[o].name + L" from its row; " + d.name + L" still needs its own download.";
             return true;
         }
@@ -4354,12 +4366,16 @@ static int add_download(const wstr& path_in, wstr& msg) {
     std::vector<wstr> old = list_dir(dest, L"*", true);
     if (!old.empty()) {
         kept = mods_dir() + L"_replaced\\" + MODS[m].id + L" " + stamp() + L"\\";
-        for (const wstr& n : old) if (!move_file(dest + n, kept + n)) return fail(L"Could not move the old " + n + L" out of Mods\\" + MODS[m].id + L".");
     }
-    for (const wstr& n : list_dir(box, L"*", true))
-        if (!move_file(box + n, dest + n)) return fail(L"Could not move " + n + L" into Mods\\" + MODS[m].id + L".");
+    wstr bad;
+    bool out = kept.empty() || move_all(dest, kept, &bad), in = out && move_all(box, dest, &bad);
+    if (!in) {                                                              // half way: the folder goes back as it was
+        if (out) move_all(dest, box);
+        if (!kept.empty()) { move_all(kept, dest); RemoveDirectoryW(kept.c_str()); }
+        return fail(L"Could not move " + bad + L" in Mods\\" + MODS[m].id + L" (is a program using it?). Nothing changed there.");
+    }
     delete_tree(work);
-    g_found.clear(); if (g_scans) g_scans->clear();
+    invalidate_scans();
     msg = wstr(MODS[m].name) + L" added to Mods\\" + MODS[m].id + L"." + (kept.empty() ? wstr() : L" The earlier download is in Mods\\_replaced.");
     mlog(L"add download: " + name + L" -> Mods\\" + MODS[m].id);
     return m;

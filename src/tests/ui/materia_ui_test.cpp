@@ -355,6 +355,7 @@ int wmain(int argc, wchar_t** argv) {
             RECT lc; GetClientRect(lv, &lc); POINT br = { lc.right, 0 }; ClientToScreen(lv, &br);
             if (br.x < hr.right) hr.right = br.x;                    // not over the scrollbar
             HDC dc = GetDC(nullptr);
+            hr.right -= 6 * GetDeviceCaps(dc, LOGPIXELSX) / 96;        // nor its edge
             int dpi = GetDeviceCaps(dc, LOGPIXELSX), h = hr.bottom - hr.top, gap = 12 * dpi / 96, tol = 2 * dpi / 96;
             std::vector<int> names = text_starts(dc, hr.left, hr.right, hr.top + 2, hr.bottom - 2, gap);
             std::vector<int> cells = text_starts(dc, hr.left, hr.right, hr.bottom + 2, hr.bottom + h, gap);
