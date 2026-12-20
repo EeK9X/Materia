@@ -5633,6 +5633,8 @@ static void build_ui(int initial_page) {
                              wr.right - wr.left, wr.bottom - wr.top, nullptr, nullptr, g_inst, nullptr);
     g_laying = true; g_lay.clear(); g_deco.clear();
     DragAcceptFiles(g_main, TRUE);
+    for (UINT msg : { (UINT)WM_DROPFILES, (UINT)WM_COPYDATA, 0x0049u })     // run as administrator: still take drops from Explorer
+        ChangeWindowMessageFilterEx(g_main, msg, MSGFLT_ALLOW, nullptr);
     g_tip = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX, 0, 0, 0, 0, g_main, nullptr, g_inst, nullptr);
     style_tips();
     g_ah = H_STRETCH; g_av = V_FIX;
