@@ -186,7 +186,7 @@ enum {
     ID_T_UNINSTALL, ID_T_VANILLA, ID_T_SCS_COMPILE, ID_T_SCS_CACHE, ID_T_SCS_OPEN, ID_T_BACKUP, ID_T_RESTORE, ID_T_DLSSIND,
     ID_T_INGAME, ID_THEME, ID_MODS_LIST, ID_MOD_INSTALL, ID_MOD_REMOVE, ID_MOD_FOLDER, ID_MOD_PAGE, ID_T_UPDATE, ID_T_COPYSET,
     ID_TEXTSIZE = 260, ID_SUBNAV0 = 240, ID_MANAGE_MODS = 270, ID_LINK_REPO, ID_LINK_LICENSE, ID_LINK_KOFI,
-    ID_RESET_ALL = 220, ID_INSTALL_MISSING, ID_MODS_PICK, ID_DLSS_PICK, ID_SAVE_PRESET, ID_DEL_PRESET, ID_REN_PRESET, ID_PAGE_RESET0 = 230,
+    ID_RESET_ALL = 220, ID_INSTALL_MISSING, ID_MODS_PICK, ID_MODS_REFRESH, ID_DLSS_PICK, ID_SAVE_PRESET, ID_DEL_PRESET, ID_REN_PRESET, ID_PAGE_RESET0 = 230,
     ID_CUSTOM_RES = 400, ID_SCALE_EDIT, ID_SCALE_BAR, ID_KEY0 = 410, ID_COMBO0 = 1000, ID_RESET0 = 2000,
 };
 
@@ -1732,7 +1732,7 @@ static LRESULT slider_draw(NMCUSTOMDRAW* cd) {
 static LRESULT ctl_colors(UINT m, HDC dc, HWND ctl, COLORREF ink) {
     bool edit = m == WM_CTLCOLOREDIT || ctl == g_report_edit;          // the report is the only read-only edit
     COLORREF bg = m == WM_CTLCOLORLISTBOX || edit ? col::field : bg_behind(ctl);
-    SetTextColor(dc, !IsWindowEnabled(ctl) ? col::disabled : ink);
+    SetTextColor(dc, !IsWindowEnabled(ctl) || GetPropW(ctl, L"MateriaOff") ? col::disabled : ink);
     SetBkColor(dc, bg);
     if (!edit && m != WM_CTLCOLORLISTBOX) SetBkMode(dc, TRANSPARENT);
     return (LRESULT)brush_for(bg);
@@ -2190,7 +2190,8 @@ static void refresh_enabled() {
     for (int i = 0; i < OPT_COUNT; ++i) {
         bool on = applies(i, mask);
         if (g_combo[i]) EnableWindow(g_combo[i], on);
-        if (g_label[i]) EnableWindow(g_label[i], on);
+        // The label stays enabled: Windows draws a disabled static with a blurred emboss. It is dimmed in ctl_colors.
+        if (g_label[i]) { SetPropW(g_label[i], L"MateriaOff", on ? nullptr : (HANDLE)1); InvalidateRect(g_label[i], nullptr, TRUE); }
     }
     int r = opt_index(L"Resolution");
     if (g_custom_res && r >= 0) EnableWindow(g_custom_res, g_sel[r] == nchoices(r) - 1);
@@ -2275,7 +2276,7 @@ static LRESULT CALLBACK page_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (c == g_mod_summary || c == g_mods_head) tone = g_summary_tone;
             else if (c == g_preset_state) tone = g_preset_tone;
             else { for (int p = 0; p < P_COUNT; ++p) if (c == g_page_state[p]) tone = g_page_tone[p];
-                   int i = option_at_label(c); if (i >= 0 && changed(i) && IsWindowEnabled(c)) tone = TONE_WARN; }
+                   int i = option_at_label(c); if (i >= 0 && changed(i) && !GetPropW(c, L"MateriaOff")) tone = TONE_WARN; }
         }
         return ctl_colors(m, (HDC)w, c, tone_color(tone));
     }
@@ -4413,11 +4414,13 @@ static HWND slider_create(HWND parent, int x, int y, int w, int h, int id, const
 static void build_mods_page() {
     HWND pg = g_pages[P_MODS];
     g_ah = H_PROP; g_av = V_FIX;
-    g_mods_head = mk_text(pg, L"", 24, 16, 500, 32, TONE_GOOD, g_head, SS_LEFT | SS_CENTERIMAGE | SS_ENDELLIPSIS);
+    g_mods_head = mk_text(pg, L"", 24, 16, 470, 32, TONE_GOOD, g_head, SS_LEFT | SS_CENTERIMAGE | SS_ENDELLIPSIS);
     add_tip(mk_btn(pg, L"DLSS folder\x2026", BK_NORMAL, 610, 16, 140, 32, ID_DLSS_PICK),
             L"A folder of NVIDIA DLSS files you share between games, like DLSSX's output.");
     add_tip(mk_btn(pg, L"Change Mods folder\x2026", BK_NORMAL, 758, 16, 178, 32, ID_MODS_PICK),
             L"Any folder for your mod downloads. Every Materia copy on this PC uses it.");
+    add_tip(mk_btn(pg, L"Refresh", BK_NORMAL, 502, 16, 100, 32, ID_MODS_REFRESH),
+            L"Looks at the Mods folder again, after you add or remove files.");
     g_av = V_STRETCH;
     deco(pg, DECO_FIELD, 24, 60, 912, 344);
     g_mods_list = CreateWindowExW(0, WC_LISTVIEWW, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL |
@@ -5083,6 +5086,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             ui_from_state(); set_dirty(true); set_status(wstr(PAGE_NAMES[p]) + L" page is back to the preset."); return 0;
         }
         if (id == ID_MODS_PICK && code == STN_CLICKED) { pick_mods_folder(h); return 0; }
+        if (id == ID_MODS_REFRESH && code == STN_CLICKED) { refresh_mod_list(); set_status(L"Mods list refreshed."); return 0; }
         if (id == ID_DLSS_PICK && code == STN_CLICKED) { pick_dlss_folder(h); return 0; }
         if (id == ID_RESET_ALL && code == STN_CLICKED) { load_preset(g_base); ui_from_state(); set_dirty(true); set_status(L"Every setting is back to the preset. Press Apply to save."); return 0; }
         if (id >= ID_RADIO0 && id < ID_RADIO0 + ST_COUNT && code == BN_CLICKED) {
@@ -5458,6 +5462,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     int uninstall_mode = 0;                                   // 1 ask (window), 2 keep settings, 3 delete everything
     wstr dir, docs, preset, stack, mod_add, mod_del, cache_to, save_preset, del_preset, ren_from, ren_to; int tab = 0; bool apply = false, uninstall = false, vanilla = false, migrate = false, status = false;
     std::vector<wstr> sets; wstr mods_arg = L"?", move_to, dlss_arg = L"?";
+#ifdef MATERIA_SCREENSHOTS
+    bool demo = false;
+#endif
     for (int i = first; i < argc; ++i) {
         wstr a = argv[i];
         if (a == L"--dir" && i + 1 < argc) dir = argv[++i];
@@ -5502,6 +5509,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         else if (a == L"--move-mods" && i + 1 < argc) move_to = argv[++i];  // move the downloads there and use it
         else if (a == L"--dlss-dir" && i + 1 < argc) dlss_arg = argv[++i];  // "" = DLSS updates from the Mods folder
         else if (a == L"--shader-cache" && i + 1 < argc) cache_to = argv[++i];
+#ifdef MATERIA_SCREENSHOTS
+        else if (a == L"--screenshot-demo") demo = true;      // README pictures only: SCREENSHOTS=1 bash src/build.sh
+#endif
     }
     g_cli = apply || uninstall || vanilla || migrate || status || !mod_add.empty() || !mod_del.empty() || !cache_to.empty() || !del_preset.empty() || !ren_from.empty()
             || check_update || install_update || !move_to.empty() || uninstall_mode >= 2
@@ -5535,6 +5545,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     wstr d = docs.empty() ? known_folder(FOLDERID_Documents) : full_path(docs);
     g_docs_cfg = with_slash(d) + L"My Games\\FINAL FANTASY VII REMAKE\\Saved\\Config\\WindowsNoEditor\\";
     detect_store(); detect_gpu(); detect_cpu();
+#ifdef MATERIA_SCREENSHOTS
+    if (demo) { g_sys.gpu = L"NVIDIA GeForce RTX 4080 SUPER"; g_sys.vram_mb = 16376; g_sys.cpu = L"AMD Ryzen 7 7800X3D 8-Core Processor"; g_sys.l3 = 1; g_sys.vcache = false; }   // a sample PC
+#endif
 
     if (g_cli) {
         int rc = 0;

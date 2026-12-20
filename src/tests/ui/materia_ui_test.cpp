@@ -327,6 +327,21 @@ int wmain(int argc, wchar_t** argv) {
         check(lum(page_pixel(main)) < 80, "page is dark by default", fmt(L"%06x", page_pixel(main)));
     }
     shot("setup-100");
+    {   // the Mods tab has a Refresh button, and pressing it leaves the window responsive
+        select_tab(main, TAB_MODS);
+        HWND pg = shown_page(main), rb = pg ? child_by_text(pg, L"Refresh") : nullptr;
+        check(rb != nullptr, "Mods tab has a Refresh button");
+        if (rb) { SendMessageW(pg, WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(rb), BN_CLICKED), (LPARAM)rb); pump(300); }
+        DWORD_PTR q = 0;
+        check(SendMessageTimeoutW(main, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 5000, &q) != 0, "Refresh leaves the window responsive");
+        select_tab(main, TAB_SETUP);
+    }
+    {   // a setting not used in this graphics mode is dimmed, but its label stays enabled (a disabled static is blurry)
+        int off = 0, off_enabled = 0;
+        for (HWND pg : children(main, false)) for (HWND c : children(pg, false))
+            if (class_of(c) == L"Static" && GetPropW(c, L"MateriaOff")) { ++off; if (IsWindowEnabled(c)) ++off_enabled; }
+        check(off > 0 && off == off_enabled, "dimmed setting labels stay enabled", fmt(L"%d dimmed, %d enabled", off, off_enabled));
+    }
     {   // hovering the tab strip repaints it only when the hovered tab changes (it repainted on every move: flicker)
         HWND nav = child_by_class(main, L"MateriaNav");
         RECT r; GetClientRect(nav, &r);
