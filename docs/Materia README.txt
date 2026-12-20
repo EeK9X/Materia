@@ -19,10 +19,16 @@ Coming from FF7R Configurator 3.x: say Yes when Materia offers to move the old f
 
 
 MODS
-Each mod has a folder in Mods. For each one you want:
-1. Mods tab: select it, press Mod page, download the file named at the bottom of the window.
-2. Press Open folder and unzip the download there (right-click, Extract All). A single file just goes in.
-3. Press Install.
+Each mod has a folder in Mods, named for it. For each one you want:
+1. Mods tab: select it, press Mod page, download the file named under the list.
+2. Press Add download and pick what you downloaded (zip, 7z, rar or a single file), or drop it or its unzipped
+   folder on the window. Materia finds which mod it is and puts it in that mod's folder; an older download there
+   moves to Mods\_replaced. 7z and rar need a recent Windows 11; otherwise extract them first and add the folder.
+3. Say Yes to Install (or press Install later).
+Unzipping into the mod's folder yourself works too, in any layout. A file of a mod lying loose in Mods, or another
+mod's download in a mod's folder, is shown on its row; Install moves it where it belongs.
+The Needed column says when a mod isn't used beside another (Luma 3.x includes Streamline, for example), and
+Download says when a newer build exists elsewhere ("Newer: Luma 3.1 on Nexus").
 Materia checks the folder first: files it recognizes are installed, anything else is left out and listed.
 "Verified" means the file matches a build that was security-checked; anything else asks before installing.
 A download you change later (a newer build) is asked about again on Apply; until then the installed one stays.
@@ -39,15 +45,16 @@ on first start or with Mods, DLSS folder. DLSS updates then come from there.
   ReShade Async PSO   RenoDX Discord (Ritsu), dxgi.dll; instead of Async Shader     Mods\AsyncPSO
   RenoDX              github.com/clshortfuse/renodx/wiki/Mods, FF7 Remake snapshot  Mods\RenoDX
                       (HDR only; DLAA, FG and DLSS 5 build: RenoDX Discord)
-  Luma                github.com/Filoppi/Luma-Framework/releases, FF7 Remake zip    Mods\Luma
-                      (or the 3.x file on nexusmods.com/finalfantasy7remake/mods/1974)
+  Luma                nexusmods.com/finalfantasy7remake/mods/1974, main file (3.x)  Mods\Luma
+                      (GitHub's Luma-Framework zip is the older ReShade line)
   OptiScaler          github.com/wilsjo2/OptiScaler-DLSSNR-PreSR-Multipass/releases  Mods\OptiScaler
                       (OptiScaler-NR-<version>.zip; its nvfp4 folder is optional)
   DLSS-NR (DLSS 5)    github.com/RankFTW/rhi-repo/releases, newest dlssnr release   Mods\DLSS-NR
   DLSS updates        github.com/NVIDIA/DLSS/releases (or any NVIDIA-signed copy)   Mods\DLSS
   DLSS 5 add-on       nexusmods.com/finalfantasy7remake/mods/2231, main file        Mods\DLSS5
   Streamline          github.com/NVIDIA-RTX/Streamline/releases, SDK zip            Mods\Streamline
-  ReShade (optional)  reshade.me, add-on version: take ReShade64.dll out with 7-Zip  Mods\ReShade
+  ReShade (optional)  reshade.me, setup "with full add-on support"; don't run it:    Mods\ReShade
+                      Add download takes ReShade64.dll out of it
   FF7RemakeFix        codeberg.org/Lyall/FF7RemakeFix/releases                      Mods\FF7RemakeFix
   FOV Plus            nexusmods.com/finalfantasy7remake/mods/788                    Mods\FOVPlus
   SCSKiller           github.com/BlueHeisenberg/SCSKiller/releases, setup .exe      Mods\SCSKiller
@@ -57,8 +64,9 @@ Recommended setup (RTX): DX11 + Luma + OptiScaler + DLSS-NR, then SCSKiller (Com
   Luma        Replaces TAA with DLSS (Super Resolution) and adds HDR. Two lines: GitHub (ReShade + add-on, DX11) and
               Nexus 1974 3.x (standalone, no ReShade; also DX12, frame generation, a stutter fix, AO choices). With 3.x
               Materia leaves OptiScaler and the DLSS 5 add-on out (both need dxgi.dll or ReShade) and does not write its
-              settings: use Luma's own menu. Performance > Luma renderer (experimental) starts it on DX12. DX12 Luma has
-              not beaten RenoDX DLAA in speed so far, so DX11 stays the default.
+              settings: use Luma's own menu. Streamline stays out too (3.x brings its own), and DLSS updates go into
+              Luma\Bin, where 3.x loads them. Performance > Luma renderer (experimental) starts it on DX12. DX12 Luma
+              has not beaten RenoDX DLAA in speed so far, so DX11 stays the default.
   OptiScaler  DX11 only. Takes Luma's DLSS and adds DLSS 5 and Frame Generation. Insert opens its menu. Materia sets DLSS as
               its upscaler, loads ReShade through it and turns its update check off. Its engine.ini is not used.
   DLSS-NR     The DLSS 5 model, nvngx_dlssnr.dll, used by OptiScaler and the DLSS 5 add-on. RHI releases

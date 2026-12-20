@@ -1,0 +1,14 @@
+# Golden paths
+
+What "works" means for Materia, one test per line. Started with 4.17.0; older behavior is covered by
+`src/tests/configurator_tests.sh` (T1-T39), `src/tests/golden_tests.sh` and `src/tests/ui_tests.sh`.
+
+- Luma 3.x whose Luma folder was moved into Mods\Luma and dxgi.dll left loose in Mods is still Luma, and Install moves dxgi.dll in (T40)
+- Luma 3.x's own Streamline and DLSS files never mark its folder "Wrong folder" (T40)
+- With Luma 3.x, NVIDIA Streamline, OptiScaler and the DLSS 5 add-on show why they're not used and stay out (T40)
+- With Luma 3.x, a newer DLSS from DLSS updates goes into Luma\Bin, an older one never replaces Luma's (T40)
+- A mod's download in another mod's empty folder: Install moves it there, never over another download (T41)
+- Add download: zip, ReShade's setup exe, a single file, a folder and a file loose in Mods each land in their mod's folder; the old download goes to Mods\_replaced; unknown or unreadable archives say what to do (T42)
+- An older audited build shows where the newer one is (T43, needs local fixtures)
+- Every mod has its folder in the Mods folder, also in a picked one (T17)
+- Mods list: each column name starts where its cells' text starts (UI "column names line up with their cells")

@@ -89,6 +89,7 @@ if [ "${2:-}" = "test" ]; then
     echo "LOADER TESTS: $(grep -c ' PASS ' "$OUT/ff7r_loader_test.log") passed, $(grep -c ' FAIL ' "$OUT/ff7r_loader_test.log") failed"
     grep -q "TEST RESULT: 0 failure" "$OUT/ff7r_loader_test.log" || { grep ' FAIL ' "$OUT/ff7r_loader_test.log"; echo "loader tests FAILED, see $OUT/ff7r_loader_test.log"; exit 1; }
     $CXX -O2 -Wall -municode -static -static-libgcc -static-libstdc++ -s -o "$OUT/materia_ui_test.exe" "$SRC/tests/ui/materia_ui_test.cpp" -luser32 -lgdi32
+    $CC -O2 -s -o "$OUT/tar_stub.exe" "$SRC/tests/tar_stub.c"            # Windows' tar.exe, for the Add download tests
     bash "$SRC/tests/configurator_tests.sh" "$OUT" && CT=0 || CT=$?   # run every suite, then fail
     bash "$SRC/tests/golden_tests.sh" "$OUT" && GT=0 || GT=$?
     bash "$SRC/tests/ui_tests.sh" "$OUT" "${UI_SHOTS:-}" && UT=0 || UT=$?

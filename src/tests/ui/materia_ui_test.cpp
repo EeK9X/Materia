@@ -269,6 +269,19 @@ static COLORREF page_pixel(HWND main) {
     HDC dc = GetDC(nullptr); COLORREF c = GetPixel(dc, p.x, p.y); ReleaseDC(nullptr, dc);
     return c;
 }
+// Where text starts along a band of the screen: x of each run of text pixels after a gap wider than 'gap' (a column).
+static std::vector<int> text_starts(HDC dc, int x0, int x1, int y0, int y1, int gap) {
+    COLORREF bg = GetPixel(dc, x0 + 1, (y0 + y1) / 2);              // text starts further in
+    std::vector<int> starts; int last = -100000;
+    for (int x = x0; x < x1; ++x) {
+        bool ink = false;
+        for (int y = y0; y < y1 && !ink; ++y) { COLORREF c = GetPixel(dc, x, y); ink = abs(lum(c) - lum(bg)) > 40; }
+        if (!ink) continue;
+        if (x - last > gap) starts.push_back(x);
+        last = x;
+    }
+    return starts;
+}
 struct Tips { DWORD pid; std::vector<HWND> v; };
 static BOOL CALLBACK tips_cb(HWND h, LPARAM l) {
     Tips* t = (Tips*)l; DWORD pid = 0; GetWindowThreadProcessId(h, &pid);
@@ -334,6 +347,26 @@ int wmain(int argc, wchar_t** argv) {
         if (rb) { SendMessageW(pg, WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(rb), BN_CLICKED), (LPARAM)rb); pump(300); }
         DWORD_PTR q = 0;
         check(SendMessageTimeoutW(main, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 5000, &q) != 0, "Refresh leaves the window responsive");
+        HWND lv = nullptr; for (HWND c : children(pg, false)) if (class_of(c) == L"SysListView32") lv = c;
+        HWND hd = lv ? (HWND)SendMessageW(lv, LVM_GETHEADER, 0, 0) : nullptr;
+        check(hd != nullptr, "Mods tab has the mods list");
+        if (hd) {   // each column's name starts where its cells' text starts (the names sat further right)
+            RECT hr; GetWindowRect(hd, &hr);
+            RECT lc; GetClientRect(lv, &lc); POINT br = { lc.right, 0 }; ClientToScreen(lv, &br);
+            if (br.x < hr.right) hr.right = br.x;                    // not over the scrollbar
+            HDC dc = GetDC(nullptr);
+            int dpi = GetDeviceCaps(dc, LOGPIXELSX), h = hr.bottom - hr.top, gap = 12 * dpi / 96, tol = 2 * dpi / 96;
+            std::vector<int> names = text_starts(dc, hr.left, hr.right, hr.top + 2, hr.bottom - 2, gap);
+            std::vector<int> cells = text_starts(dc, hr.left, hr.right, hr.bottom + 2, hr.bottom + h, gap);
+            ReleaseDC(nullptr, dc);
+            int off = 0; wstr d;
+            for (int x : names) {
+                int best = 100000; for (int c : cells) if (abs(c - x) < abs(best)) best = c - x;
+                if (abs(best) > tol) ++off;
+                d += fmt(L"%d ", best);
+            }
+            check(names.size() >= 5 && off == 0, "column names line up with their cells", fmt(L"%d names, offsets ", (int)names.size()) + d);
+        }
         select_tab(main, TAB_SETUP);
     }
     {   // a setting not used in this graphics mode is dimmed, but its label stays enabled (a disabled static is blurry)

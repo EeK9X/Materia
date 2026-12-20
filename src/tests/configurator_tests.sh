@@ -423,7 +423,7 @@ printf reg > "$SDK/tools/ngx_driver_onscreenindicator.reg"
 mkdir -p "$LIB/reshade 6.8"; printf RS > "$LIB/reshade 6.8/ReShade64.dll"
 runw "$G2W" --mods-dir "$LW" --status
 check "T17 folder remembered" 'tr -d "\r" < $M/Data/Materia.ini | grep -q "^Mods=.*My Mods"'
-check "T17 no empty mod folders made there" '[ ! -e "$LIB/Luma" -a ! -e "$LIB/Async" ]'
+check "T17 a folder per mod made there too" '[ -d "$LIB/Luma" -a -d "$LIB/Async" ]'
 check "T17 Luma found by its files" 'grep "^Luma:" $T/cli.log | grep -q "in Mods.Luma-Final_Fantasy_VII_Remake (1)"'
 check "T17 DLSS SDK and ReShade found" 'grep "^DLSS:" $T/cli.log | grep -q "in Mods.DLSS_SDK_310.9.16" && grep "^ReShade:" $T/cli.log | grep -q "in Mods.reshade 6.8"'
 check "T17 SDK extras not reported" '! grep "^DLSS:" $T/cli.log | grep -q "left out"'
@@ -910,6 +910,80 @@ L="$MX/Mods/Luma"; printf luma > "$L/Luma-Final Fantasy VII Remake.addon"; print
 mx --mod-install Luma --allow-unverified --stack DX11
 mx --apply --stack DX11 --set LumaDx12=1
 check "T39 stays on DX11 and says why" '[ $RC -eq 0 ] && [ "$(gmode)" = DX11 ] && grep -q "needs Luma 3.x" $T/cli.log'
+
+echo "== T40 Luma 3.x moved up into the Mods folder: its Luma folder became Mods\\Luma, dxgi.dll lies loose in Mods"
+fresh t40; mx --apply
+L="$MX/Mods/Luma"; mkdir -p "$L/Bin/DXC" "$L/Bin/DLSS" "$L/Bin/Streamline" "$L/Shaders"
+printf DXC > "$L/Bin/DXC/dxcompiler.dll"; printf SLI > "$L/Bin/Streamline/sl.interposer.dll"; printf hlsl > "$L/Shaders/a.hlsl"
+cp $B/fixtures/ngx/nvngx_dlss_310.5.dll "$L/Bin/DLSS/nvngx_dlss.dll"; printf LUMA3DXGI > "$MX/Mods/dxgi.dll"
+mx --status
+check "T40 not taken for Streamline or DLSS files" '! grep "^Luma:" $T/cli.log | grep -q "Wrong folder"'
+check "T40 says dxgi.dll is loose in Mods" 'grep -q "^Luma: dxgi.dll is loose in Mods" $T/cli.log'
+mx --mod-install Luma --allow-unverified --stack DX11
+check "T40 Install moves dxgi.dll in and installs Luma" '[ $RC -eq 0 -a -f "$L/dxgi.dll" -a ! -e "$MX/Mods/dxgi.dll" -a "$(cat "$GX/dxgi.dll")" = LUMA3DXGI ]'
+check "T40 the Luma folder goes to <game>\\Luma" '[ "$(cat "$GX/Luma/Bin/DXC/dxcompiler.dll")" = DXC -a -f "$GX/Luma/Shaders/a.hlsl" -a ! -e "$GX/Bin" -a ! -e "$GX/Shaders" ]'
+mx --status --stack DX11
+check "T40 Streamline, OptiScaler and DLSS 5 add-on: not used beside Luma 3.x" 'grep "^Streamline:" $T/cli.log | grep -q "Luma 3.x includes it" && grep "^OptiScaler:" $T/cli.log | grep -q "Not with Luma 3.x" && grep "^DLSS5:" $T/cli.log | grep -q "Not with Luma 3.x"'
+mkdir -p "$MX/Mods/Streamline"; printf SLX > "$MX/Mods/Streamline/sl.interposer.dll"
+mx --mod-install Streamline --allow-unverified --stack DX11
+check "T40 Streamline stays out with Luma 3.x and says so" '[ $RC -eq 0 -a ! -e "$GX/sl.interposer.dll" ] && grep -q "Luma 3.x brings its own Streamline" $T/cli.log'
+mx --status --stack DX11
+check "T40 its row says it is kept out" 'grep "^Streamline:" $T/cli.log | grep -q "On, kept out"'
+cp $B/fixtures/ngx/nvngx_dlss_310.6.dll "$MX/Mods/DLSS/nvngx_dlss.dll"
+mx --mod-install DLSS --allow-unverified --stack DX11
+check "T40 a newer DLSS goes where Luma 3.x loads it" '[ $RC -eq 0 ] && cmp -s "$GX/Luma/Bin/DLSS/nvngx_dlss.dll" $B/fixtures/ngx/nvngx_dlss_310.6.dll && [ ! -e "$GX/nvngx_dlss.dll" ]'
+cp $B/fixtures/ngx/nvngx_dlss_310.5.dll "$MX/Mods/DLSS/nvngx_dlss.dll"; cp $B/fixtures/ngx/nvngx_dlss_310.6.dll "$L/Bin/DLSS/nvngx_dlss.dll"
+mx --apply --stack DX11 --allow-unverified
+check "T40 an older DLSS never replaces Luma's" 'cmp -s "$GX/Luma/Bin/DLSS/nvngx_dlss.dll" $B/fixtures/ngx/nvngx_dlss_310.6.dll'
+
+echo "== T41 a mod's download in another mod's folder: Install moves it to its own"
+fresh t41; mx --apply
+printf luma > "$MX/Mods/Async/Luma-Final Fantasy VII Remake.addon"; printf LUMADXGI > "$MX/Mods/Async/dxgi.dll"
+mx --mod-install Async --stack DX12
+check "T41 moved to Mods\\Luma, Async still empty" '[ $RC -eq 0 -a -f "$MX/Mods/Luma/dxgi.dll" -a -z "$(ls "$MX/Mods/Async")" ] && grep -q "Luma files moved to Mods.Luma" $T/cli.log'
+printf luma > "$MX/Mods/Async/Luma-Final Fantasy VII Remake.addon"; printf LUMADXGI > "$MX/Mods/Async/dxgi.dll"
+mx --mod-install Async --stack DX12
+check "T41 never over a download already there" '[ $RC -ne 0 -a -f "$MX/Mods/Async/dxgi.dll" ] && grep -q "holds Luma files" $T/cli.log'
+
+echo "== T42 Add download: archives, a zip inside an exe, single files and folders go to their mod's folder"
+SYS="$("$WINE" winepath -u 'C:\windows\system32' 2>/dev/null | tr -d '\r')"
+cp $B/tar_stub.exe "$SYS/tar.exe"
+fresh t42; mx --apply
+DL=$T/t42/dl; W="$DL/Luma-Final_Fantasy_VII_Remake 1974 3.1"; mkdir -p "$W/Luma/Bin/DXC" "$W/Luma/Shaders"
+printf LUMA3DXGI > "$W/dxgi.dll"; printf DXC > "$W/Luma/Bin/DXC/dxcompiler.dll"; printf hlsl > "$W/Luma/Shaders/a.hlsl"
+printf old > "$MX/Mods/Luma/old.addon"
+( cd "$W" && zip -q -0 -r "$DL/luma3.zip" . )
+dw(){ "$WINE" winepath -w "$1" | tr -d '\r'; }
+mx --add "$(dw "$DL/luma3.zip")" --status
+check "T42 zip: Luma, in Mods\\Luma, ready" '[ $RC -eq 0 -a -f "$MX/Mods/Luma/dxgi.dll" ] && grep -q "^add luma3.zip: OK Luma" $T/cli.log && grep -q "^Luma: Unverified" $T/cli.log'
+check "T42 the earlier download kept in Mods\\_replaced" 'ls "$MX/Mods/_replaced/"Luma*/old.addon >/dev/null 2>&1 && [ ! -e "$MX/Mods/_adding" ]'
+mx --add "$(dw "$W")"
+check "T42 folder: copied, the download stays where it was" '[ $RC -eq 0 -a -f "$W/dxgi.dll" -a -f "$MX/Mods/Luma/dxgi.dll" -a -f "$MX/Mods/Luma/Luma/Bin/DXC/dxcompiler.dll" ]'
+mkdir -p "$DL/rs"; printf RS64 > "$DL/rs/ReShade64.dll"; printf RS32 > "$DL/rs/ReShade32.dll"
+( cd "$DL/rs" && zip -q -0 "$DL/rs.zip" ReShade64.dll ReShade32.dll ); { printf 'MZ setup code '; cat "$DL/rs.zip"; } > "$DL/ReShade_Setup_6.9.1_Addon.exe"
+mx --add "$(dw "$DL/ReShade_Setup_6.9.1_Addon.exe")"
+check "T42 ReShade's setup: ReShade64.dll taken out of it" '[ $RC -eq 0 -a "$(cat "$MX/Mods/ReShade/ReShade64.dll")" = RS64 ]'
+printf reno > "$DL/renodx-ff7remake.addon64"
+mx --add "$(dw "$DL/renodx-ff7remake.addon64")"
+check "T42 a one-file mod" '[ $RC -eq 0 -a -f "$MX/Mods/RenoDX/renodx-ff7remake.addon64" -a -f "$DL/renodx-ff7remake.addon64" ]'
+printf FIX > "$MX/Mods/FF7RemakeFix_1.0.asi"
+mx --add "$(dw "$MX/Mods/FF7RemakeFix_1.0.asi")"
+check "T42 a file loose in Mods is moved, not copied" '[ $RC -eq 0 -a -f "$MX/Mods/FF7RemakeFix/FF7RemakeFix_1.0.asi" -a ! -e "$MX/Mods/FF7RemakeFix_1.0.asi" ]'
+printf hello > "$DL/notes.txt"; ( cd "$DL" && zip -q -0 "$DL/other.zip" notes.txt )
+mx --add "$(dw "$DL/other.zip")"
+check "T42 not a mod: says so, nothing left behind" '[ $RC -ne 0 -a ! -e "$MX/Mods/_adding" ] && grep -q "isn.t a mod Materia knows" $T/cli.log'
+printf x > "$DL/broken.7z"
+mx --add "$(dw "$DL/broken.7z")"
+check "T42 an archive Windows can't open: extract it yourself" '[ $RC -ne 0 ] && grep -q "Windows couldn.t open broken.7z" $T/cli.log'
+rm -f "$SYS/tar.exe"
+
+echo "== T43 an older audited build: the newer one and where it is"
+if [ -f "$B/fixtures/luma-github.addon" -a -f "$B/fixtures/luma-github-dxgi.dll" ]; then
+    fresh t43; mx --apply
+    cp "$B/fixtures/luma-github.addon" "$MX/Mods/Luma/Luma-Final Fantasy VII Remake.addon"; cp "$B/fixtures/luma-github-dxgi.dll" "$MX/Mods/Luma/dxgi.dll"
+    mx --status
+    check "T43 GitHub Luma: Luma 3.1 on Nexus is newer" 'grep -q "^Luma: Newer: Luma 3.1 on Nexus" $T/cli.log'
+else echo "NOT RUN T43 needs fixtures/luma-github.addon and luma-github-dxgi.dll (Luma GitHub 2026-11-16, not shipped)"; fi
 
 echo; echo "TOTAL FAILURES: $FAIL"
 [ $FAIL -eq 0 ]
