@@ -15,6 +15,7 @@ run_at() {   # run_at <WxH> <dpi> <name>
     local geo=$1 dpi=$2 name=$3 disp=:$((40 + RANDOM % 50))
     local T=$B/uitest-$name; rm -rf "$T"; mkdir -p "$T/Materia" "$T/game/End/Binaries/Win64" "$T/docs" "$T/shared"
     cp "$B/Materia.exe" "$B/version.dll" "$T/Materia/"
+    mkdir -p "$T/Materia/Mods/_replaced/Luma old"; printf old > "$T/Materia/Mods/_replaced/Luma old/dxgi.dll"   # an earlier download
     ln "$B/ff7remake_.exe" "$T/game/End/Binaries/Win64/" 2>/dev/null || cp "$B/ff7remake_.exe" "$T/game/End/Binaries/Win64/"
     Xvfb $disp -screen 0 ${geo}x24 >/dev/null 2>&1 & local XP=$!
     sleep 1

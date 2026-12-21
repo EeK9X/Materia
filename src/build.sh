@@ -86,7 +86,7 @@ if [ "${2:-}" = "test" ]; then
     # Fixtures: data-only DLLs with a version resource, standing in for DLSS runtimes of two versions
     mkdir -p "$OUT/fixtures/ngx"
     echo 'int x;' > "$OUT/obj/ngx.c"
-    for v in 310.5 310.6; do
+    for v in 310.5 310.6 2.13 2.14; do                            # (2.13, 2.14: Streamline versions)
         printf '1 VERSIONINFO\nFILEVERSION %s,0,0\nPRODUCTVERSION %s,0,0\nBEGIN\nEND\n' "${v/./,}" "${v/./,}" > "$OUT/obj/ngx.rc"
         $WINDRES "$OUT/obj/ngx.rc" -O coff -o "$OUT/obj/ngx_res.o"
         $CC -shared -s -o "$OUT/fixtures/ngx/nvngx_dlss_$v.dll" "$OUT/obj/ngx.c" "$OUT/obj/ngx_res.o"

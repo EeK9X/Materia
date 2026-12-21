@@ -347,6 +347,15 @@ int wmain(int argc, wchar_t** argv) {
         if (rb) { SendMessageW(pg, WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(rb), BN_CLICKED), (LPARAM)rb); pump(300); }
         DWORD_PTR q = 0;
         check(SendMessageTimeoutW(main, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 5000, &q) != 0, "Refresh leaves the window responsive");
+        {   HWND ob = pg ? child_by_text(pg, L"Delete old downloads\x2026") : nullptr;
+            RECT o = {}; if (ob) GetWindowRect(ob, &o);
+            bool room = ob != nullptr;                                 // the summary on that line ends before the button
+            for (HWND c : children(pg, true)) {
+                RECT t; GetWindowRect(c, &t);
+                if (c != ob && class_of(c) == L"Static" && t.top < o.bottom && t.bottom > o.top && t.left < o.left && t.right > o.left) room = false;
+            }
+            check(ob && IsWindowVisible(ob) && room, "old downloads in Mods\\_replaced: a Delete button, the summary makes room");
+        }
         HWND lv = nullptr; for (HWND c : children(pg, false)) if (class_of(c) == L"SysListView32") lv = c;
         HWND hd = lv ? (HWND)SendMessageW(lv, LVM_GETHEADER, 0, 0) : nullptr;
         check(hd != nullptr, "Mods tab has the mods list");
@@ -606,14 +615,14 @@ int wmain(int argc, wchar_t** argv) {
             shot("apply-unverified");
             if (ask) PostMessageW(ask, WM_COMMAND, IDNO, 0);
             wstr sum = close_summary(30000);
-            check(read_file(dst) == L"LUMADXGI" && sum.find(L"Skipped unverified files: Luma") != wstr::npos, "No keeps the installed file and says so", sum);
+            check(read_file(dst) == L"LUMADXGI" && sum.find(L"Not updated yet (unverified files): Luma") != wstr::npos, "No keeps the installed file and says so", sum);
             click_apply();
             ask = wait_dialog(L"audited list", 15000);
             if (ask) PostMessageW(ask, WM_COMMAND, IDYES, 0);
             for (int t = 0; t < 30000 && read_file(dst) != L"CHANGEDDXGI"; t += 250) Sleep(250);
             check(ask != nullptr && read_file(dst) == L"CHANGEDDXGI", "Yes installs the new file");
             sum = close_summary(30000);                                       // (this folder always has a note to show)
-            check(!sum.empty() && sum.find(L"Skipped") == wstr::npos, "Nothing skipped after Yes", sum);
+            check(!sum.empty() && sum.find(L"unverified") == wstr::npos, "Nothing skipped after Yes", sum);
             click_apply();
             wstr next;
             HWND d = wait_dialog(L"", 30000, &next);                          // the first dialog to show is the summary, not the question

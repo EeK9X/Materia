@@ -90,7 +90,7 @@ printf reno > $MD/RenoDX/renodx-ff7remake.addon64
 run --mod-install RenoDX --allow-unverified --stack DX12
 check "T5 RenoDX in, Luma's ReShade borrowed" '[ -f $G/renodx-ff7remake.addon64 -a "$(cat $G/dxgi.dll)" = LUMADXGI -a "$(owned dxgi.dll)" = RenoDX ]'
 check "T5 original dxgi kept" '[ "$(cat $G/materia/backup/G/dxgi.dll)" = MYDXGI ]'
-check "T5 Streamline note" 'grep -q "need the Streamline files" $T/cli.log'
+check "T5 Streamline note" 'grep -q "need NVIDIA Streamline" $T/cli.log'
 printf 'renoini' > $G/ReShade.ini
 run --apply --stack DX11
 check "T5 DX12 ReShade settings stored" '[ "$(cat $G/materia/reshade/DX12/ReShade.ini)" = renoini ] && ! grep -q renoini $G/ReShade.ini'
@@ -98,6 +98,10 @@ check "T5 dxgi now Luma's" '[ "$(cat $G/dxgi.dll)" = LUMADXGI -a "$(owned dxgi.d
 printf 'lumaini' > $G/ReShade.ini
 run --apply --stack DX12
 check "T5 settings swap" '[ "$(cat $G/ReShade.ini)" = renoini ] && head -1 $G/materia/reshade/DX11/ReShade.ini | grep -q "^lumaini"'
+printf '[GENERAL]\r\nX=1\r\n[INPUT]\r\nKeyScreenshot=0,0,0,0\r\n[SCREENSHOT]\r\nSavePath=.\\shots\r\n' > $G/ReShade.ini
+run --apply --stack DX11
+check "T5 the player's ReShade keys follow to the other mode, its own settings stay" 'tr -d "\r" < $G/ReShade.ini | grep -qx "KeyScreenshot=0,0,0,0" && tr -d "\r" < $G/ReShade.ini | grep -qx "SavePath=.\\\\shots" && head -1 $G/ReShade.ini | grep -q "^lumaini" && ! grep -q "^X=1" $G/ReShade.ini'
+run --apply --stack DX12; printf 'renoini' > $G/ReShade.ini
 run --mod-remove RenoDX --stack DX12
 check "T5 remove puts the original back" '[ $RC -eq 0 -a "$(cat $G/dxgi.dll)" = MYDXGI -a ! -e $G/renodx-ff7remake.addon64 -a ! -e $G/materia/backup/G/dxgi.dll ]'
 check "T5 ReShade settings stored when no ReShade" '[ ! -e $G/ReShade.ini -a "$(cat $G/materia/reshade/DX12/ReShade.ini)" = renoini ]'
@@ -112,7 +116,7 @@ run --mod-install DLSS5 --allow-unverified --stack DX11
 check "T6 rc 0" '[ $RC -eq 0 ]'
 check "T6 DLSS 5's ReShade wins" '[ "$(cat $G/dxgi.dll)" = D5DXGI -a "$(owned dxgi.dll)" = DLSS5 -a -f $G/reshade-shaders/Shaders/a.fx -a -f $G/REMAKE.ini ]'
 check "T6 DX11 ReShade settings back, preset and depth set" 'grep -q "^lumaini" $G/ReShade.ini && grep -q "PresetPath=.\\\\REMAKE.ini" $G/ReShade.ini && grep -q "RESHADE_DEPTH_INPUT_IS_REVERSED=1" $G/ReShade.ini'
-check "T6 nvngx_dlssnr note" 'grep -q "DLSS 5 needs Streamline" $T/cli.log'
+check "T6 nvngx_dlssnr note" 'grep -q "DLSS 5 isn.t ready" $T/cli.log'
 printf 'enabled=0\r\n' > $G/dlss5-feed.cfg
 run --mod-remove DLSS5 --stack DX11
 check "T6 removed, Luma's ReShade back" '[ ! -e $G/renodx-dlss5.addon64 -a ! -e $G/reshade-shaders -a ! -e $G/REMAKE.ini -a "$(cat $G/dxgi.dll)" = LUMADXGI ]'
@@ -127,7 +131,7 @@ mkdir -p $MD/Streamline/sl-2.13/bin/x64; S=$MD/Streamline/sl-2.13/bin/x64
 printf SLI > $S/sl.interposer.dll; printf SLC > $S/sl.common.dll; printf SLDLSS > $S/nvngx_dlss.dll; printf NR > $S/nvngx_dlssnr.dll
 run --mod-install Streamline --allow-unverified --stack DX11
 check "T7 files in" '[ "$(cat $G/sl.interposer.dll)" = SLI -a "$(cat $G/nvngx_dlss.dll)" = SLDLSS -a -f $G/nvngx_dlssnr.dll ]'
-check "T7 no dlssnr note now" '! grep -q "DLSS 5 needs Streamline" $T/cli.log'
+check "T7 no dlssnr note now" '! grep -q "DLSS 5 isn.t ready" $T/cli.log'
 run --mod-remove Streamline --stack DX11
 check "T7 Luma's DLSS back" '[ "$(cat $G/nvngx_dlss.dll)" = LUMADLSS -a ! -e $G/sl.interposer.dll -a ! -e $G/nvngx_dlssnr.dll ]'
 
@@ -140,9 +144,18 @@ printf h > $R/include/sl.h; printf l > $R/lib/x64/sl.interposer.lib; printf d > 
 mkdir -p "$MD/DLSS-NR/compat-fp16-310.9.16"; printf PATCHEDNR > "$MD/DLSS-NR/compat-fp16-310.9.16/nvngx_dlssnr.dll"
 run --mod-install Streamline --allow-unverified --stack DX11
 check "T7b SDK files flat, release builds only" '[ "$(cat $G/sl.interposer.dll)" = SLI2 -a "$(cat $G/nvngx_dlssg.dll)" = SLDG -a ! -e $G/sl.extra.dll -a ! -e $G/bin -a ! -e $G/sl.h -a ! -e $G/sl.interposer.lib ]'
-check "T7b DLSS 5 still needs the runtime" 'grep -q "DLSS 5 needs Streamline" $T/cli.log'
+check "T7b DLSS 5 still needs the runtime" 'grep -q "DLSS 5 isn.t ready" $T/cli.log'
 run --mod-install DLSS-NR --allow-unverified --stack DX11
-check "T7b DLSS-NR in" '[ "$(cat $G/nvngx_dlssnr.dll)" = PATCHEDNR -a "$(owned nvngx_dlssnr.dll)" = DLSS-NR ] && ! grep -q "DLSS 5 needs Streamline" $T/cli.log'
+check "T7b DLSS-NR in" '[ "$(cat $G/nvngx_dlssnr.dll)" = PATCHEDNR -a "$(owned nvngx_dlssnr.dll)" = DLSS-NR ] && ! grep -q "DLSS 5 isn.t ready" $T/cli.log'
+export MATERIA_TEST_NVDRIVER=61088; run --apply --stack DX11
+check "T7b DLSS 5 on an older NVIDIA driver: says which one it needs and which one this PC has" 'grep -q "needs NVIDIA driver 616.64 or newer, and this PC has 610.88" $T/cli.log'
+export MATERIA_TEST_NVDRIVER=61664; run --apply --stack DX11; unset MATERIA_TEST_NVDRIVER
+check "T7b driver 616.64: no driver note" '! grep -q "needs NVIDIA driver" $T/cli.log'
+cp $B/fixtures/ngx/nvngx_dlss_2.13.dll $G/sl.interposer.dll; run --apply --stack DX11
+check "T7b Streamline 2.13 in the game: DLSS 5 needs 2.14" 'grep -q "needs NVIDIA Streamline 2.14 or newer" $T/cli.log'
+cp $B/fixtures/ngx/nvngx_dlss_2.14.dll $G/sl.interposer.dll; run --apply --stack DX11
+check "T7b Streamline 2.14: no note" '! grep -q "Streamline 2.14 or newer" $T/cli.log'
+printf SLI2 > $G/sl.interposer.dll
 run --mod-remove DLSS-NR --stack DX11
 run --mod-remove Streamline --stack DX11
 check "T7b both out" '[ ! -e $G/nvngx_dlssnr.dll -a ! -e $G/sl.interposer.dll -a ! -e $G/nvngx_dlssg.dll -a "$(cat $G/nvngx_dlss.dll)" = LUMADLSS ]'
@@ -158,7 +171,7 @@ check "T7c OptiScaler is the proxy" '[ "$(cat $G/dxgi.dll)" = OPTI -a "$(owned d
 check "T7c ReShade loads as plug-in" '[ -f $G/ReShade64.dll ] && [ "$(cat $G/ReShade64.dll)" != OPTI ]'
 check "T7c ini: DLSS (DX11 via D3D12), FG 2x, LoadReShade, no update check" 'tr -d "\r" < $G/OptiScaler.ini | grep -qx "CheckForUpdate = false" && tr -d "\r" < $G/OptiScaler.ini | grep -qx "Dx11Upscaler = dlss_12" && tr -d "\r" < $G/OptiScaler.ini | grep -qx "InterpolationCount = 1" && tr -d "\r" < $G/OptiScaler.ini | grep -qx "FGOutput = XeFG" && tr -d "\r" < $G/OptiScaler.ini | grep -qx "Dx12Upscaler = dlss" && tr -d "\r" < $G/OptiScaler.ini | grep -qx "LoadReShade = true"'
 check "T7c chosen DLSS-NR in OptiScaler folder" '[ "$(cat $G/OptiScaler/nvngx_dlssnr.dll)" = PATCHEDNR -a "$(cat $G/nvngx_dlssnr.dll)" = PATCHEDNR ]'
-check "T7c RenoDX add-on out, engine.ini ignored" '[ ! -e $G/renodx-dlss5.addon64 -a ! -e $G/engine.ini ] && grep -q "OptiScaler gives DLSS 5" $T/cli.log'
+check "T7c RenoDX add-on out, engine.ini ignored" '[ ! -e $G/renodx-dlss5.addon64 -a ! -e $G/engine.ini ] && grep -q "OptiScaler already gives DLSS 5" $T/cli.log'
 run --mod-remove OptiScaler --stack DX11
 check "T7c removed: ReShade back as dxgi.dll" '[ -f $G/dxgi.dll -a ! -e $G/ReShade64.dll -a ! -e $G/OptiScaler.ini -a ! -e $G/OptiScaler ] && [ "$(cat $G/dxgi.dll)" != OPTI ]'
 check "T7c RenoDX add-on back" '[ -f $G/renodx-dlss5.addon64 ]'
@@ -476,7 +489,7 @@ runw "$G2W" --mod-install Async --stack DX12   # T17/T18 left DX11 on
 M2=$T/Materia2; mkdir -p $M2; cp $M/Materia.exe $M/version.dll $M2/
 ( cd $M2 && timeout 120 "$WINE" "$M2/Materia.exe" --dir "$G2W" --docs "$DW" --apply --stack DX12 ); RC=$?; tr -d '\r' < $M2/materia_cli.log > $T/cli.log
 check "T19 rc 0, Async kept" '[ $RC -eq 0 ] && cmp -s $G2/d3d12.dll $MD/Async/d3d12.dll'
-check "T19 note names it" 'grep -q "Left installed (not found in .*Materia2.Mods.*Async Shader Compile" $T/cli.log && ! grep -q "removed" $T/cli.log'
+check "T19 note names it" 'grep -q "Still in the game, though missing from .*Materia2.Mods.*Async Shader Compile" $T/cli.log && ! grep -q "removed" $T/cli.log'
 runw "$G2W" --mod-remove Async --stack DX12
 check "T19 turning it off still removes it" '[ $RC -eq 0 -a ! -e $G2/d3d12.dll ]'
 
@@ -572,7 +585,7 @@ check "T25 ReShade update check off" 'tr -d "\r" < $G3/ReShade.ini | grep -q "^C
 runw "$G3W" --mod-install Async --stack DX12
 check "T25 Async turns Async PSO off" '[ ! -e $G3/dxgi.dll -a "$(cat $G3/d3d12.dll)" = SCSREC ]'
 runw "$G3W" --mod-install AsyncPSO --allow-unverified --stack DX12
-check "T25 and back" '[ "$(cat $G3/dxgi.dll 2>/dev/null)" = APSO ] && grep -q "Async Shader Compile stays out\|ReShade Async PSO installed" $T/cli.log'
+check "T25 and back" '[ "$(cat $G3/dxgi.dll 2>/dev/null)" = APSO ] && grep -q "Async Shader Compile isn.t used\|ReShade Async PSO installed" $T/cli.log'
 runw "$G3W" --apply --stack DX12 --set ShadowFar=2
 check "T25 distant shadows Ultra" 'grep -q "r.Shadow.TexelsPerPixel 3" $G3/ff7_cvars_dx12.txt && grep -q "r.Shadow.CSM.TransitionScale 2" $G3/ff7_cvars_dx12.txt'
 runw "$G3W" --mod-remove AsyncPSO --stack DX12
@@ -735,24 +748,24 @@ L="$MX/Mods/Luma"; printf luma > "$L/Luma-Final Fantasy VII Remake.addon"; print
 mx --mod-install Luma --allow-unverified --stack DX11
 sleep 1; printf CHANGEDDXGI > "$L/dxgi.dll"
 mx --apply --stack DX11
-check "T31 Apply keeps the installed file and says why" '[ $RC -eq 0 -a "$(cat "$GX/dxgi.dll")" = LUMADXGI ] && grep -q "Skipped unverified files: Luma" $T/cli.log && [ -f "$GX/Luma-Final Fantasy VII Remake.addon" ]'
+check "T31 Apply keeps the installed file and says why" '[ $RC -eq 0 -a "$(cat "$GX/dxgi.dll")" = LUMADXGI ] && grep -q "Not updated yet (unverified files): Luma" $T/cli.log && [ -f "$GX/Luma-Final Fantasy VII Remake.addon" ]'
 mx --status
 check "T31 still listed as installed, files unverified" 'grep -q "^Luma: Unverified: dxgi.dll | Installed" $T/cli.log'
 mx --apply --stack DX11 --allow-unverified
-check "T31 trusted: the new file goes in" '[ $RC -eq 0 -a "$(cat "$GX/dxgi.dll")" = CHANGEDDXGI ] && ! grep -q "Skipped unverified" $T/cli.log'
+check "T31 trusted: the new file goes in" '[ $RC -eq 0 -a "$(cat "$GX/dxgi.dll")" = CHANGEDDXGI ] && ! grep -q "unverified files" $T/cli.log'
 mx --apply --stack DX11
-check "T31 not asked again for the same file" '[ "$(cat "$GX/dxgi.dll")" = CHANGEDDXGI ] && ! grep -q "Skipped unverified" $T/cli.log'
+check "T31 not asked again for the same file" '[ "$(cat "$GX/dxgi.dll")" = CHANGEDDXGI ] && ! grep -q "unverified files" $T/cli.log'
 fresh t31b; mx --apply
 L="$MX/Mods/Luma"; printf luma > "$L/Luma-Final Fantasy VII Remake.addon"; printf LUMADXGI > "$L/dxgi.dll"; printf reno > "$MX/Mods/RenoDX/renodx-ff7remake.addon64"
 mx --mod-install RenoDX --allow-unverified --stack DX12
-check "T31 ReShade is not borrowed from a mod nobody checked" '[ $RC -eq 0 -a ! -e "$GX/dxgi.dll" -a -f "$GX/renodx-ff7remake.addon64" ] && grep -q "Skipped unverified files: Luma" $T/cli.log'
+check "T31 ReShade is not borrowed from a mod nobody checked" '[ $RC -eq 0 -a ! -e "$GX/dxgi.dll" -a -f "$GX/renodx-ff7remake.addon64" ] && grep -q "Not updated yet (unverified files): Luma" $T/cli.log'
 mx --apply --stack DX12 --allow-unverified
 check "T31 trusted: borrowed" '[ "$(cat "$GX/dxgi.dll")" = LUMADXGI ]'
 mx --status
 check "T31 only the borrowed file was trusted, not the rest of that mod" 'grep -q "^Luma: Unverified: Luma-Final Fantasy VII Remake.addon" $T/cli.log'
 sleep 1; printf NEWERDXGI > "$L/dxgi.dll"
 mx --apply --stack DX12
-check "T31 the borrowed copy changes later: the installed ReShade stays for RenoDX" '[ $RC -eq 0 -a "$(cat "$GX/dxgi.dll")" = LUMADXGI -a -f "$GX/renodx-ff7remake.addon64" ] && grep -q "Skipped unverified files: Luma" $T/cli.log && ! grep -q "needs ReShade" $T/cli.log'
+check "T31 the borrowed copy changes later: the installed ReShade stays for RenoDX" '[ $RC -eq 0 -a "$(cat "$GX/dxgi.dll")" = LUMADXGI -a -f "$GX/renodx-ff7remake.addon64" ] && grep -q "Not updated yet (unverified files): Luma" $T/cli.log && ! grep -q "needs ReShade" $T/cli.log'
 
 echo "== T33 a held download leaves every other mod, and its own installed build, as they are"
 fresh t33; mx --apply
@@ -761,12 +774,12 @@ mx --mod-install Luma --allow-unverified --stack DX11; mx --mod-install ReShade 
 check "T33 set up: the ReShade mod's copy is the one installed" '[ $RC -eq 0 -a "$(cat "$GX/dxgi.dll")" = RSDXGI ]'
 sleep 1; printf luma2 > "$L/Luma-Final Fantasy VII Remake.addon"; printf extra > "$L/New-in-this-build.addon"
 mx --apply --stack DX11
-check "T33 Luma held: its old add-on and the ReShade that loads it stay" '[ $RC -eq 0 -a "$(cat "$GX/Luma-Final Fantasy VII Remake.addon")" = luma -a "$(cat "$GX/dxgi.dll")" = RSDXGI ] && grep -q "Skipped unverified files: Luma" $T/cli.log'
+check "T33 Luma held: its old add-on and the ReShade that loads it stay" '[ $RC -eq 0 -a "$(cat "$GX/Luma-Final Fantasy VII Remake.addon")" = luma -a "$(cat "$GX/dxgi.dll")" = RSDXGI ] && grep -q "Not updated yet (unverified files): Luma" $T/cli.log'
 sleep 1; printf RSNEWER > "$MX/Mods/ReShade/dxgi.dll"
 mx --apply --stack DX11
-check "T33 ReShade held: not swapped for another mod's copy" '[ $RC -eq 0 -a "$(cat "$GX/dxgi.dll")" = RSDXGI ] && grep -q "Skipped unverified files: .*ReShade" $T/cli.log'
+check "T33 ReShade held: not swapped for another mod's copy" '[ $RC -eq 0 -a "$(cat "$GX/dxgi.dll")" = RSDXGI ] && grep -q "Not updated yet (unverified files): .*ReShade" $T/cli.log'
 mx --apply --stack DX11 --allow-unverified
-check "T33 trusted: both new builds go in" '[ $RC -eq 0 -a "$(cat "$GX/Luma-Final Fantasy VII Remake.addon")" = luma2 -a "$(cat "$GX/dxgi.dll")" = RSNEWER ] && ! grep -q "Skipped unverified" $T/cli.log'
+check "T33 trusted: both new builds go in" '[ $RC -eq 0 -a "$(cat "$GX/Luma-Final Fantasy VII Remake.addon")" = luma2 -a "$(cat "$GX/dxgi.dll")" = RSNEWER ] && ! grep -q "unverified files" $T/cli.log'
 mx --mod-remove Luma --stack DX11; mx --mod-remove ReShade --stack DX11
 check "T33 removed clean" '[ ! -e "$GX/dxgi.dll" -a ! -e "$GX/Luma-Final Fantasy VII Remake.addon" ]'
 fresh t33b; mx --apply
@@ -777,7 +790,7 @@ check "T33 set up: OptiScaler in front, ReShade loaded by it" '[ $RC -eq 0 -a "$
 check "T33 an ini with plain line ends keeps them" '! grep -q "$(printf "\r")" "$GX/OptiScaler.ini" && grep -qx "FGInput = upscaler" "$GX/OptiScaler.ini"'
 sleep 1; printf OPTI11 > "$O/OptiScaler.dll"
 mx --apply --stack DX11
-check "T33 OptiScaler held: its installed build and route stay" '[ $RC -eq 0 -a "$(cat "$GX/dxgi.dll")" = OPTI10 -a "$(cat "$GX/ReShade64.dll")" = LUMADXGI ] && grep -q "Skipped unverified files: OptiScaler" $T/cli.log'
+check "T33 OptiScaler held: its installed build and route stay" '[ $RC -eq 0 -a "$(cat "$GX/dxgi.dll")" = OPTI10 -a "$(cat "$GX/ReShade64.dll")" = LUMADXGI ] && grep -q "Not updated yet (unverified files): OptiScaler" $T/cli.log'
 printf '\n[Menu]\nScale = 2\n' >> "$GX/OptiScaler.ini"; rm -rf "$GX/materia/gen"; printf x > "$GX/materia/gen"
 mx --apply --stack DX11 --allow-unverified
 check "T33 generated ini can't be written: the user's file keeps Materia's values" '[ "$(cat "$GX/dxgi.dll")" = OPTI11 ] && grep -qx "Dx11Upscaler = dlss_12" "$GX/OptiScaler.ini" && grep -qx "Scale = 2" "$GX/OptiScaler.ini"'
@@ -890,7 +903,7 @@ mx --apply --stack DX11
 check "T38 Apply writes no ReShade.ini for it, mode DX11" '[ $RC -eq 0 -a ! -e "$GX/ReShade.ini" -a "$(gmode)" = DX11 ]'
 mx --apply --stack DX11 --set Bloom=1 --set Vignette=1 --set MotionBlur=2 --set DLSSPreset=3
 check "T38 Luma's own settings win: Bloom and Vignette are not written, others still are" '[ $RC -eq 0 ] && grep -q "r.MotionBlurQuality 0" $GX/ff7_cvars_dx11.txt && ! grep -q "r.BloomQuality" $GX/ff7_cvars_dx11.txt && ! grep -q "ShowFlag.Vignette" $GX/ff7_cvars_dx11.txt && [ ! -e "$GX/ReShade.ini" ]'
-check "T38 and it says so" 'grep -q "Luma 3.x has its own settings, so they win" $T/cli.log'
+check "T38 and it says so" 'grep -q "Luma 3.x handles bloom and vignette" $T/cli.log'
 mx --apply --stack DX12 --set Bloom=1 --set Vignette=1
 check "T38 Luma not in use (DX12 mode): Materia's Bloom and Vignette are written again" '[ $RC -eq 0 ] && grep -q "r.BloomQuality 0" $GX/ff7_cvars_dx11.txt && grep -q "ShowFlag.Vignette 0" $GX/ff7_cvars_dx11.txt'
 mx --apply --stack DX11 --set Bloom=0 --set Vignette=0 --set MotionBlur=0 --set DLSSPreset=1
@@ -899,10 +912,14 @@ mx --mod-install ReShade --allow-unverified --stack DX11
 check "T38 a ReShade copy goes beside Luma as ReShade64.dll" '[ "$(cat "$GX/ReShade64.dll")" = RSDXGI -a "$(cat "$GX/dxgi.dll")" = LUMA3DXGI ]'
 O="$MX/Mods/OptiScaler"; printf OPTI10 > "$O/OptiScaler.dll"; printf 'Dx11Upscaler=auto\r\n' > "$O/OptiScaler.ini"
 mx --mod-install OptiScaler --allow-unverified --stack DX11
-check "T38 OptiScaler stays out (both are dxgi.dll) and says so" '[ "$(cat "$GX/dxgi.dll")" = LUMA3DXGI -a ! -e "$GX/OptiScaler.ini" ] && grep -q "OptiScaler is not used with Luma 3.x" $T/cli.log'
+check "T38 OptiScaler stays out (both are dxgi.dll) and says so" '[ "$(cat "$GX/dxgi.dll")" = LUMA3DXGI -a ! -e "$GX/OptiScaler.ini" ] && grep -q "OptiScaler isn.t used: it can.t run beside Luma 3.x" $T/cli.log'
 mx --mod-remove OptiScaler --stack DX11; mx --mod-remove ReShade --stack DX11
 mx --apply --stack DX11 --set LumaDx12=1
 check "T38 DX12 renderer: the loader starts DX12 and the Luma settings apply there" '[ $RC -eq 0 ] && [ "$(gmode)" = DX12 ] && grep -q "r.DynamicRes.MinScreenPercentage 67" $GX/ff7_cvars_dx12.txt && grep -q "Luma runs on DX12" $T/cli.log'
+mx --apply --stack DX11 --set LumaDx12=1 --set OwnMenu=1
+check "T38 the own menu on while Luma runs DX12: Apply says End won't open it and what to do" 'grep -q "in-game menu doesn.t work on DX12 yet" $T/cli.log'
+mx --apply --stack DX11 --set LumaDx12=1 --set OwnMenu=0
+check "T38 own menu off: no such note" '! grep -q "in-game menu doesn.t work on DX12" $T/cli.log'
 mx --apply --stack DX11 --set LumaDx12=0
 check "T38 DX12 renderer off: back to DX11 and the DX12 file is the plain one" '[ "$(gmode)" = DX11 ] && ! grep -q "r.DynamicRes.MinScreenPercentage 67" $GX/ff7_cvars_dx12.txt'
 mx --mod-remove Luma --stack DX11
@@ -930,7 +947,7 @@ mx --status --stack DX11
 check "T40 Streamline, OptiScaler and DLSS 5 add-on: not used beside Luma 3.x" 'grep "^Streamline:" $T/cli.log | grep -q "Luma 3.x includes it" && grep "^OptiScaler:" $T/cli.log | grep -q "Not with Luma 3.x" && grep "^DLSS5:" $T/cli.log | grep -q "Not with Luma 3.x"'
 mkdir -p "$MX/Mods/Streamline"; printf SLX > "$MX/Mods/Streamline/sl.interposer.dll"
 mx --mod-install Streamline --allow-unverified --stack DX11
-check "T40 Streamline stays out with Luma 3.x and says so" '[ $RC -eq 0 -a ! -e "$GX/sl.interposer.dll" ] && grep -q "Luma 3.x brings its own Streamline" $T/cli.log'
+check "T40 Streamline stays out with Luma 3.x and says so" '[ $RC -eq 0 -a ! -e "$GX/sl.interposer.dll" ] && grep -q "NVIDIA Streamline isn.t used: Luma 3.x has its own" $T/cli.log'
 mx --status --stack DX11
 check "T40 its row says it is kept out" 'grep "^Streamline:" $T/cli.log | grep -q "On, kept out"'
 cp $B/fixtures/ngx/nvngx_dlss_310.6.dll "$MX/Mods/DLSS/nvngx_dlss.dll"
@@ -988,6 +1005,13 @@ if [ -f "$B/fixtures/luma-github.addon" -a -f "$B/fixtures/luma-github-dxgi.dll"
     mx --status
     check "T43 GitHub Luma: Luma 3.1 on Nexus is newer" 'grep -q "^Luma: Newer: Luma 3.1 on Nexus" $T/cli.log'
 else echo "NOT RUN T43 needs fixtures/luma-github.addon and luma-github-dxgi.dll (Luma GitHub 2026-11-16, not shipped)"; fi
+if [ -f "$B/fixtures/luma31-dxgi.dll" -a -f "$B/fixtures/luma31-dxcompiler.dll" ]; then
+    fresh t43b; mx --apply
+    mkdir -p "$MX/Mods/Luma/Luma/Bin/DXC"
+    cp "$B/fixtures/luma31-dxgi.dll" "$MX/Mods/Luma/dxgi.dll"; cp "$B/fixtures/luma31-dxcompiler.dll" "$MX/Mods/Luma/Luma/Bin/DXC/dxcompiler.dll"
+    mx --status
+    check "T43 Luma 3.1 itself: its build, never \"Newer\" (DXC's \"Microsoft\" is not Luma's build)" 'grep -q "^Luma: Verified (3.1, Nexus 2026-12-13)" $T/cli.log'
+else echo "NOT RUN T43 Luma 3.1 needs fixtures/luma31-dxgi.dll and luma31-dxcompiler.dll (from the Nexus 1974 3.1 zip, not shipped)"; fi
 
 echo "== T44 Materia's own in-game menu: off by default, DX11 only, its key reaches the loader"
 run --apply --preset recommended --stack DX11
@@ -1008,12 +1032,12 @@ mx --mod-install Streamline --allow-unverified --stack DX11; mx --mod-install DL
 check "T45 both in the game without Luma" '[ -f "$GX/sl.interposer.dll" -a -f "$GX/nvngx_dlssnr.dll" ]'
 rm -f "$MX/Mods/Streamline/sl.interposer.dll" "$MX/Mods/DLSS-NR/nvngx_dlssnr.dll"
 mx --apply --stack DX11
-check "T45 without Luma 3.x an emptied folder still keeps its files" '[ -f "$GX/sl.interposer.dll" ] && grep -q "Left installed" $T/cli.log'
+check "T45 without Luma 3.x an emptied folder still keeps its files" '[ -f "$GX/sl.interposer.dll" ] && grep -q "Still in the game, though missing" $T/cli.log'
 sed -i 's/^Luma=0\r$/Luma=1\r/' "$GX/ff7r_loader.ini"                                         # Luma on, not applied yet
 mx --status --stack DX11
 check "T45 before Apply their rows say why and that Apply removes them" 'grep "^Streamline:" $T/cli.log | grep -q "Apply removes it | Luma 3.x includes it" && grep "^DLSS-NR:" $T/cli.log | grep -q "Apply removes it | Not used by Luma 3.x"'
 mx --apply --stack DX11
-check "T45 Apply with Luma 3.x: Streamline and DLSS-NR files come out" '[ $RC -eq 0 -a "$(cat "$GX/dxgi.dll")" = LUMA3DXGI -a ! -e "$GX/sl.interposer.dll" -a ! -e "$GX/nvngx_dlssnr.dll" ] && ! grep -q "Left installed" $T/cli.log'
+check "T45 Apply with Luma 3.x: Streamline and DLSS-NR files come out" '[ $RC -eq 0 -a "$(cat "$GX/dxgi.dll")" = LUMA3DXGI -a ! -e "$GX/sl.interposer.dll" -a ! -e "$GX/nvngx_dlssnr.dll" ] && ! grep -q "Still in the game, though missing" $T/cli.log'
 
 echo; echo "TOTAL FAILURES: $FAIL"
 [ $FAIL -eq 0 ]

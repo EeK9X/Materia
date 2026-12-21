@@ -25,6 +25,7 @@ Each mod has a folder in Mods, named for it. For each one you want:
    folder on the window. Materia finds which mod it is and puts it in that mod's folder; an older download there
    moves to Mods\_replaced. 7z and rar need a recent Windows 11; otherwise extract them first and add the folder.
 3. Say Yes to Install (or press Install later).
+Delete old downloads (Mods tab, shown while Mods\_replaced has files) sends those earlier downloads to the Recycle Bin.
 Unzipping into the mod's folder yourself works too, in any layout. A file of a mod lying loose in Mods, or another
 mod's download in a mod's folder, is shown on its row; Install moves it where it belongs.
 The Needed column says when a mod isn't used beside another (Luma 3.x includes Streamline, for example; Apply
@@ -184,7 +185,8 @@ Materia folder   Materia.exe, version.dll (FF7R Loader), Mods\<mod>, Data\Materi
                  presets)
 Settings copy    Only if you turn it on: %APPDATA%\Materia Settings or your folder
 Game folder      xinput1_3.dll (FF7R Loader), ff7r_loader.ini (settings), ff7_cvars*.txt (written by Apply; ff7_cvars_user.txt is
-                 yours), materia\ (installed.txt, backup, ReShade settings per mode, materia.log)
+                 yours), materia\ (installed.txt, backup, ReShade settings per mode, materia.log).
+                 Your ReShade keys and screenshot settings follow you from mode to mode.
 Engine.ini       Documents\My Games\FINAL FANTASY VII REMAKE\Saved\Config\WindowsNoEditor (Materia's blocks are marked)
 
 

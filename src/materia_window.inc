@@ -29,6 +29,7 @@ static bool key_in(const wchar_t* const* list, const wchar_t* k) {
 }
 
 static int  g_win_mask = M_OFF;          // Materia's mode mask (M_DX11 ...)
+static bool g_win_luma3 = false;         // Luma 3.x is in the game: its own menu (Insert) owns bloom, vignette and the DLSS model
 static int  g_win_sel[64];               // choice per option, as saved
 static int  g_win_scale = 67;            // custom render scale
 static int  g_win_fov = 90;              // FOV slider
@@ -53,6 +54,7 @@ static bool win_shows(int i) {
     const Opt& o = OPTS[i];
     if (!(o.modes & g_win_mask)) return false;
     if (!wcscmp(o.key, L"FOV")) return true;
+    if (g_win_luma3 && (!wcscmp(o.key, L"Bloom") || !wcscmp(o.key, L"Vignette") || !wcscmp(o.key, L"DLSSPreset"))) return false;
     return o.tgt == T_RUN && !key_in(SKIP_KEYS, o.key);
 }
 static bool win_live(int i) {
@@ -336,8 +338,14 @@ static DWORD WINAPI win_worker(LPVOID) {
     return 0;
 }
 
+static bool win_luma3_files() {          // <game>\Luma\Bin: only Luma 3.x has it
+    wchar_t lb[MAX_PATH]; _snwprintf(lb, MAX_PATH, L"%lsLuma\\Bin", g_dir); lb[MAX_PATH - 1] = 0;
+    DWORD a = GetFileAttributesW(lb);
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
+}
 static void win_load() {
     g_win_mask = win_mode_mask();
+    g_win_luma3 = g_win_mask == M_DX11 && win_luma3_files();
     wchar_t v[128];
     ini_str(L"Configurator", L"Preset", L"", v, 128);
     int preset = _wcsicmp(v, L"Vanilla") == 0 ? PR_VANILLA : PR_RECOMMENDED;
@@ -434,7 +442,8 @@ static void win_draw_page(int pg) {
 }
 static void win_draw_footer() {
     if (g_win_note[0]) ImGui::TextWrapped("%s", g_win_note);
-    ImGui::TextDisabled("DLSS model, mods and startup options: in Materia.");
+    if (g_win_luma3) ImGui::TextDisabled("Bloom, vignette, DLSS model: in Luma's menu (Insert). Mods: in Materia.");
+    else ImGui::TextDisabled("DLSS model, mods and startup options: in Materia.");
 }
 static void win_draw(reshade::api::effect_runtime*) {
     win_draw_header();

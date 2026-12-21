@@ -3029,6 +3029,18 @@ int wmain(int argc, wchar_t** argv) {
         g_win_mask = M_DX12;
         CHECK(win_shows(rs) && !win_shows(up) && win_live(vg), "DX12 window: plain render scale, live vignette");
         g_win_mask = M_DX11;
+        {
+            int bl = opt_index(L"Bloom");
+            bool before = win_shows(bl) && win_shows(vg);
+            wchar_t d[MAX_PATH]; _snwprintf(d, MAX_PATH, L"%lsLuma", g_dir); CreateDirectoryW(d, nullptr);
+            wcscat(d, L"\\Bin"); CreateDirectoryW(d, nullptr);
+            bool found = win_luma3_files();
+            g_win_luma3 = true;
+            bool hidden = !win_shows(bl) && !win_shows(vg) && !win_shows(dl) && win_shows(up);
+            g_win_luma3 = false;
+            RemoveDirectoryW(d); d[wcslen(d) - 4] = 0; RemoveDirectoryW(d);
+            CHECK(before && found && hidden && !win_luma3_files(), "Luma 3.x in the game: bloom, vignette and DLSS model only in Luma's menu");
+        }
         CHECK(stored_choice(up, L"Quality (67%)", PR_RECOMMENDED) == 2 && stored_choice(up, L"Quality", PR_RECOMMENDED) == 2 &&
               stored_choice(up, L"5", PR_RECOMMENDED) == 5 && stored_choice(up, L"", PR_VANILLA) == 0 && stored_choice(up, L"", PR_RECOMMENDED) == 2,
               "stored choice: label, stem, index, preset");
