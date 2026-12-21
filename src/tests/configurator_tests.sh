@@ -998,5 +998,22 @@ run --apply --stack DX12 --set OwnMenu=1 --set OwnMenuKey=2
 check "T44 not in DX12: the loader gets the default" '[ $RC -eq 0 -a "$(iniget Features OwnMenu)" = 0 -a "$(iniget Features OwnMenuKey)" = End ]'
 run --apply --preset recommended --stack DX11
 
+echo "== T45 Streamline and DLSS-NR installed before Luma 3.x, their folders emptied since: Luma 3.x takes them out"
+fresh t45; mx --apply
+L="$MX/Mods/Luma"; mkdir -p "$L/Bin/DXC" "$L/Shaders"; printf DXC > "$L/Bin/DXC/dxcompiler.dll"; printf hlsl > "$L/Shaders/a.hlsl"; printf LUMA3DXGI > "$L/dxgi.dll"
+mx --mod-install Luma --allow-unverified --stack DX11; mx --mod-remove Luma --stack DX11      # trusted, then off
+mkdir -p "$MX/Mods/Streamline" "$MX/Mods/DLSS-NR"
+printf SLX > "$MX/Mods/Streamline/sl.interposer.dll"; printf NRX > "$MX/Mods/DLSS-NR/nvngx_dlssnr.dll"
+mx --mod-install Streamline --allow-unverified --stack DX11; mx --mod-install DLSS-NR --allow-unverified --stack DX11
+check "T45 both in the game without Luma" '[ -f "$GX/sl.interposer.dll" -a -f "$GX/nvngx_dlssnr.dll" ]'
+rm -f "$MX/Mods/Streamline/sl.interposer.dll" "$MX/Mods/DLSS-NR/nvngx_dlssnr.dll"
+mx --apply --stack DX11
+check "T45 without Luma 3.x an emptied folder still keeps its files" '[ -f "$GX/sl.interposer.dll" ] && grep -q "Left installed" $T/cli.log'
+sed -i 's/^Luma=0\r$/Luma=1\r/' "$GX/ff7r_loader.ini"                                         # Luma on, not applied yet
+mx --status --stack DX11
+check "T45 before Apply their rows say why and that Apply removes them" 'grep "^Streamline:" $T/cli.log | grep -q "Apply removes it | Luma 3.x includes it" && grep "^DLSS-NR:" $T/cli.log | grep -q "Apply removes it | Not used by Luma 3.x"'
+mx --apply --stack DX11
+check "T45 Apply with Luma 3.x: Streamline and DLSS-NR files come out" '[ $RC -eq 0 -a "$(cat "$GX/dxgi.dll")" = LUMA3DXGI -a ! -e "$GX/sl.interposer.dll" -a ! -e "$GX/nvngx_dlssnr.dll" ] && ! grep -q "Left installed" $T/cli.log'
+
 echo; echo "TOTAL FAILURES: $FAIL"
 [ $FAIL -eq 0 ]

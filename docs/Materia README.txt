@@ -27,7 +27,8 @@ Each mod has a folder in Mods, named for it. For each one you want:
 3. Say Yes to Install (or press Install later).
 Unzipping into the mod's folder yourself works too, in any layout. A file of a mod lying loose in Mods, or another
 mod's download in a mod's folder, is shown on its row; Install moves it where it belongs.
-The Needed column says when a mod isn't used beside another (Luma 3.x includes Streamline, for example), and
+The Needed column says when a mod isn't used beside another (Luma 3.x includes Streamline, for example; Apply
+takes such a mod's files out of the game), and
 Download says when a newer build exists elsewhere ("Newer: Luma 3.1 on Nexus").
 Materia checks the folder first: files it recognizes are installed, anything else is left out and listed.
 "Verified" means the file matches a build that was security-checked; anything else asks before installing.

@@ -12,3 +12,4 @@ What "works" means for Materia, one test per line. Started with 4.17.0; older be
 - An older audited build shows where the newer one is (T43, needs local fixtures)
 - Every mod has its folder in the Mods folder, also in a picked one (T17)
 - Mods list: each column name starts where its cells' text starts (UI "column names line up with their cells")
+- With Luma 3.x, Streamline and DLSS-NR installed earlier come out on Apply, even when their folders are empty; their rows say so first (T45)

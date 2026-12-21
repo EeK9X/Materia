@@ -2905,7 +2905,7 @@ static const Known KNOWN[] = {
     { L"Luma", L"Luma-Final Fantasy VII Remake.addon", "5856434465227316c98f7cab68acb11f4df3dd9b3b85426f14b92d77e8379c05", L"GitHub 2026-11-16" },
     // Luma 3.1 (Nexus 1974, 2026-12-13): the standalone framework, no ReShade or add-on. Third-party DLLs sit under Luma\\Bin
     // (NVIDIA's are accepted by signature); dxgi.dll is Luma itself.
-    { L"Luma", L"dxgi.dll", "4fd8d9f907b5d3deaec29a93220f4eaae111fd28cd2397419e1b5b33a7a09854", L"Luma 3.1 (Nexus 2026-12-13)" },
+    { L"Luma", L"dxgi.dll", "4fd8d9f907b5d3deaec29a93220f4eaae111fd28cd2397419e1b5b33a7a09854", L"3.1, Nexus 2026-12-13" },
     { L"Luma", L"Luma\\Bin\\FidelityFXFG\\amd_fidelityfx_framegeneration_dx12.dll", "e6843252f58b0341a0d80f6a20bc0d840643ee95bc48c22cac08745344577bb6", L"AMD" },
     { L"Luma", L"Luma\\Bin\\FidelityFXFG\\amd_fidelityfx_loader_dx12.dll", "e2191d3c0828be45eb8affd4e3ec0378f2293adc345b772a7170edcf3b021ecb", L"AMD" },
     { L"Luma", L"Luma\\Bin\\FidelityFXSR\\amd_fidelityfx_loader_dx12.dll", "e2191d3c0828be45eb8affd4e3ec0378f2293adc345b772a7170edcf3b021ecb", L"AMD" },
@@ -2941,7 +2941,7 @@ static const Known KNOWN[] = {
 // The newest audited build of a mod (its Known "what") and where it is, when an older one is still recognized.
 struct Newest { const wchar_t* mod; const wchar_t* build; const wchar_t* where; };
 static const Newest NEWEST[] = {
-    { L"Luma", L"Luma 3.1 (Nexus 2026-12-13)", L"Luma 3.1 on Nexus" },
+    { L"Luma", L"3.1, Nexus 2026-12-13", L"Luma 3.1 on Nexus" },
     { L"OptiScaler", L"0.10.3.3", L"OptiScaler-NR 0.10.3.3 on GitHub" },
 };
 static const Newest* newer_build(const wchar_t* mod, const wstr& build) {
@@ -3523,7 +3523,7 @@ static bool luma_dx12() {
 // asks what would happen if that mod were added).
 static void decide_use(int stack, const ModScan* sc, const bool* on, int assume, bool* use, wstr* why, wstr* notes) {
     int luma = mod_index(L"Luma"), dlss5 = mod_index(L"DLSS5"), opti = mod_index(L"OptiScaler"), sl = mod_index(L"Streamline");
-    int apso = mod_index(L"AsyncPSO"), async = mod_index(L"Async");
+    int apso = mod_index(L"AsyncPSO"), async = mod_index(L"Async"), nr = mod_index(L"DLSS-NR");
     for (int m = 0; m < MOD_COUNT; ++m) use[m] = on[m] && active_in(m, stack) && (m == assume || sc[m].state == SC_READY);
     auto out = [&](int m, const wchar_t* short_why, const wchar_t* note) {
         if (!use[m]) return;
@@ -3535,6 +3535,7 @@ static void decide_use(int stack, const ModScan* sc, const bool* on, int assume,
         out(opti, L"Not with Luma 3.x", L" OptiScaler is not used with Luma 3.x yet (both are dxgi.dll), so it stays out.");
         out(dlss5, L"Not with Luma 3.x", L" The DLSS 5 add-on needs the ReShade line of Luma, so it stays out with Luma 3.x.");
         out(sl, L"Luma 3.x includes it", L" Luma 3.x brings its own Streamline, so NVIDIA Streamline stays out.");
+        out(nr, L"Not used by Luma 3.x", L" Only DLSS 5 uses nvngx_dlssnr.dll, and Luma 3.x doesn't, so it stays out.");
     }
     if (use[dlss5] && !use[luma]) out(dlss5, L"Needs Luma", L" The DLSS 5 add-on needs Luma, so it stays out.");
     if (use[dlss5] && use[opti]) out(dlss5, L"OptiScaler gives DLSS 5", L" OptiScaler gives DLSS 5, so the RenoDX DLSS 5 add-on stays out.");
@@ -3714,15 +3715,25 @@ static bool sync_mods(int stack, bool vanilla, bool undo_all, wstr& err, wstr& n
     int removed = 0, added = 0, restored = 0, failed = 0;
     // A mod that is on for this mode but has no usable copy in the Mods folder (Materia.exe run from another folder,
     // Mods folder moved or emptied) keeps what it has installed: only turning it off or changing mode removes it.
-    std::vector<bool> kept(MOD_COUNT, false);
+    // A mod that another one includes or rules out (decide_use) is never kept: its files come out.
+    std::vector<bool> kept(MOD_COUNT, false), out(MOD_COUNT, false);
     bool kept_reshade = false;
+    {
+        bool on[MOD_COUNT], use[MOD_COUNT];
+        for (int m = 0; m < MOD_COUNT; ++m) on[m] = mod_on(m);
+        for (int m = 0; m < MOD_COUNT; ++m) {
+            wstr why[MOD_COUNT];
+            decide_use(stack, sc.data(), on, m, use, why, nullptr);
+            out[m] = !why[m].empty();
+        }
+    }
     // 1. Files Materia put there that are no longer wanted, or now come from another copy.
     for (size_t i = 0; i < st.files.size(); ++i) {
         Owned f = st.files[i];
         int wi = -1; for (size_t k = 0; k < w.size(); ++k) if (ieq(w[k].dest, f.dest)) wi = (int)k;
         if (wi >= 0 && want_sha[wi] == f.sha) { st.files[i].mod = MODS[w[wi].mod].id; continue; }   // same file, maybe a new owner
         int om = mod_index(f.mod);
-        if (wi < 0 && !vanilla && !undo_all && om > 0 && mod_on(om) && active_in(om, stack) && (sc[om].state != SC_READY || is_held(om))) {
+        if (wi < 0 && !vanilla && !undo_all && om > 0 && mod_on(om) && active_in(om, stack) && !out[om] && (sc[om].state != SC_READY || is_held(om))) {
             kept[om] = sc[om].state != SC_READY;
             if (ieq(f.dest, L"G\\dxgi.dll") || ieq(f.dest, L"G\\ReShade64.dll")) kept_reshade = true;
             continue;
@@ -4069,7 +4080,10 @@ static wstr state_text(int m, const State& st, int& tone) {
         tone = TONE_GOOD; return L"Installed v" + g_sys.loader;
     }
     if (d.kind == K_INSTALLER) { bool in = !scs_folder().empty(); tone = in ? TONE_GOOD : TONE_DIM; return in ? L"Installed" : L"Not installed"; }
-    if (mod_installed(m, st)) { tone = TONE_GOOD; return L"Installed"; }
+    if (mod_installed(m, st)) {
+        if (!g_super[m].empty() && mod_on(m) && (d.modes & STACK_MASK[g_stack]) && !vanilla_mode()) { tone = TONE_WARN; return L"Apply removes it"; }
+        tone = TONE_GOOD; return L"Installed";
+    }
     if (mod_on(m)) {
         if (vanilla_mode()) { tone = TONE_DIM; return L"Off (vanilla): Apply"; }
         if (!g_super[m].empty() && (d.modes & STACK_MASK[g_stack])) { tone = TONE_INFO; return L"On, kept out"; }
@@ -4680,7 +4694,7 @@ static void build_mods_page() {
     SendMessageW(g_mods_list, WM_SETFONT, (WPARAM)g_font, TRUE);
     g_lay.push_back({ g_mods_list, pg, { 25, 61, 935, 403 }, H_PROP, V_STRETCH, F_TEXT });
     ListView_SetExtendedListViewStyle(g_mods_list, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_INFOTIP);
-    struct C { const wchar_t* t; int w; } cols[] = { { L"Mod", 190 }, { L"What it does", 300 }, { L"Needed", 120 }, { L"Download", 150 }, { L"Status", 146 } };
+    struct C { const wchar_t* t; int w; } cols[] = { { L"Mod", 190 }, { L"What it does", 210 }, { L"Needed", 160 }, { L"Download", 200 }, { L"Status", 146 } };
     for (int i = 0; i < 5; ++i) {
         LVCOLUMNW c = {}; c.mask = LVCF_TEXT | LVCF_WIDTH; c.pszText = (LPWSTR)cols[i].t; c.cx = S(cols[i].w);
         g_mods_col_base[i] = cols[i].w;
