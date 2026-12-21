@@ -1885,7 +1885,7 @@ static void report_mods() {
     if (g_mods.luma && !g_mods.dxgi) logln("WARNING: Luma add-on found but no dxgi.dll (ReShade); Luma will not load");
     if (g_mods.luma && g_mods.renodx) logln("WARNING: Luma and RenoDX are both present. Both replace the HDR output; keep one.");
     if (g_mods.dlss5 && !g_mods.luma)   logln("WARNING: DLSS 5 add-on found but no Luma; it works on top of Luma's DLSS (DX11)");
-    if (g_mods.dlss5 && !g_mods.dlssnr) logln("WARNING: DLSS 5 add-on found but no nvngx_dlssnr.dll; put it in Materia's Mods\\DLSS-NR folder and press Install");
+    if (g_mods.dlss5 && !g_mods.dlssnr) logln("WARNING: DLSS 5 add-on found but no nvngx_dlssnr.dll; add it to NVIDIA files on Materia's Mods tab and press Apply");
     if (g_mods.renodx) logln("RenoDX: Streamline %s, nvngx_dlssnr.dll %s (needed for its DLAA / Frame Generation / Neural Rendering)",
                              g_mods.streamline ? "yes" : "NO", g_mods.dlssnr ? "yes" : "NO");
     if (g_mods.scskiller && g_mods.scs_chain) logln("note: SCSKiller's recorder runs alongside d3d12.scskiller-next.dll (the d3d12.dll mod it renamed)");

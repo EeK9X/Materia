@@ -5,9 +5,10 @@ replaces FFVIIHook.
 
 - **Presets and settings:** graphics mode (DX11 + Luma or DX12), frame cap, render scale, field of view with in-game
   hotkeys, shadows, shader cache and more. They're applied through the game's own config files.
-- **Mods, done safely:** you download each mod from its own page and hand Materia the zip (Add download, or drop it
-  on the window). Materia puts it in the right folder, checks it, installs it and removes it again, restoring every
-  file it replaced. It says when a mod isn't needed beside another and when a newer build exists. It bundles no mods.
+- **Mods, done safely:** each mod row has Download (opens its page), Install… (hand Materia the zip, or drop it on
+  the window) and Enable. Materia puts the download in the right folder, checks it, enables and disables it, and
+  restores every file it replaced. Quick setup opens the pages of whatever your graphics mode still needs. It
+  bundles no mods and downloads nothing itself.
 - **FF7R Loader** (`version.dll`, installed into the game as `xinput1_3.dll`): developer console, loose files,
   ini priority, exclusive fullscreen, FOV and an in-game settings window (ReShade overlay, or Materia's own menu, experimental). Every game address is
   found by signature and cross-checked, so after a game update a feature it can't match safely stays off instead

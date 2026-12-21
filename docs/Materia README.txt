@@ -1,9 +1,9 @@
-Materia 4.14.1  -  FINAL FANTASY VII REMAKE INTERGRADE (Steam and Epic)
+Materia  -  FINAL FANTASY VII REMAKE INTERGRADE (Steam and Epic)
 
 Settings, presets and a mod manager, with FF7R Loader (replaces FFVIIHook; goes into the game as xinput1_3.dll). Two setups:
 
-  DX11 + Luma (recommended)    DLSS upscaling (TAA replaced), HDR. DLSS 5 and Frame Generation with OptiScaler.
-  DX12 + Async Shader Compile  Fewer stutters. RenoDX: HDR, DLAA, Frame Generation. No DLSS upscaling.
+  DX11 + Luma (recommended)    DLSS, FSR or XeSS upscaling (TAA replaced), frame generation and HDR (Luma 3.x).
+  DX12 + Async Shader Compile  Fewer stutters. RenoDX: HDR, DLAA, frame generation and DLSS 5. No upscaling.
 
 Materia is portable: keep its folder anywhere (not inside the game). Its settings stay in that folder (Data).
 Every change it makes can be undone, and Uninstall removes it completely.
@@ -19,77 +19,63 @@ Coming from FF7R Configurator 3.x: say Yes when Materia offers to move the old f
 
 
 MODS
-Each mod has a folder in Mods, named for it. For each one you want:
-1. Mods tab: select it, press Mod page, download the file named under the list.
-2. Press Add download and pick what you downloaded (zip, 7z, rar or a single file), or drop it or its unzipped
-   folder on the window. Materia finds which mod it is and puts it in that mod's folder. If that folder already has
-   a download, Materia asks before replacing it and sends the old files to the Recycle Bin, so each mod keeps only
-   its newest copy. 7z and rar need a recent Windows 11; otherwise extract them first and add the folder.
-3. Say Yes to Install (or press Install later).
+The Mods tab lists every supported mod by job: Main, Shared files, Extras. For each one you want:
+1. Select it and press Download. Its page opens; get the file named under the list.
+2. Press Install... and pick what you downloaded (zip, 7z, rar or a single file), or drop it or its unzipped folder
+   on the window. Materia finds which mod it is and puts it in that mod's folder in Mods. If the folder already has
+   a download, Materia asks before replacing it and sends the old files to the Recycle Bin. 7z and rar need a
+   recent Windows 11; otherwise extract them first and add the folder.
+3. Say Yes to "Enable it now?" (or press Enable later). Disable takes it out of the game again.
+Quick setup enables the downloaded mods the selected graphics mode needs and opens the pages of what's missing.
 Unzipping into the mod's folder yourself works too, in any layout. A file of a mod lying loose in Mods, or another
-mod's download in a mod's folder, is shown on its row; Install moves it where it belongs.
-The Needed column says when a mod isn't used beside another (Luma 3.x includes Streamline, for example; Apply
-takes such a mod's files out of the game), and
-Download says when a newer build exists elsewhere ("Newer: Luma 3.1 on Nexus").
-Materia checks the folder first: files it recognizes are installed, anything else is left out and listed.
-"Verified" means the file matches a build that was security-checked; anything else asks before installing.
+mod's download in a mod's folder, is shown on its row; Enable moves it where it belongs.
+The Status column says when a mod isn't used in this graphics mode and why ("Needs Luma"); Apply takes such a mod's
+files out of the game. Download says when a newer build exists elsewhere.
+"Verified" means the file matches a build that was security-checked; anything else asks before it goes in.
 A download you change later (a newer build) is asked about again on Apply; until then the installed one stays.
-NVIDIA files count as verified when NVIDIA's signature is valid. Remove takes a mod out and puts back any file
-it replaced. Mods of the other graphics mode wait and go in when you switch (Apply).
+NVIDIA files count as verified when NVIDIA's signature is valid.
 Keep your downloads between Materia versions: pick a folder outside Materia's (e.g. D:\Mod Library) on first start,
 or later with Mods, Change Mods folder (it offers to move what's there). Any folder names work; Materia finds each
-mod by its files (DLSS Sorter's SR/RR/FG output too).
+mod by its files.
 DLSS folder: keep NVIDIA's DLSS files in one folder for all games (e.g. DLSS Sorter's output) and point Materia to it
-on first start or with Mods, DLSS folder. DLSS updates then come from there.
+on first start or with Mods, DLSS folder. NVIDIA files then also come from there.
 
   Mod                 Download                                                      Folder
-  Async Shader        nexusmods.com/finalfantasy7remake/mods/2130, main file        Mods\Async
-  RenoDX              github.com/clshortfuse/renodx/wiki/Mods, FF7 Remake snapshot  Mods\RenoDX
-                      (HDR only; DLAA, FG and DLSS 5 build: RenoDX Discord)
+  Main
   Luma                nexusmods.com/finalfantasy7remake/mods/1974, main file (3.x)  Mods\Luma
-                      (GitHub's Luma-Framework zip is the older ReShade line)
-  OptiScaler          github.com/wilsjo2/OptiScaler-DLSSNR-PreSR-Multipass/releases  Mods\OptiScaler
-                      (OptiScaler-NR-<version>.zip; its nvfp4 folder is optional)
-  DLSS-NR (DLSS 5)    github.com/RankFTW/rhi-repo/releases, newest dlssnr release   Mods\DLSS-NR
-  DLSS updates        github.com/NVIDIA/DLSS/releases (or any NVIDIA-signed copy)   Mods\DLSS
-  DLSS 5 add-on       nexusmods.com/finalfantasy7remake/mods/2231, main file        Mods\DLSS5
-  Streamline          github.com/NVIDIA-RTX/Streamline/releases, SDK zip            Mods\Streamline
-  ReShade (optional)  reshade.me, setup "with full add-on support"; don't run it:    Mods\ReShade
-                      Add download takes ReShade64.dll out of it
-  FF7RemakeFix        codeberg.org/Lyall/FF7RemakeFix/releases                      Mods\FF7RemakeFix
-  FOV Plus            nexusmods.com/finalfantasy7remake/mods/788                    Mods\FOVPlus
+  RenoDX              github.com/clshortfuse/renodx/wiki/Mods, FF7 Remake snapshot  Mods\RenoDX
+                      (HDR only; DLAA, frame generation and DLSS 5: RenoDX Discord build)
+  Async Shader        nexusmods.com/finalfantasy7remake/mods/2130, main file        Mods\Async
+  Shared files
+  ReShade             reshade.me, setup "with full add-on support"; don't run it:    Mods\ReShade
+                      Install... takes ReShade64.dll out of it
+  NVIDIA files        github.com/NVIDIA-RTX/Streamline/releases (SDK zip), DLSS     Mods\NVIDIA
+                      files (github.com/NVIDIA/DLSS/releases), nvngx_dlssnr.dll
+  Extras
   SCSKiller           github.com/BlueHeisenberg/SCSKiller/releases, setup .exe      Mods\SCSKiller
+  FF7RemakeFix        codeberg.org/Lyall/FF7RemakeFix/releases (ultrawide, 16:10)   Mods\FF7RemakeFix
 
-Recommended setup (RTX): DX11 + Luma + OptiScaler + DLSS-NR, then SCSKiller (Compile shaders).
-  Each mod does one job; shared files are installed once:
-  Luma        Replaces TAA with DLSS (Super Resolution) and adds HDR. Two lines: GitHub (ReShade + add-on, DX11) and
-              Nexus 1974 3.x (standalone, no ReShade; also DX12, frame generation, a stutter fix, AO choices). With 3.x
-              Materia leaves OptiScaler and the DLSS 5 add-on out (both need dxgi.dll or ReShade). Materia's Bloom,
-              Vignette and DLSS model win: each Apply writes them into Luma.toml (and Bloom and Vignette into RenoDX's
-              settings), so a change in their own menus lasts until the next Apply. Streamline stays out too (3.x
-              brings its own), and DLSS updates go into Luma\Bin, where 3.x loads them. Performance > Luma renderer
-              (experimental) starts it on DX12. DX12 Luma has not beaten RenoDX DLAA in speed so far, so DX11 stays
-              the default.
-  OptiScaler  DX11 only. Takes Luma's DLSS and adds DLSS 5 and Frame Generation. Insert opens its menu. Materia sets DLSS as
-              its upscaler, loads ReShade through it and turns its update check off. Its engine.ini is not used.
-  DLSS-NR     The DLSS 5 model, nvngx_dlssnr.dll, used by OptiScaler and the DLSS 5 add-on. RHI releases
-              (github.com/RankFTW/rhi-repo). RTX 20-40: the patched one. RTX 50: the normal one.
-  DLSS        Newer DLSS files: nvngx_dlss.dll (SR), nvngx_dlssg.dll (FG), nvngx_dlssnr.dll (DLSS 5).
-              Keep one subfolder per version if you like. The newest version is always used, from any mod;
-              to go back, delete the newer one and Apply. Setup and Tools show the versions in use.
-  ReShade     Included with Luma. One copy serves every add-on: dxgi.dll, or ReShade64.dll with OptiScaler.
-              Mods\ReShade is only for a newer ReShade (add-on version).
-Other DLSS 5 route: the DLSS 5 add-on (Nexus 2231, F6 toggles it) with Streamline. It stays out while OptiScaler
-  is installed. Streamline: unzip NVIDIA's SDK as it is (Materia takes bin\x64), or the 2.13 set from the Discord.
-DX12: RenoDX gives DLAA (native resolution), Frame Generation and DLSS 5 with Streamline and DLSS-NR.
+Each mod does one job; shared files go in once:
+  Luma        Luma 3.x (Nexus 1974): a standalone dxgi.dll that replaces TAA with DLSS, FSR or XeSS, adds frame
+              generation (DLSS, FSR or XeSS) and HDR. Insert opens its menu. Materia's Bloom, Vignette and DLSS model
+              win: each Apply writes them into Luma.toml, so a change in Luma's menu lasts until the next Apply.
+              Performance > Luma renderer (experimental) starts it on DX12. The older, ReShade-based Luma (GitHub)
+              is no longer used: its row says so, and Apply removes a copy an older Materia installed.
+  RenoDX      DX12: HDR, and with the Discord build DLAA (native resolution), frame generation and DLSS 5. It is a
+              ReShade add-on, so it needs the ReShade row's download.
+  ReShade     Loads RenoDX. Beside Luma it is optional and goes in as ReShade64.dll, which Luma loads.
+  NVIDIA files  Any NVIDIA files: Streamline SDK (unzip it as it is; Materia takes bin\x64), nvngx_dlss.dll (SR),
+              nvngx_dlssg.dll (FG), nvngx_dlssnr.dll (DLSS 5; RTX 20-40 need the patched one). Subfolders are fine;
+              the newest of each file is used. With Luma 3.x only DLSS goes in (into Luma\Bin, if newer than
+              Luma's own); with RenoDX, Streamline and DLSS 5 go in too. DLSS 5 needs NVIDIA driver 616.64 or newer
+              and Streamline 2.14 or newer.
+No longer supported: OptiScaler, the DLSS 5 add-on and FOV Plus (Luma 3.x, RenoDX and Materia's own FOV cover
+  them). Apply removes copies an older Materia installed; downloads left in Mods stay until you delete them.
 DLSS render scale (Display): DLAA 100, Quality 67, Balanced 58, Performance 50, Ultra Performance 33, or Custom
   (33-67%, or 100). The scale is fixed, so it never drops under load; "Game default" lets the game lower it.
   The Materia tab in game shows the scale actually used ("Rendering: 67%"). A change there applies within a second.
 DLSS model (Display): Auto (K; M at Performance; L at Ultra Performance), or a letter. L and M need DLSS 310.5+.
-  Materia sets it in Luma (ReShade.ini [Luma]) and OptiScaler. Letters newer DLLs add (N, O) are listed already.
-OptiScaler: Materia runs its DLSS through D3D12 in DX11 (needed for its frame generation and DLSS 5) and sets
-  Frame generation (Display): Off, 2x, 3x or 4x.
-  Settings you save in OptiScaler's menu stay; the ones Materia sets (upscaler, DLSS model, frame generation) follow Materia.
+  Materia sets it in Luma (Luma.toml). Letters newer DLLs add (N, O) are listed already.
 DLSS indicator (Tools): NVIDIA's on-screen label with the DLSS version, preset and real render size. Asks for admin.
 SCSKiller: precompiles shaders, DX11 and DX12. Tools, Shaders: Compile shaders, Shader cache, Frame times.
   Portable SCSKiller works too: pick its SCSKiller.exe once. Materia never touches its recorder files.
@@ -121,7 +107,6 @@ HDR         Display page, HDR (Windows): On at launch turns Windows HDR on when 
             when the game closes. HDR settings in the game, Luma and RenoDX stay at their defaults.
 FOV         Display page, Field of view: gameplay only, cutscenes keep theirs (game: 55). In game: F7 / F8
             adjust (saved), F9 back to the game's FOV (F7/F8 step on from it), F10 recommended 90 and back. Change the keys under FOV keys.
-            Don't combine with FOV Plus.
 In-game     Quality, In-game options: Set recommended writes the game's Graphics options on Apply (HDR ones are
             left alone; backup: ff7remakedevice.sav.ff7r-backup).
 Vignette    Image page: Off removes it completely (the game's and Luma's). Chromatic aberration Off too.
@@ -140,8 +125,9 @@ blurs, proving settings reach the game. Log: ff7r_loader.log in the game folder,
 
 
 TROUBLESHOOTING
-- Won't start after adding a mod: Remove that mod (Mods tab), or pick Game default and Apply.
-- DLSS 5 does nothing: DLSS-NR installed? OptiScaler: Insert, Neural Rendering on. Add-on: F6. RenoDX: tick Neural Rendering.
+- Won't start after adding a mod: Disable that mod (Mods tab), or pick Game default and Apply.
+- DLSS 5 does nothing: DX12 with RenoDX's Discord build, nvngx_dlssnr.dll in NVIDIA files, driver 616.64+, and
+  Neural Rendering ticked in RenoDX.
 - Settings change nothing: Apply again (Materia replaces FFVIIHook and old version.dll copies), then run the
   anti-placebo test. No ff7r_loader.log after a start = the loader did not run.
 - After a game update: the loader checks every place it changes in the game and leaves off any feature it can't
@@ -153,7 +139,7 @@ TROUBLESHOOTING
 
 
 UNDO
-Remove (Mods tab)    One mod out; what it replaced goes back.
+Disable (Mods tab)   One mod out; what it replaced goes back.
 Restore vanilla      Every mod and the loader out of the game; other mods' files go to materia\set-aside.
 (Options)            Materia, your settings and Mods stay. Apply puts everything back. Saves stay.
 Uninstall            Options, Uninstall (or Materia.exe --uninstall). Undoes every Materia change, then deletes

@@ -351,6 +351,18 @@ int wmain(int argc, wchar_t** argv) {
         HWND lv = nullptr; for (HWND c : children(pg, false)) if (class_of(c) == L"SysListView32") lv = c;
         HWND hd = lv ? (HWND)SendMessageW(lv, LVM_GETHEADER, 0, 0) : nullptr;
         check(hd != nullptr, "Mods tab has the mods list");
+        {   // the buttons in the order a user needs them: get it, install it, enable it; then Open folder and Quick setup
+            const wchar_t* names[] = { L"Download \x2197", L"Install\x2026", L"Enable", L"Open folder", L"Quick setup" };
+            int last = -100000; bool order = true; wstr got;
+            for (const wchar_t* n : names) {
+                HWND b = child_by_text(pg, n);
+                if (!b && !wcscmp(n, L"Enable")) b = child_by_text(pg, L"Disable");
+                RECT r = {}; if (b) GetWindowRect(b, &r);
+                if (!b || r.left <= last) order = false; else last = r.left;
+                got += wstr(n) + (b ? L" found; " : L" missing; ");
+            }
+            check(order, "Mods tab buttons: Download, Install, Enable, Open folder, Quick setup, left to right", got);
+        }
         if (hd) {   // each column's name starts where its cells' text starts (the names sat further right)
             RECT hr; GetWindowRect(hd, &hr);
             RECT lc; GetClientRect(lv, &lc); POINT br = { lc.right, 0 }; ClientToScreen(lv, &br);
@@ -365,7 +377,7 @@ int wmain(int argc, wchar_t** argv) {
                 if (!t.empty()) names.push_back(t[0]);
                 x0 += w;
             }
-            std::vector<int> cells = text_starts(dc, hr.left, hr.right, hr.bottom + 2, hr.bottom + h, gap);
+            std::vector<int> cells = text_starts(dc, hr.left, hr.right, hr.bottom + 2, hr.bottom + 3 * h, gap);   // a group heading and its first mods
             ReleaseDC(nullptr, dc);
             int off = 0; wstr d;
             for (int x : names) {
@@ -593,7 +605,7 @@ int wmain(int argc, wchar_t** argv) {
         check(exists(g_exe) && exists(g_dir + L"Data\\Materia.ini") && IsWindow(main), "Uninstall Cancel leaves everything");
     }
 
-    // ---- Add download over an earlier download: asks first; No keeps it, Yes keeps only the new one (old files to the Recycle Bin)
+    // ---- Install… over an earlier download: asks first; No keeps it, Yes keeps only the new one (old files to the Recycle Bin)
     {
         wstr mods = g_dir + L"Mods\\", old = mods + L"RenoDX\\renodx-old.addon64", fresh = mods + L"RenoDX\\renodx-ff7remake.addon64";
         CreateDirectoryW(mods.c_str(), nullptr); CreateDirectoryW((mods + L"RenoDX").c_str(), nullptr); CreateDirectoryW((g_dir + L"dl").c_str(), nullptr);
@@ -602,7 +614,7 @@ int wmain(int argc, wchar_t** argv) {
         COPYDATASTRUCT cd = { 0x4D414444, (DWORD)((list.size() + 1) * sizeof(wchar_t)), (void*)list.c_str() };   // as if dropped on the window
         auto add = [&]() { DWORD_PTR r = 0; return SendMessageTimeoutW(main, WM_COPYDATA, 0, (LPARAM)&cd, SMTO_ABORTIFHUNG, 5000, &r) && r; };
         wstr q; HWND d = add() ? wait_dialog(L"Replace it with", 15000, &q) : nullptr;
-        check(d && q.find(L"renodx-ff7remake.addon64") != wstr::npos && q.find(L"Recycle Bin") != wstr::npos, "Add download over an earlier one asks first", q);
+        check(d && q.find(L"renodx-ff7remake.addon64") != wstr::npos && q.find(L"Recycle Bin") != wstr::npos, "Install over an earlier download asks first", q);
         if (d) PostMessageW(d, WM_COMMAND, IDNO, 0);
         for (int t = 0; t < 10000 && exists(mods + L"_adding"); t += 250) pump(250);   // the dialog closes, then Materia tidies up
         check(exists(old) && !exists(fresh) && !exists(mods + L"_adding"), "No keeps the earlier download as it was",
@@ -618,8 +630,9 @@ int wmain(int argc, wchar_t** argv) {
     }
 
     // ---- Luma installed and DX11 + Luma saved from the command line, for the changed-download check after the restart
-    CreateDirectoryW((g_dir + L"Mods").c_str(), nullptr); CreateDirectoryW((g_dir + L"Mods\\Luma").c_str(), nullptr);
-    put_file(g_dir + L"Mods\\Luma\\Luma-Final Fantasy VII Remake.addon", "luma"); put_file(g_dir + L"Mods\\Luma\\dxgi.dll", "LUMADXGI");
+    for (const wchar_t* d : { L"Mods", L"Mods\\Luma", L"Mods\\Luma\\Luma", L"Mods\\Luma\\Luma\\Bin", L"Mods\\Luma\\Luma\\Bin\\DXC" })   // Luma 3.x layout
+        CreateDirectoryW((g_dir + d).c_str(), nullptr);
+    put_file(g_dir + L"Mods\\Luma\\Luma\\Bin\\DXC\\dxcompiler.dll", "DXC"); put_file(g_dir + L"Mods\\Luma\\dxgi.dll", "LUMADXGI");
     bool luma_ok = run_cli(L"--mod-install Luma --allow-unverified --stack DX11") && run_cli(L"--apply --stack DX11");
 
     // ---- a dragged size is not kept

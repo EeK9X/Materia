@@ -20,7 +20,8 @@
 //          [--key KeyDown|KeyUp|KeyToggle|KeyRecommended=<key>]... [--save-preset <name>]   (--preset also takes a saved name)
 //   --delete-preset <name> remove a preset saved with Save as preset (Materia.ini)
 //   --rename-preset <old> <new> rename a saved preset
-//   --mod-install <id>  --mod-remove <id>  [--allow-unverified]   one mod from Mods\<id> (ids: see MODS[])
+//   --mod-install <id>  --mod-remove <id>  [--allow-unverified]   Enable or Disable one mod from Mods\<id> (ids: see MODS[])
+//   --add <download>       Install...: a download into its mod's folder   --quick-setup   Quick setup (logs the pages it would open)
 //   --status               write each mod's folder check and state to the log
 //   --mods-dir <folder>|""  use that Mods folder ("" = Materia's own)   --move-mods <folder>  move the downloads there and use it
 //   --migrate              move an FF7R Configurator 3.x layout aside (ff7r_stacks, mods in the game folder)
@@ -106,7 +107,7 @@ static COLORREF tone_color(int tone);
 static HWND  g_preset, g_sys_text, g_report_edit, g_custom_res, g_test_btn, g_scale_edit, g_scale_bar;
 // Preset defaults: g_base is the preset the settings start from; a setting that differs from it is "changed".
 static int   g_base = PR_RECOMMENDED;
-static HWND  g_reset[64], g_page_state[16], g_page_reset[16], g_reset_all, g_preset_state, g_mod_summary, g_install_missing, g_fix_btn;
+static HWND  g_reset[64], g_page_state[16], g_page_reset[16], g_reset_all, g_preset_state, g_mod_summary, g_fix_btn;
 static int   g_marked_base[64];             // preset whose default each combo marks now (-1: none yet)
 static int   g_mod_need[32], g_mod_tone[32], g_mod_ftone[32], g_mod_ntone[32];  // per mod: 2 required / 1 optional / 0 not used; text tone (see TONE_*)
 static int   g_summary_tone = 0, g_preset_tone = 0, g_page_tone[16];
@@ -126,7 +127,7 @@ static const wchar_t* const FOV_KEY_IDS[4] = { L"KeyDown", L"KeyUp", L"KeyToggle
 static const wchar_t* const FOV_KEY_DEF[4] = { L"F7", L"F8", L"F9", L"F10" };
 static HWND  g_key[4];
 static wstr  g_key_cli[4];
-static HWND  g_mods_list, g_preset_desc, g_textsize, g_apply_btn, g_mod_buttons[6];
+static HWND  g_mods_list, g_preset_desc, g_textsize, g_apply_btn, g_mod_buttons[4];
 static bool  g_dirty = false;          // choices changed since the last Apply or load
 static bool  g_scale_sync = false;     // the slider is writing the scale box
 static HFONT g_font, g_bold, g_small, g_head, g_title, g_link;
@@ -189,9 +190,9 @@ enum {
     ID_RADIO0 = 200, ID_PRESET = 210, ID_REFRESH, ID_OPEN_STACKS, ID_OPEN_GAME,
     ID_T_LAUNCH = 300, ID_T_GAME, ID_T_ENGINEINI, ID_T_LOG, ID_T_COPY, ID_T_USER, ID_T_FIX, ID_T_TEST,
     ID_T_UNINSTALL, ID_T_VANILLA, ID_T_SCS_COMPILE, ID_T_SCS_CACHE, ID_T_SCS_OPEN, ID_T_BACKUP, ID_T_RESTORE, ID_T_DLSSIND,
-    ID_T_INGAME, ID_THEME, ID_MODS_LIST, ID_MOD_INSTALL, ID_MOD_REMOVE, ID_MOD_FOLDER, ID_MOD_PAGE, ID_T_UPDATE, ID_T_COPYSET, ID_MOD_ADD,
+    ID_T_INGAME, ID_THEME, ID_MODS_LIST, ID_MOD_INSTALL, ID_MOD_FOLDER, ID_MOD_PAGE, ID_T_UPDATE, ID_T_COPYSET, ID_MOD_ADD,
     ID_TEXTSIZE = 260, ID_SUBNAV0 = 240, ID_MANAGE_MODS = 270, ID_LINK_REPO, ID_LINK_LICENSE, ID_LINK_KOFI,
-    ID_RESET_ALL = 220, ID_INSTALL_MISSING, ID_MODS_PICK, ID_MODS_REFRESH, ID_DLSS_PICK, ID_SAVE_PRESET, ID_DEL_PRESET, ID_REN_PRESET, ID_PAGE_RESET0 = 230,
+    ID_RESET_ALL = 220, ID_QUICK_SETUP, ID_MODS_PICK, ID_MODS_REFRESH, ID_DLSS_PICK, ID_SAVE_PRESET, ID_DEL_PRESET, ID_REN_PRESET, ID_PAGE_RESET0 = 230,
     ID_CUSTOM_RES = 400, ID_SCALE_EDIT, ID_SCALE_BAR, ID_KEY0 = 410, ID_COMBO0 = 1000, ID_RESET0 = 2000,
 };
 
@@ -831,7 +832,7 @@ static void render_size(int stack, unsigned& w, unsigned& h) {
     double sc = scale_of(stack) / 100.0;
     w = (unsigned)(w * sc + 0.5); h = (unsigned)(h * sc + 0.5);
 }
-// DLSS model preset for Luma and OptiScaler: NVSDK_NGX_DLSS_Hint_Render_Preset (0 default, 5 E, 6 F, 10 J, 11 K,
+// DLSS model preset for Luma: NVSDK_NGX_DLSS_Hint_Render_Preset (0 default, 5 E, 6 F, 10 J, 11 K,
 // 12 L, 13 M...). Auto follows NVIDIA's advice: K, M for Performance, L for Ultra Performance.
 static int dlss_preset() {
     int o = opt_index(L"DLSSPreset");
@@ -1073,53 +1074,9 @@ static wstr unique_path(const wstr& p) {
 static bool move_any(const wstr& src, const wstr& dst) {
     return MoveFileExW(src.c_str(), dst.c_str(), is_dir(src) ? 0 : (MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED)) != 0;
 }
-// The DLSS 5 add-on and its dlss5-feed shader read the game's depth through ReShade, and this game's depth is reversed:
-// ReShade.ini needs RESHADE_DEPTH_INPUT_IS_REVERSED=1 in [GENERAL] PreprocessorDefinitions (Luma's own ReShade.ini
-// leaves it out). Returns false only when the file exists but could not be rewritten.
-static bool reshade_depth_fix(wstr& notes) {
-    static const char KEY[] = "RESHADE_DEPTH_INPUT_IS_REVERSED";
-    wstr p = g_game + L"ReShade.ini";
-    str d;
-    if (is_file(p) && !read_file(p, d)) return false;
-    if (d.size() >= 2 && (unsigned char)d[0] == 0xFF && (unsigned char)d[1] == 0xFE) return true;   // UTF-16: not ReShade's
-    const char* nl = d.find("\r\n") != str::npos || d.empty() ? "\r\n" : "\n";
-    std::vector<str> lines;
-    for (size_t a = 0; a <= d.size();) {
-        size_t b = d.find('\n', a); if (b == str::npos) b = d.size();
-        str l = d.substr(a, b - a); if (!l.empty() && l.back() == '\r') l.pop_back();
-        if (b < d.size() || !l.empty()) lines.push_back(l);
-        a = b + 1;
-    }
-    int gen = -1, def = -1, end = (int)lines.size();
-    for (int i = 0; i < (int)lines.size(); ++i) {
-        const str& l = lines[i];
-        if (!l.empty() && l[0] == '[') { if (gen >= 0 && end == (int)lines.size() && i > gen) end = i; if (_stricmp(l.c_str(), "[GENERAL]") == 0) { gen = i; end = (int)lines.size(); } continue; }
-        if (gen >= 0 && i > gen && i < end && _strnicmp(l.c_str(), "PreprocessorDefinitions=", 24) == 0) def = i;
-    }
-    str want = str(KEY) + "=1";
-    if (def >= 0) {
-        str& l = lines[def];
-        size_t k = l.find(KEY);
-        if (k != str::npos) {
-            size_t v = k + sizeof(KEY) - 1, e = l.find(',', v); if (e == str::npos) e = l.size();
-            if (l.compare(k, e - k, want) == 0) return true;
-            l.replace(k, e - k, want);
-        } else l += (l.size() > 24 ? "," : "") + want;
-    } else if (gen >= 0) {
-        lines.insert(lines.begin() + gen + 1, "PreprocessorDefinitions=" + want);
-    } else {
-        if (!lines.empty() && !lines.back().empty()) lines.push_back("");
-        lines.push_back("[GENERAL]"); lines.push_back("PreprocessorDefinitions=" + want);
-    }
-    if (!d.empty() && !is_file(p + L".bak")) write_file(p + L".bak", d);
-    str out; for (const str& l : lines) { out += l; out += nl; }
-    if (!write_file(p, out)) return false;
-    say_quiet(notes, L"ReShade depth set for the DLSS 5 add-on (RESHADE_DEPTH_INPUT_IS_REVERSED=1).");
-    return true;
-}
 // One "key = value" line of [sec] in ini text 't': where it and its value are, or where the key would go (the end
 // of the section; npos when the section is missing). Section and key names match without case, at the start of
-// a line, as OptiScaler reads them (its own ini spells LoadReshade, older packs LoadReShade).
+// a line (Luma.toml, ReShade.ini).
 struct IniSpot { size_t at, len, val, vlen; bool found; };   // at/len: the line without its line end
 static IniSpot ini_text_find(const str& t, const char* sec, const char* key) {
     str head = str("[") + sec + "]";
@@ -1143,11 +1100,6 @@ static IniSpot ini_text_find(const str& t, const char* sec, const char* key) {
         if (in && k < e && t[k] != '\r') r.at = p < t.size() ? p : t.size();   // after the section's last line that isn't blank
     }
     return r;
-}
-static bool ini_text_get(const str& t, const char* sec, const char* key, str& val) {
-    IniSpot s = ini_text_find(t, sec, key);
-    if (s.found) val = t.substr(s.val, s.vlen);
-    return s.found;
 }
 // Sets (val != nullptr) or removes one key of [sec]; 'sep' goes between a new line's key and value. Returns true
 // when the text changed. The other lines, their line ends and a last line without one stay as they are.
@@ -1174,7 +1126,6 @@ static bool ini_text_set(str& d, const char* section, const std::vector<std::pai
     for (const auto& p : kv) if (ini_text_put(d, section, p.first.c_str(), p.second, "=")) changed = true;
     return changed;
 }
-static void ini_text_set(str& t, const char* sec, const char* key, const char* val) { ini_text_put(t, sec, key, val, " = "); }   // OptiScaler.ini
 
 // ---------------------------------------------------------------- theme (light / dark)
 // Dark (the default), Light, or Match Windows (follows Windows' app mode while the app is open). The main window is
@@ -1603,8 +1554,8 @@ static void paint_decos(HWND pg, HDC dc) {
 enum { BK_NORMAL, BK_PRIMARY, BK_DANGER, BK_LINK, BK_RESET, BK_ROW };
 static int btn_kind(HWND b) { return (int)(INT_PTR)GetPropW(b, L"MateriaKind") - 1; }
 static bool btn_hot(HWND b) { return GetPropW(b, L"MateriaHot") != nullptr; }
-// The mode Materia recommends: DX11 + Luma, the only real DLSS upscaling (TAA replaced, game motion vectors), plus HDR
-// and DLSS 5 (OptiScaler or the RenoDX add-on). DX12 has DLAA only.
+// The mode Materia recommends: DX11 + Luma, the only real upscaling (DLSS, FSR or XeSS replace TAA, game motion vectors),
+// plus frame generation and HDR. DX12 has DLAA (and DLSS 5) through RenoDX.
 static const int BEST_STACK = ST_DX11;
 // The footer status: wraps to two lines at most, centered vertically beside the Apply buttons.
 static void draw_status(const DRAWITEMSTRUCT* di) {
@@ -2606,7 +2557,7 @@ static void build_setup_page() {
     add_tip(g_del_link, L"Deletes this saved preset. Your settings stay.");
     deco(pg, DECO_CARD, 24, 332, 452, 168, L"Mods");
     g_mod_summary = mk_text(pg, L"", 40, 368, 420, 24, TONE_GOOD, g_bold, SS_LEFT | SS_CENTERIMAGE | SS_ENDELLIPSIS);
-    mk_text(pg, L"Download each mod from its page, unzip it into the Mods folder, then install it.", 40, 396, 420, 44, TONE_DIM);
+    mk_text(pg, L"Each mod: Download, Install\x2026, Enable. Or use Quick setup on the Mods tab.", 40, 396, 420, 44, TONE_DIM);
     mk_btn(pg, L"Manage mods", BK_NORMAL, 40, 452, 148, 32, ID_MANAGE_MODS);
     deco(pg, DECO_CARD, 492, 332, 444, 168, L"This PC");
     g_sys_text = mk_text(pg, L"", 508, 372, 412, 116);
@@ -2898,56 +2849,48 @@ static void shader_cache_dialog(HWND h) {
 // The game folder is always rebuilt from that list, the enabled mods and the selected mode ("sync"), so every step
 // can be undone: Remove (one mod), Restore vanilla (everything out, Apply brings it back), Uninstall all.
 enum { K_FILES, K_INSTALLER, K_STATUS };
+// The Mods list shows the mods in groups, by job, in MODS order.
+enum { G_MAIN, G_SHARED, G_EXTRAS, G_COUNT };
+static const wchar_t* const GROUP_NAMES[G_COUNT] = { L"Main", L"Shared files", L"Extras" };
 struct ModDef {
-    const wchar_t* id;        // folder name under Mods, key in ff7r_loader.ini [Mods] (1 = installed)
+    const wchar_t* id;        // folder name under Mods, key in ff7r_loader.ini [Mods] (1 = enabled)
     const wchar_t* name;
     const wchar_t* role;      // what it does, a few words
     int modes;                // graphics modes that load it (M_*); 0 = not a game-folder mod
     int kind;
-    bool paks;                // installs into Content\Paks\~mods (by file name) instead of the game folder
-    const wchar_t* page;      // download page
+    int group;                // G_*
+    const wchar_t* page;      // download page (Download)
     const wchar_t* get;       // what to download there
     const wchar_t* main;      // ";"-separated file name patterns that identify it; "a|b" = either
     const wchar_t* files;     // ";"-separated patterns (relative paths) of the files it installs
 };
+// Retired (Apply takes out what an older Materia put in): OptiScaler, the DLSS 5 add-on and the ReShade-based Luma
+// (Luma 3.x covers DLSS, FSR, XeSS and frame generation; DLSS 5 comes with RenoDX in DX12), FOV Plus (Materia's own
+// FOV setting), ReShade Async PSO. DLSS updates, NVIDIA Streamline and DLSS-NR became the one NVIDIA files row.
 static const ModDef MODS[] = {
-    { L"Loader", L"FF7R Loader", L"xinput1_3.dll, part of Materia", M_ALL, K_STATUS, false, nullptr, nullptr, nullptr, nullptr },
-    { L"Async", L"Async Shader Compile", L"Fewer stutters (DX12)", M_DX12, K_FILES, false,
-      L"https://www.nexusmods.com/finalfantasy7remake/mods/2130?tab=files", L"the main file (zip)",
-      L"d3d12.dll", L"d3d12.dll;d3d12*.ini;*AsyncShader*" },
-    { L"RenoDX", L"RenoDX", L"HDR; Discord build adds DLAA, FG, DLSS 5 (DX12)", M_DX12, K_FILES, false,
+    { L"Loader", L"FF7R Loader", L"xinput1_3.dll, part of Materia", M_ALL, K_STATUS, G_MAIN, nullptr, nullptr, nullptr, nullptr },
+    { L"Luma", L"Luma", L"DLSS, FSR or XeSS, frame gen, HDR (DX11)", M_DX11, K_FILES, G_MAIN,
+      L"https://www.nexusmods.com/finalfantasy7remake/mods/1974?tab=files", L"the main file (Luma 3.x zip)",
+      L"dxgi.dll;dxcompiler.dll", L"dxgi.dll;Luma\\*" },
+    { L"RenoDX", L"RenoDX", L"HDR; Discord build adds DLAA, FG, DLSS 5 (DX12)", M_DX12, K_FILES, G_MAIN,
       L"https://github.com/clshortfuse/renodx/wiki/Mods", L"renodx-ff7remake.addon64 (Snapshot: HDR only; DLAA, FG, DLSS 5: RenoDX Discord)",
       L"renodx-ff7*.addon64", L"renodx-ff7*" },
-    { L"Luma", L"Luma", L"DLSS upscaling, DLAA, FSR, HDR (DX11; 3.x also DX12)", M_DX11, K_FILES, false,
-      L"https://www.nexusmods.com/finalfantasy7remake/mods/1974?tab=files", L"the main file (Luma 3.x zip; GitHub's build is the older ReShade line)",
-      L"Luma*.addon*|dxcompiler.dll;dxgi.dll", L"Luma*.addon*;dxgi.dll;nvngx_dlss.dll;Luma\\*;amd_fidelityfx*.dll;ffx_*.dll;libxess*.dll" },
-    { L"DLSS5", L"DLSS 5 (RenoDX add-on)", L"DLSS 5 on Luma through ReShade (DX11)", M_DX11, K_FILES, false,
-      L"https://www.nexusmods.com/finalfantasy7remake/mods/2231?tab=files", L"the main file (zip); newest renodx-dlss5.addon64 from the RenoDX Discord",
-      L"renodx-dlss5*.addon64", L"renodx-dlss5*.addon64;dlss5*;dxgi.dll;REMAKE.ini;ReShade.ini;ReShadePreset.ini;reshade-shaders\\*" },
-    { L"Streamline", L"NVIDIA Streamline", L"Needed by DLSS 5, DLAA and Frame Generation", M_DX11 | M_DX12, K_FILES, false,
-      L"https://github.com/NVIDIA-RTX/Streamline/releases", L"the SDK zip (or the 2.13 set from the DLSS 5 Discord); bin\\x64 is used",
-      L"sl.interposer.dll", L"sl.*.dll;sl.*.json;nvngx_dlss.dll;nvngx_dlssg.dll;nvngx_dlssnr.dll" },
-    { L"DLSS-NR", L"DLSS 5 runtime (DLSS-NR)", L"nvngx_dlssnr.dll, the DLSS 5 model", M_DX11 | M_DX12, K_FILES, false,
-      L"https://github.com/RankFTW/rhi-repo/releases", L"the newest dlssnr release: nvngx_dlssnr.dll (RTX 20-40: the patched one)",
-      L"nvngx_dlssnr.dll", L"nvngx_dlssnr.dll" },
-    { L"DLSS", L"DLSS updates", L"Newer DLSS files (SR, FG, DLSS 5): the newest is used", M_DX11 | M_DX12, K_FILES, false,
-      L"https://github.com/NVIDIA/DLSS/releases", L"the SDK zip (Materia takes lib\\Windows_x86_64\\rel: SR, FG; NR from Mods\\DLSS-NR)",
-      L"nvngx_dlss.dll|nvngx_dlssg.dll|nvngx_dlssnr.dll", L"nvngx_dlss.dll;nvngx_dlssg.dll;nvngx_dlssnr.dll" },
-    { L"OptiScaler", L"OptiScaler (DLSS 5)", L"DLSS 5 and Frame Generation on Luma's DLSS", M_DX11, K_FILES, false,   // needs an upscaler to hook: only Luma gives one
-      L"https://github.com/wilsjo2/OptiScaler-DLSSNR-PreSR-Multipass/releases/latest", L"OptiScaler-NR-<version>.zip (the standard one)",
-      L"OptiScaler.ini;OptiScaler.dll|dxgi.dll", L"OptiScaler.dll;dxgi.dll;OptiScaler.ini;OptiScaler\\*;libxess*.dll;amd_fidelityfx*.dll;D3D12_Optiscaler\\*;fakenvapi*;nvapi64.dll" },
-    { L"ReShade", L"ReShade (newer copy)", L"Optional: GitHub Luma and DLSS 5 include one", M_DX11 | M_DX12, K_FILES, false,
+    { L"Async", L"Async Shader Compile", L"Fewer stutters (DX12)", M_DX12, K_FILES, G_MAIN,
+      L"https://www.nexusmods.com/finalfantasy7remake/mods/2130?tab=files", L"the main file (zip)",
+      L"d3d12.dll", L"d3d12.dll;d3d12*.ini;*AsyncShader*" },
+    { L"ReShade", L"ReShade", L"Loads RenoDX; optional beside Luma", M_DX11 | M_DX12, K_FILES, G_SHARED,
       L"https://reshade.me/#download", L"the setup \"with full add-on support\" (don't run it)",
       L"ReShade64.dll|dxgi.dll", L"ReShade64.dll;dxgi.dll" },
-    { L"FF7RemakeFix", L"FF7RemakeFix", L"Ultrawide, HUD, vignette, camera distance", M_ALL, K_FILES, false,
-      L"https://codeberg.org/Lyall/FF7RemakeFix/releases", L"FF7RemakeFix_*.zip",
-      L"FF7RemakeFix*.asi", L"*.asi;FF7RemakeFix*.ini;dsound.dll;winmm.dll;dinput8.dll;scripts\\*;plugins\\*" },
-    { L"FOVPlus", L"FOV Plus", L"Wider field of view (pak)", M_ALL, K_FILES, true,
-      L"https://www.nexusmods.com/finalfantasy7remake/mods/788?tab=files", L"the main file (zip)",
-      L"*.pak", L"*.pak;*.utoc;*.ucas;*.sig" },
-    { L"SCSKiller", L"SCSKiller", L"Compiles shaders before you play", 0, K_INSTALLER, false,
+    { L"NVIDIA", L"NVIDIA files", L"DLSS, Streamline, DLSS 5: newest of each", M_DX11 | M_DX12, K_FILES, G_SHARED,
+      L"https://github.com/NVIDIA-RTX/Streamline/releases",
+      L"the Streamline SDK zip; newer DLSS from NVIDIA's DLSS SDK or DLSSX; DLSS 5 (nvngx_dlssnr.dll) from RHI, the patched one for RTX 20-40",
+      L"nvngx_dlss.dll|nvngx_dlssg.dll|nvngx_dlssnr.dll|sl.interposer.dll", L"sl.*.dll;sl.*.json;nvngx_dlss.dll;nvngx_dlssg.dll;nvngx_dlssnr.dll" },
+    { L"SCSKiller", L"SCSKiller", L"Compiles shaders before you play", 0, K_INSTALLER, G_EXTRAS,
       L"https://github.com/BlueHeisenberg/SCSKiller/releases/latest", L"SCSKiller-Setup.exe",
       L"SCSKiller*.exe", L"SCSKiller*.exe" },
+    { L"FF7RemakeFix", L"FF7RemakeFix", L"Ultrawide or 16:10 screens, HUD, camera", M_ALL, K_FILES, G_EXTRAS,
+      L"https://codeberg.org/Lyall/FF7RemakeFix/releases", L"FF7RemakeFix_*.zip",
+      L"FF7RemakeFix*.asi", L"*.asi;FF7RemakeFix*.ini;dsound.dll;winmm.dll;dinput8.dll;scripts\\*;plugins\\*" },
 };
 static const int MOD_COUNT = (int)(sizeof(MODS) / sizeof(MODS[0]));
 static int mod_index(const wstr& id) { for (int m = 0; m < MOD_COUNT; ++m) if (ieq(id, MODS[m].id)) return m; return -1; }
@@ -2956,23 +2899,8 @@ static int mod_index(const wstr& id) { for (int m = 0; m < MOD_COUNT; ++m) if (i
 struct Known { const wchar_t* mod; const wchar_t* file; const char* sha; const wchar_t* what; };
 static const Known KNOWN[] = {
     { L"Async", L"d3d12.dll", "3ef1cb2cf5515e633b1e7a23a889d38f200095201492fb5d96d3baa2316ff905", L"Nexus 2130" },
-    // Ritsu's unofficial ReShade with async D3D12 PSO compile
     { L"RenoDX", L"renodx-ff7remake.addon64", "819e91392bc7b7f1246e56854c6c01d2ae6869cd9897865d0d600aca58e3fc3b", L"2026-10-30 Discord build" },
     { L"RenoDX", L"renodx-ff7remake.addon64", "e3536164367dec23f0a54a402b093e19b3dbf9874f012c78e4b2a4f215b91b44", L"Snapshot 2026-11-12" },
-    { L"Luma", L"Luma-Final Fantasy VII Remake.addon", "13b1d6396d2ba51b60060543f9ee39c3a2527b871eaa3ac8bb335036dbd611ef", L"3.4.1" },
-    { L"Luma", L"dxgi.dll", "3f0c18c2f0d0b3b529c31b72bf20cab7f9de6c3475dc6e33374be3c2e2e14847", L"ReShade 6.8.0.1" },
-    { L"Luma", L"nvngx_dlss.dll", "099b3e1e3ad3f226de621fe570b26cc554cc775e2606be23eb222d6245674070", L"DLSS 310.6" },
-    { L"Luma", L"Luma\\d3dcompiler_47.dll", "c8e25abd3d45dfb55966a74613258c39b4a83ea2ac77f2f80903499f4d5c03f0", L"Microsoft" },
-    // Luma latest-780 (GitHub, 2026-11-02)
-    { L"Luma", L"Luma-Final Fantasy VII Remake.addon", "e5eed29f6605ce3432588210cfffacd05dfc5ae7dd1efcad89e56a22c9faf85c", L"GitHub 2026-11-02" },
-    { L"Luma", L"dxgi.dll", "f7689d0aed71508ca9cad3f500831b44cfad6037627da0ae8520f6ea3f8a8516", L"ReShade 6.8.0.1" },
-    { L"Luma", L"Luma\\d3dcompiler_47.dll", "7b06a9669b48608ab576659f4f5ee4ec94c82e5b3109fa7290f5fbab84d544ec", L"Microsoft" },
-    { L"Luma", L"amd_fidelityfx_loader_dx12.dll", "e2191d3c0828be45eb8affd4e3ec0378f2293adc345b772a7170edcf3b021ecb", L"AMD" },
-    { L"Luma", L"amd_fidelityfx_upscaler_dx12.dll", "aad4fccccb29084a655f9a4f9f613bd22c8c03fb4a0f8840148cc6543b4ccace", L"AMD FSR 4.1.2" },
-    { L"Luma", L"libxess.dll", "251659dd84a3e84de67c886a4186e01f3eca49b00641906fe38bb6b807e5d5b7", L"Intel" },
-    { L"Luma", L"libxess_dx11.dll", "c7cfe86f0c9d94e4fb3696d3cd5035e2bbb6a8b1b0572f8b7395a4cdfd0c625e", L"Intel" },
-    // Luma latest-840 (GitHub, 2026-11-16): new add-on; other DLLs as latest-780, DLSS 310.9.16 NVIDIA-signed
-    { L"Luma", L"Luma-Final Fantasy VII Remake.addon", "5856434465227316c98f7cab68acb11f4df3dd9b3b85426f14b92d77e8379c05", L"GitHub 2026-11-16" },
     // Luma 3.1 (Nexus 1974, 2026-12-13): the standalone framework, no ReShade or add-on. Third-party DLLs sit under Luma\\Bin
     // (NVIDIA's are accepted by signature); dxgi.dll is Luma itself.
     { L"Luma", L"dxgi.dll", "4fd8d9f907b5d3deaec29a93220f4eaae111fd28cd2397419e1b5b33a7a09854", L"3.1, Nexus 2026-12-13" },
@@ -2986,33 +2914,13 @@ static const Known KNOWN[] = {
     { L"Luma", L"Luma\\Bin\\XeSS\\libxess_fg.dll", "ec5e0c65e075570c6ede72618bb666d0be0c2e10b2ea9762c0fe8cb8e375ab27", L"Intel" },
     { L"Luma", L"Luma\\Bin\\DXC\\dxcompiler.dll", "5da37a35d53123274e2e4e7e247148350871df8ae9ecc05778bf2ac2057932be", L"Microsoft" },
     { L"Luma", L"Luma\\Bin\\DXC\\dxil.dll", "ba2f78f784b39b6e1af3a90ec99ab794953b09f4f617a5db765f800bec22d360", L"Microsoft" },
-    // Luma GitHub latest (2026-12-17): the ReShade + add-on line; other files as latest-840
-    { L"Luma", L"Luma-Final Fantasy VII Remake.addon", "d31652c418872a2d0be938be43ca2e9ddcb1450db79ad3023fd9a33789e4602f", L"GitHub 2026-12-17" },
-    { L"Luma", L"dxgi.dll", "4f98eb917676411d52fb65ea68ddc4f3434822d4e1dc368da3fa54762d3215ba", L"ReShade 6.8.0.1" },
-    { L"DLSS5", L"dxgi.dll", "0cee63f9c9f13f3ac909c5b4903f4dbb4b719a7ab3b4f13b0deaf83c814b94f7", L"ReShade 6.8.0.2155" },
-    { L"DLSS5", L"renodx-dlss5.addon64", "d5adf82eb44b065f4c590ac91fe824bab07afea0eb9f994bde936710c8593952", L"Nexus 2231" },
-    { L"DLSS5", L"dlss5-feed.addon64", "e5a90bebdee0cee92ae59648a2bf2fef68410562aa2bd2a6bdb0b116aebe48f5", L"0.14" },
-    { L"DLSS-NR", L"nvngx_dlssnr.dll", "cdfa6c1ec784867182164c7836f324f087b5c9f374d0c9fe46f54999feabf3ed", L"310.9.16 patched" },
-    // OptiScaler-DLSSNR 0.7.7 (OptiScaler 0.1.33), Nexus 2255
-    { L"OptiScaler", L"dxgi.dll", "0dfb56969b83be5ff4d0047ad27a35365596fce0bf684b5ff59326ef2232af48", L"0.7.7 (Nexus 2255)" },
-    { L"OptiScaler", L"OptiScaler\\nvngx.dll_dlssnr.dll", "6198502f1b71d861964f41fc7fa8de0268fbf994d439c9c6dc9005514b605a7f", L"0.7.7" },
-    { L"OptiScaler", L"OptiScaler\\libxess.dll", "251659dd84a3e84de67c886a4186e01f3eca49b00641906fe38bb6b807e5d5b7", L"Intel" },
-    { L"OptiScaler", L"OptiScaler\\libxess_dx11.dll", "c7cfe86f0c9d94e4fb3696d3cd5035e2bbb6a8b1b0572f8b7395a4cdfd0c625e", L"Intel" },
-    { L"OptiScaler", L"OptiScaler\\libxess_fg.dll", "ec5e0c65e075570c6ede72618bb666d0be0c2e10b2ea9762c0fe8cb8e375ab27", L"Intel" },
-    { L"OptiScaler", L"OptiScaler\\libxell.dll", "d2030dcd694fda8f2ec7e044b13e6db8f0b56d4ba9113a5efad334e3f3ded8c7", L"Intel" },
-    { L"OptiScaler", L"OptiScaler\\D3D12_OptiScaler\\D3D12Core.dll", "07d286c306f8117321422affd9e6388c12d0fb4be1c7fc689d9e899324feeb24", L"Microsoft" },
-    // OptiScaler-NR 0.10.3.3 (GitHub release, 2026-12-08): OptiScaler.dll (installed as dxgi.dll), no NR helper DLL
-    { L"OptiScaler", L"OptiScaler.dll", "1996027464559ea06b2428a4b4608f6ed1ea8f1d81a2e13dcdebe3c55c8b1239", L"0.10.3.3" },
-    { L"OptiScaler", L"OptiScaler\\amd_fidelityfx_loader_dx12.dll", "e2191d3c0828be45eb8affd4e3ec0378f2293adc345b772a7170edcf3b021ecb", L"AMD" },
-    { L"OptiScaler", L"OptiScaler\\amd_fidelityfx_upscaler_dx12.dll", "aad4fccccb29084a655f9a4f9f613bd22c8c03fb4a0f8840148cc6543b4ccace", L"AMD FSR 4.1.2" },
-    { L"OptiScaler", L"OptiScaler\\amd_fidelityfx_framegeneration_dx12.dll", "e6843252f58b0341a0d80f6a20bc0d840643ee95bc48c22cac08745344577bb6", L"AMD" },
-    { L"OptiScaler", L"OptiScaler\\amd_fidelityfx_vk.dll", "a1624cc4238fef046f30c4d80ce3f47be63fc5f5373f49e3ee9edb9960f54c78", L"AMD" },
+    // RHI's patched DLSS 5 runtime for RTX 20-40 (not NVIDIA-signed): 310.9.16
+    { L"NVIDIA", L"nvngx_dlssnr.dll", "cdfa6c1ec784867182164c7836f324f087b5c9f374d0c9fe46f54999feabf3ed", L"DLSS-NR 310.9.16 patched" },
 };
 // The newest audited build of a mod (its Known "what") and where it is, when an older one is still recognized.
 struct Newest { const wchar_t* mod; const wchar_t* build; const wchar_t* where; };
 static const Newest NEWEST[] = {
     { L"Luma", L"3.1, Nexus 2026-12-13", L"Luma 3.1 on Nexus" },
-    { L"OptiScaler", L"0.10.3.3", L"OptiScaler-NR 0.10.3.3 on GitHub" },
 };
 // A KNOWN label that names who made a bundled file (ReShade inside Luma, Microsoft's DXC), not the mod's own build.
 static bool is_vendor_build(const wchar_t* what) {
@@ -3045,7 +2953,7 @@ static bool wild_any(const wchar_t* list, const wstr& s);
 static bool wild(const wchar_t* p, const wchar_t* s);
 static std::vector<wstr> split(const wchar_t* list, wchar_t sep);
 // Which mod a folder holds, by the files that identify each mod. Most specific first: dxgi.dll alone is ReShade,
-// with Luma's add-on it is Luma; the DLSS files of a Streamline or Luma download belong to those.
+// with Luma's files it is Luma; the NVIDIA files of a Luma download belong to Luma.
 static bool sha256_file(const wstr& p, str& hex);
 static wstr file_part(const wstr& p);
 static int detect_folder(const wstr& dir) {
@@ -3055,8 +2963,8 @@ static int detect_folder(const wstr& dir) {
     auto has = [&](const wstr& pat) { for (const wstr& n : names) if (wild(pat.c_str(), n.c_str())) return true; return false; };
     for (const wstr& r : all)                                   // Luma 3.x: Luma\Bin\DXC (it also carries Streamline and DLSS)
         if (wild(L"*Bin\\DXC\\dxcompiler.dll", r.c_str())) return mod_index(L"Luma");
-    static const wchar_t* const ORDER[] = { L"Streamline", L"DLSS5", L"OptiScaler", L"Luma", L"RenoDX", L"Async", L"FF7RemakeFix",
-                                            L"FOVPlus", L"SCSKiller", L"DLSS-NR", L"DLSS", L"ReShade" };
+    if (has(L"Luma*.addon*")) return mod_index(L"Luma");        // the retired ReShade-based Luma: its row says so
+    static const wchar_t* const ORDER[] = { L"Luma", L"RenoDX", L"Async", L"FF7RemakeFix", L"SCSKiller", L"NVIDIA", L"ReShade" };
     for (const wchar_t* id : ORDER) {
         int m = mod_index(id);
         if (m < 0 || !MODS[m].main) continue;
@@ -3066,9 +2974,7 @@ static int detect_folder(const wstr& dir) {
             for (const wstr& alt : split(need.c_str(), L'|')) if (has(alt)) f = true;
             if (!f) all_main = false;
         }
-        if (!all_main) continue;
-        if (!wcscmp(id, L"DLSS-NR") && (has(L"nvngx_dlss.dll") || has(L"nvngx_dlssg.dll"))) continue;   // a DLSS SDK
-        return m;
+        if (all_main) return m;
     }
     return -1;
 }
@@ -3091,11 +2997,10 @@ static void detect_library(bool force = false) {
     }
     g_found_at = GetTickCount64();
 }
-// DLSS folder: one folder for NVIDIA's DLSS files that every game can share (DLSS Sorter output: SR, RR, FG), kept
-// apart from the Mods folder (Materia.ini [Materia] DLSS=). Empty = DLSS updates come from the Mods folder.
+// DLSS folder: one folder for NVIDIA's DLSS files that every game can share (DLSSX output: SR, RR, FG), kept apart
+// from the Mods folder (Materia.ini [Materia] DLSS=). The NVIDIA files row reads it beside Mods\NVIDIA: newest wins.
 static wstr g_dlss_cfg;
 static wstr mod_dir(int m) {
-    if (!g_dlss_cfg.empty() && !wcscmp(MODS[m].id, L"DLSS")) return g_dlss_cfg;
     wstr own = mods_dir() + MODS[m].id + L"\\";
     if (is_dir(own) && !list_dir(own, L"*", true).empty()) return own;
     detect_library();
@@ -3126,8 +3031,37 @@ static void set_dlss_folder(const wstr& p) {
 }
 static wstr mod_label(int m) {
     wstr d = mod_dir(m); d.pop_back();
-    if (!ieq(d.substr(0, mods_dir().size()), mods_dir())) return d;     // outside the Mods folder (DLSS folder)
+    if (!ieq(d.substr(0, mods_dir().size()), mods_dir())) return d;     // a picked folder elsewhere
     return L"Mods\\" + d.substr(d.find_last_of(L'\\') + 1);
+}
+// Rows retired in 4.17: DLSS updates, NVIDIA Streamline and DLSS-NR became NVIDIA files (their downloads move into
+// Mods\NVIDIA); the empty folders of OptiScaler, the DLSS 5 add-on and FOV Plus go. A folder with files is left alone.
+static const wchar_t* const NVIDIA_OLD[] = { L"DLSS", L"Streamline", L"DLSS-NR" };
+static const wchar_t* const RETIRED[] = { L"OptiScaler", L"DLSS5", L"FOVPlus", L"AsyncPSO" };
+static void retire_mod_folders() {
+    for (const wchar_t* id : NVIDIA_OLD) {
+        wstr from = mods_dir() + id, to = mods_dir() + L"NVIDIA\\" + id;
+        if (!is_dir(from)) continue;
+        if (list_dir(from + L"\\", L"*", true).empty()) RemoveDirectoryW(from.c_str());
+        else if (!exists(to) && mkdirs(mods_dir() + L"NVIDIA\\") && move_any(from, to)) g_found.clear();
+    }
+    for (const wchar_t* id : RETIRED) {
+        wstr d = mods_dir() + id;
+        if (is_dir(d) && list_dir(d + L"\\", L"*", true).empty()) RemoveDirectoryW(d.c_str());
+    }
+}
+// ff7r_loader.ini [Mods]: an old NVIDIA row that was on turns NVIDIA files on; retired rows' keys go.
+static void retire_mod_keys() {
+    if (!is_file(g_ini)) return;
+    bool nv = false;
+    auto drop = [](const wchar_t* id) {
+        wstr v = ini_get(L"Mods", id, L"?");
+        if (v != L"?") WritePrivateProfileStringW(L"Mods", id, nullptr, g_ini.c_str());
+        return v == L"1";
+    };
+    for (const wchar_t* id : NVIDIA_OLD) if (drop(id)) nv = true;
+    for (const wchar_t* id : RETIRED) drop(id);
+    if (nv && ini_get(L"Mods", L"NVIDIA", L"").empty()) ini_set(L"Mods", L"NVIDIA", L"1");
 }
 static wstr state_dir() { return g_game + L"materia\\"; }
 static wstr paks_dir() { return full_path(g_game + L"..\\..\\Content\\Paks\\~mods\\"); }
@@ -3268,7 +3202,7 @@ static void walk(const wstr& dir, const wstr& rel, std::vector<wstr>& out, int d
 }
 
 // What a mod's folder holds.
-enum { SC_EMPTY, SC_ZIP, SC_MISSING, SC_WRONG, SC_READY };
+enum { SC_EMPTY, SC_ZIP, SC_MISSING, SC_WRONG, SC_OLD, SC_READY };   // SC_OLD: the retired ReShade-based Luma
 struct ModItem { wstr src, rel, dest; bool checked = false, verified = false; };   // rel: its path in the mod as packed
                                                                                 // dest: "G\<path in game folder>" or "P\<path in ~mods>"
 struct ModScan {
@@ -3285,8 +3219,6 @@ static bool approved(const str& sha) {
 static void approve(const wstr& file, const wstr& what) {
     str h; if (sha256_file(file, h)) shared_put(L"Approved", widen(h).c_str(), what.c_str());
 }
-// Mods whose files are taken by name from anywhere in their folder and installed flat (the Streamline SDK keeps
-// them in bin\x64, next to development builds that must not be used).
 // NVIDIA files no FF7R route loads: Ray Reconstruction (dlssd) and the SDK's other runtimes.
 static bool unused_ngx(const wstr& name) {
     return wild(L"nvngx_*.dll", name.c_str()) && !ieq(name, L"nvngx_dlss.dll") && !ieq(name, L"nvngx_dlssg.dll") && !ieq(name, L"nvngx_dlssnr.dll");
@@ -3297,7 +3229,12 @@ static bool lfs_pointer(const wstr& p) {
     if (!GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &fa) || fa.nFileSizeHigh || fa.nFileSizeLow > 1024) return false;
     str a; return read_file(p, a) && a.compare(0, 24, "version https://git-lfs.") == 0;
 }
-static bool flat_mod(const ModDef& d) { return ieq(d.id, L"Streamline") || ieq(d.id, L"DLSS-NR") || ieq(d.id, L"DLSS"); }
+// The NVIDIA files row takes its files by name from anywhere in its folder (and the DLSS folder) and installs them flat:
+// the Streamline SDK keeps them in bin\x64, next to development builds that must not be used.
+static bool flat_mod(const ModDef& d) { return ieq(d.id, L"NVIDIA"); }
+// A file's path as the user sees it: under the mod's root, or whole when it comes from the DLSS folder.
+static wstr rel_to(const wstr& root, const wstr& src) { return ieq(src.substr(0, root.size()), root) ? src.substr(root.size()) : src; }
+static wstr from_rel(const wstr& root, const wstr& r) { return r.size() > 2 && (r[1] == L':' || (r[0] == L'\\' && r[1] == L'\\')) ? r : root + r; }
 static bool dev_path(const wstr& r) {
     for (const wstr& part : split(r.c_str(), L'\\'))
         if (ieq(part, L"development") || ieq(part, L"dev") || ieq(part, L"debug") || ieq(part, L"symbols") || ieq(part, L"x86") ||
@@ -3343,33 +3280,41 @@ static ModScan scan_mod_now(int m) {
         if (matches(name, PROGRAM_EXT) && !wild_any(d.files, name)) s.programs.push_back(r);
         if (matches(name, ARCHIVE_EXT) && s.archive.empty()) s.archive = name;
     }
-    if (all.empty() && outside.empty()) return s;
-    for (const wstr& r : all) {
-        wstr name = file_part(r);
+    std::vector<wstr> srcs;                             // every file, as a full path
+    for (const wstr& r : all) srcs.push_back(root + r);
+    if (flat_mod(d) && !g_dlss_cfg.empty() && !ieq(g_dlss_cfg, root)) {   // the DLSS folder adds its files
+        std::vector<wstr> more; walk(g_dlss_cfg, L"", more, 0);
+        for (const wstr& r : more) srcs.push_back(g_dlss_cfg + r);
+    }
+    if (srcs.empty() && outside.empty()) return s;
+    // The ReShade-based Luma (GitHub, Nexus 2231): retired. Its row says so and Install... takes Luma 3.x.
+    if (ieq(d.id, L"Luma") && !inner) {
+        bool addon = false, bin = false;
+        for (const wstr& r : all) { if (wild(L"Luma*.addon*", file_part(r).c_str())) addon = true; if (wild(L"Luma\\Bin\\*", r.c_str())) bin = true; }
+        if (addon && !bin) { s.state = SC_OLD; return s; }
+    }
+    for (const wstr& src : srcs) {
+        wstr r = rel_to(root, src), name = file_part(r);
         bool flat = flat_mod(d);
         if (flat && unused_ngx(name)) continue;                                  // Ray Reconstruction etc.: the game has no use for them
-        if (matches(name, BINARY_EXT) && lfs_pointer(root + r)) { s.unknown.push_back(r + L" (Git LFS placeholder, not the file)"); continue; }
+        if (matches(name, BINARY_EXT) && lfs_pointer(src)) { s.unknown.push_back(r + L" (Git LFS placeholder, not the file)"); continue; }
         if (flat && (dev_path(r) || !wild_any(d.files, name))) {                  // SDK: headers, docs, debug builds
             if (r.find(L'\\') == wstr::npos && !matches(name, DOC_EXT) && !matches(name, ARCHIVE_EXT) && !matches(name, PROGRAM_EXT))
                 s.unknown.push_back(r);
             continue;
         }
-        if (ieq(d.id, L"OptiScaler") && ieq(name, L"nvngx_dlssnr.dll")) { s.unknown.push_back(r); continue; }   // from Mods\\DLSS-NR
         if (own(r) && !matches(name, ARCHIVE_EXT)) {
-            ModItem it; it.src = root + r; it.rel = packed(r);
-            wstr dr = it.rel;
-            if (d.paks || flat) dr = name;
+            ModItem it; it.src = src; it.rel = packed(r);
+            wstr dr = flat ? name : it.rel;
             if (ieq(name, L"ReShade64.dll")) dr = L"dxgi.dll";                   // ReShade's own name -> its proxy name
-            else if (ieq(name, L"OptiScaler.dll") && ieq(d.id, L"OptiScaler")) dr = L"dxgi.dll";   // what setup_windows.bat does
             bool dup = false;
             for (ModItem& o : s.items)
-                if (ieq(o.dest, (d.paks ? L"P\\" : L"G\\") + dr)) {
-                    dup = true;                                  // several versions of one DLSS file: the newest is used
-                    if (flat && ngx_feature(name) && file_version(it.src) > file_version(o.src)) o.src = it.src;
-                    if (ieq(name, L"OptiScaler.dll") && ieq(d.id, L"OptiScaler")) o.src = it.src;   // not an older pack's dxgi.dll left beside it
+                if (ieq(o.dest, L"G\\" + dr)) {
+                    dup = true;                                  // several versions of one NVIDIA file: the newest is used
+                    if (flat && file_version(it.src) > file_version(o.src)) o.src = it.src;
                 }
             if (dup) continue;
-            it.dest = (d.paks ? L"P\\" : L"G\\") + dr;
+            it.dest = L"G\\" + dr;
             s.items.push_back(it);
         } else if (!matches(name, DOC_EXT) && !matches(name, ARCHIVE_EXT) && !matches(name, PROGRAM_EXT)) s.unknown.push_back(r);
     }
@@ -3413,16 +3358,16 @@ static ModScan scan_mod_now(int m) {
                 it.verified = true;
                 bool is_main = false;                                          // main = "a|b;c": every ';' part, either '|' side
                 for (const wstr& need : split(d.main, L';')) for (const wstr& alt : split(need.c_str(), L'|')) if (wild(alt.c_str(), name.c_str())) is_main = true;
-                if (s.build.empty() && is_main && !is_vendor_build(k.what)) s.build = k.what;
+                if (s.build.empty() && is_main && !is_vendor_build(k.what) && !flat_mod(d)) s.build = k.what;
             }
         if (!it.verified && (wild(L"nvngx_*.dll", name.c_str()) || wild(L"sl.*.dll", name.c_str())) && signed_by(it.src, L"NVIDIA Corporation") == 1)
             it.verified = true;
         if (!it.verified && !h.empty() && approved(h)) { it.verified = true; ++s.approved; }
-        if (it.verified) ++s.verified; else s.unverified.push_back(it.src.substr(root.size()));   // as on disk: trust_files approves these
+        if (it.verified) ++s.verified; else s.unverified.push_back(rel_to(root, it.src));   // as on disk: trust_files approves these
     }
-    if (flat_mod(d) && s.build.empty()) {                           // e.g. "SR 310.6.0, FG 310.5.3"
+    if (flat_mod(d) && s.build.empty()) {                           // e.g. "SR 310.6.0, FG 310.5.3, Streamline 2.14.16"
         for (const ModItem& it : s.items) {
-            const wchar_t* f = ngx_feature(file_part(it.src));
+            const wchar_t* f = ieq(file_part(it.src), L"sl.interposer.dll") ? L"Streamline" : ngx_feature(file_part(it.src));
             wstr v = f ? version_text(file_version(it.src)) : wstr();
             if (!v.empty()) s.build += (s.build.empty() ? L"" : L", ") + wstr(f) + L" " + v;
         }
@@ -3514,56 +3459,9 @@ static bool is_config(const wstr& p) { return matches(file_part(p), CONFIG_EXT);
 struct Want { wstr dest, src; int mod; bool held = false; };   // held: comes from a mod folder with files nobody checked
 struct Held { int mod; wstr root; std::vector<wstr> files; };   // files: the unchecked ones, as paths under root
 static const wchar_t* const RESHADE_PROFILE[] = { L"ReShade.ini", L"ReShade.ini.bak", L"ReShadePreset.ini", L"ReShade.log", L"ReShade64.log", L"dxgi.log", nullptr };
-// OptiScaler frame generation from Materia's setting: 0 off, 1-3 = 2x/3x/4x (XeFG interpolated frames).
-static int opti_fg() {
-    int o = opt_index(L"OptiFG");
-    if (o < 0) return 1;
-    const char* l = OPTS[o].ch[g_sel[o]].lines;
-    return strncmp(l, "fg ", 3) == 0 ? atoi(l + 3) : 1;
-}
-// OptiScaler.ini with Materia's choices: DLSS as the upscaler (RTX), no update check, and ReShade loaded as a plug-in
-// when an add-on needs it. Written to <game>\\materia\\gen\\ and installed from there.
-static wstr optiscaler_gen() { return state_dir() + L"gen\\OptiScaler.ini"; }
-static wstr optiscaler_ini(const wstr& src, bool reshade, int preset) {
-    str t;
-    if (!read_file(src, t)) return L"";
-    str pv = std::to_string(preset);                                        // DLSS model, as Materia's DLSS model setting
-    ini_text_set(t, "DLSS", "RenderPresetOverride", preset > 0 ? "true" : "auto");
-    ini_text_set(t, "DLSS", "RenderPresetForAll", preset > 0 ? pv.c_str() : "auto");
-    ini_text_set(t, "Upscalers", "Dx11Upscaler", "dlss_12");                // DX11 through D3D11on12: FG and NR need D3D12
-    int fg = opti_fg();
-    ini_text_set(t, "FrameGen", "Enabled", fg > 0 ? "true" : "false");
-    if (fg > 0) {
-        ini_text_set(t, "FrameGen", "FGInput", "upscaler");                // OptiScaler 0.10 ships it off ("nofg")
-        ini_text_set(t, "FrameGen", "FGOutput", "XeFG");
-        ini_text_set(t, "XeFG", "InterpolationCount", std::to_string(fg).c_str());
-    }
-    ini_text_set(t, "Upscalers", "Dx12Upscaler", "dlss");
-    ini_text_set(t, "DlssNr", "Enabled", "true");                         // DLSS 5: OptiScaler 0.10+ ships it off
-    ini_text_set(t, "DlssNr", "RunBeforeSR", "true");                     // the model sees the frame before DLSS upscales it
-    ini_text_set(t, "Hotfix", "CheckForUpdate", "false");                  // no update checks, like Materia
-    if (reshade) ini_text_set(t, "Plugins", "LoadReShade", "true");
-    wstr out = optiscaler_gen();
-    str cur;
-    if (read_file(out, cur) && cur == t) return out;
-    return mkdirs(parent_of(out)) && write_file(out, t) ? out : L"";
-}
-// OptiScaler.ini in the game holds the user's own values once they save from OptiScaler's overlay (or edit it). The
-// keys behind a Materia setting or its route (upscaler, DLSS model, frame generation, ReShade, update check) still
-// follow Materia: they are copied from the generated file 'gen'. Everything else, DLSS 5 tuning included, stays theirs.
-static bool optiscaler_merge(const wstr& gen, const wstr& game) {
-    static const char* const OWNED[][2] = { { "Upscalers", "Dx11Upscaler" }, { "Upscalers", "Dx12Upscaler" }, { "DLSS", "RenderPresetOverride" },
-        { "DLSS", "RenderPresetForAll" }, { "FrameGen", "Enabled" }, { "FrameGen", "FGInput" }, { "FrameGen", "FGOutput" },
-        { "XeFG", "InterpolationCount" }, { "Hotfix", "CheckForUpdate" }, { "Plugins", "LoadReShade" } };
-    str g, t;
-    if (!read_file(gen, g) || !read_file(game, t)) return false;
-    str was = t, v;
-    for (const auto& k : OWNED) if (ini_text_get(g, k[0], k[1], v)) ini_text_set(t, k[0], k[1], v.c_str());
-    return t == was || write_file(game, t);
-}
 static bool active_in(int m, int stack) { return (MODS[m].modes & STACK_MASK[stack]) && MODS[m].kind == K_FILES; }
 // Luma 3.x (Nexus) is a standalone framework: its dxgi.dll is Luma itself (no ReShade, no add-on) and its files sit under
-// Luma\Bin. The GitHub line is ReShade's dxgi.dll plus an add-on.
+// Luma\Bin.
 static bool luma_standalone(const ModScan& s) {
     for (const ModItem& it : s.items) if (!_wcsnicmp(it.dest.c_str(), L"G\\Luma\\Bin\\", 11)) return true;
     return false;
@@ -3581,12 +3479,11 @@ static bool luma_dx12() {
     int o = opt_index(L"LumaDx12");
     return o >= 0 && g_sel[o] == 1 && luma3_active();
 }
-// Which enabled mods go into the game in 'stack' (use), and why one stays out: another mod includes it or can't run
-// beside it. why[m]: a few words for the Mods list; notes: a sentence for Apply. 'assume' counts as ready (the list
-// asks what would happen if that mod were added).
+// Which enabled mods go into the game in 'stack' (use), and why one stays out: nothing in this mode loads it. why[m]:
+// a few words for the Mods list; notes: a sentence for Apply. 'assume' counts as ready (the list asks what would
+// happen if that mod were added).
 static void decide_use(int stack, const ModScan* sc, const bool* on, int assume, bool* use, wstr* why, wstr* notes) {
-    int luma = mod_index(L"Luma"), dlss5 = mod_index(L"DLSS5"), opti = mod_index(L"OptiScaler"), sl = mod_index(L"Streamline");
-    int nr = mod_index(L"DLSS-NR");
+    int luma = mod_index(L"Luma"), reno = mod_index(L"RenoDX"), nv = mod_index(L"NVIDIA");
     for (int m = 0; m < MOD_COUNT; ++m) use[m] = on[m] && active_in(m, stack) && (m == assume || sc[m].state == SC_READY);
     auto out = [&](int m, const wchar_t* short_why, const wchar_t* note) {
         if (!use[m]) return;
@@ -3594,14 +3491,12 @@ static void decide_use(int stack, const ModScan* sc, const bool* on, int assume,
         if (why) why[m] = short_why;
         if (notes) say(*notes, note);
     };
-    if (use[luma] && luma_standalone(sc[luma])) {
-        out(opti, L"Not with Luma 3.x", L"OptiScaler isn't used: it can't run beside Luma 3.x yet.");
-        out(dlss5, L"Not with Luma 3.x", L"The DLSS 5 add-on isn't used: it needs the older, ReShade-based Luma.");
-        out(sl, L"Luma 3.x includes it", L"NVIDIA Streamline isn't used: Luma 3.x has its own.");
-        out(nr, L"Not used by Luma 3.x", L"DLSS-NR isn't used: Luma 3.x doesn't need it.");
-    }
-    if (use[dlss5] && !use[luma]) out(dlss5, L"Needs Luma", L"The DLSS 5 add-on isn't used: it needs Luma.");
-    if (use[dlss5] && use[opti]) out(dlss5, L"OptiScaler gives DLSS 5", L"The DLSS 5 add-on isn't used: OptiScaler already gives DLSS 5.");
+    // NVIDIA files: Luma 3.x loads DLSS from Luma\Bin (DX11), RenoDX loads Streamline, DLSS and DLSS 5 (DX12).
+    if (stack == ST_DX11 && !(use[luma] && luma_standalone(sc[luma]))) out(nv, L"Needs Luma", L"NVIDIA files aren't used: in DX11 only Luma loads them.");
+    if (stack == ST_DX12 && !use[reno]) out(nv, L"Needs RenoDX", L"NVIDIA files aren't used: in DX12 only RenoDX loads them.");
+    int rs = mod_index(L"ReShade");                                  // ReShade: RenoDX's loader, or a ReShade64.dll beside Luma
+    if (stack == ST_DX11 && !use[luma]) out(rs, L"Needs Luma", L"ReShade isn't used: in DX11 it runs beside Luma.");
+    if (stack == ST_DX12 && !use[reno]) out(rs, L"Needs RenoDX", L"ReShade isn't used: in DX12 it loads RenoDX.");
 }
 // A mod's files go into the game only when each one is audited, NVIDIA-signed or trusted by the user (Install asks).
 // A download that changed since then is "held": its wants are marked, Apply asks again, and until the user says yes
@@ -3622,52 +3517,32 @@ static std::vector<Want> wanted(int stack, bool vanilla, wstr& notes, std::vecto
     wstr loader = g_self_dir + L"version.dll";
     wstr lv = loader_version(loader);
     if (!lv.empty() && lv != L"other" && !ieq(full_path(g_self_dir), full_path(g_game))) put(wstr(L"G\\") + LOADER_FILE, loader, 0);
-    int luma = mod_index(L"Luma"), dlss5 = mod_index(L"DLSS5"), reno = mod_index(L"RenoDX"), rs = mod_index(L"ReShade");
-    int opti = mod_index(L"OptiScaler");
+    int luma = mod_index(L"Luma"), reno = mod_index(L"RenoDX"), rs = mod_index(L"ReShade"), nv = mod_index(L"NVIDIA");
     bool on[MOD_COUNT], use[MOD_COUNT];
     for (int m = 0; m < MOD_COUNT; ++m) on[m] = mod_on(m);
     decide_use(stack, sc.data(), on, -1, use, nullptr, &notes);
-    bool luma3 = use[luma] && luma_standalone(sc[luma]);
-    int async = mod_index(L"Async"), dlss = mod_index(L"DLSS");
-    bool reshade_needed = (use[luma] && !luma3) || use[dlss5] || use[reno];
-    // With OptiScaler, its dxgi.dll is the proxy and it loads ReShade as ReShade64.dll ([Plugins] LoadReShade).
-    wstr reshade_dest = use[opti] ? L"G\\ReShade64.dll" : L"G\\dxgi.dll";
+    int async = mod_index(L"Async");
     for (int m = 0; m < MOD_COUNT; ++m) {
         if (!use[m] || m == rs) continue;
         for (const ModItem& it : sc[m].items) {
             wstr name = file_part(it.dest);
             if (matches(name, RESHADE_PROFILE)) continue;                     // ReShade's own settings: see sync_profile
-            if (ieq(it.dest, L"G\\dxgi.dll") && m != opti && !(m == luma && luma3)) continue;   // ReShade: picked below
-            if (m == dlss && luma3 && (ieq(name, L"nvngx_dlss.dll") || ieq(name, L"nvngx_dlssg.dll"))) {   // where Luma 3.x loads them
-                put(wstr(L"G\\Luma\\Bin\\") + (ieq(name, L"nvngx_dlss.dll") ? L"DLSS\\" : L"Streamline\\") + name, it.src, m);
-                continue;
-            }
-            if (m == opti && ieq(it.dest, L"G\\OptiScaler.ini")) {           // Materia's settings on top of the pack's
-                int po = opt_index(L"DLSSPreset");
-                wstr gen = optiscaler_ini(it.src, reshade_needed, po >= 0 && applies(po, STACK_MASK[stack]) ? dlss_preset() : 0);
-                put(it.dest, gen.empty() ? it.src : gen, m);
+            if (m == nv && use[luma]) {                                       // Luma 3.x: DLSS where it loads it; it has its own Streamline
+                if (ieq(name, L"nvngx_dlss.dll") || ieq(name, L"nvngx_dlssg.dll"))
+                    put(wstr(L"G\\Luma\\Bin\\") + (ieq(name, L"nvngx_dlss.dll") ? L"DLSS\\" : L"Streamline\\") + name, it.src, m);
                 continue;
             }
             put(it.dest, it.src, m);
         }
     }
-    if (use[opti])                                                            // OptiScaler loads DLSS 5 from its folder too
-        for (size_t i = 0; i < w.size(); ++i)
-            if (ieq(w[i].dest, L"G\\nvngx_dlssnr.dll")) { Want x = w[i]; put(L"G\\OptiScaler\\nvngx_dlssnr.dll", x.src, x.mod); break; }
-    if (luma3 && mod_on(rs) && sc[rs].state == SC_READY) {                    // Luma 3.x loads a ReShade64.dll beside it
+    if (use[luma] && mod_on(rs) && sc[rs].state == SC_READY) {                // Luma 3.x loads a ReShade64.dll beside it
         for (const ModItem& it : sc[rs].items) if (ieq(it.dest, L"G\\dxgi.dll")) { put(L"G\\ReShade64.dll", it.src, rs); break; }
     }
-    if (reshade_needed) {                                                     // one ReShade for every add-on
-        int from = -1;
-        if (mod_on(rs) && sc[rs].state == SC_READY) from = rs;
-        else if (use[dlss5]) from = dlss5;
-        else if (use[luma]) from = luma;
-        else for (int c : { dlss5, luma }) if (from < 0 && sc[c].state == SC_READY) from = c;   // RenoDX borrows Luma's
+    if (use[reno]) {                                                          // RenoDX is a ReShade add-on
         wstr src;
-        if (from >= 0) for (const ModItem& it : sc[from].items)
-            if (ieq(it.dest, L"G\\dxgi.dll")) src = it.src;
-        if (!src.empty()) put(reshade_dest, src, (from == rs || use[from]) ? from : reno);
-        else say(notes, L"RenoDX needs ReShade, and none is in the Mods folder. Add ReShade on the Mods tab.");
+        if (sc[rs].state == SC_READY) for (const ModItem& it : sc[rs].items) if (ieq(it.dest, L"G\\dxgi.dll")) src = it.src;
+        if (!src.empty()) put(L"G\\dxgi.dll", src, mod_on(rs) ? rs : reno);
+        else say(notes, L"RenoDX needs ReShade, and none is in the Mods folder. Get it with Download, then Install\x2026 (ReShade row).");
     }
     if (scs_recorder()) {                                                     // SCSKiller's recorder owns d3d12/d3d11.dll
         for (size_t i = 0; i < w.size(); ++i)
@@ -3686,7 +3561,7 @@ static std::vector<Want> wanted(int stack, bool vanilla, wstr& notes, std::vecto
                 if (!it.checked || it.verified) break;
                 size_t h = 0; while (h < held.size() && held[h].mod != m) ++h;
                 if (h == held.size()) held.push_back({ m, sc[m].root, {} });
-                held[h].files.push_back(it.src.substr(sc[m].root.size()));
+                held[h].files.push_back(rel_to(sc[m].root, it.src));
                 break;
             }
     for (size_t k = 0; k < w.size(); ++k)                                     // one unchecked file holds its whole folder: builds never mix
@@ -3695,7 +3570,7 @@ static std::vector<Want> wanted(int stack, bool vanilla, wstr& notes, std::vecto
     return w;
 }
 static void trust_files(const Held& h) {
-    for (const wstr& r : h.files) approve(h.root + r, wstr(MODS[h.mod].id) + L"\\" + r);
+    for (const wstr& r : h.files) approve(from_rel(h.root, r), wstr(MODS[h.mod].id) + L"\\" + (from_rel(h.root, r) == r ? file_part(r) : r));
     if (g_scans) g_scans->clear();
 }
 // Removes empty folders from 'dir' up to (not including) the game or ~mods folder.
@@ -3736,7 +3611,7 @@ static void carry_reshade_keys(const wstr& from_ini, const wstr& to_ini) {
     }
     if (changed && write_file(to_ini, b)) mlog(L"ReShade keys carried over to " + to_ini);
 }
-static void sync_profile(State& st, const wstr& target, bool dlss5, int dlss5_mod, wstr& notes) {
+static void sync_profile(State& st, const wstr& target) {
     wstr carry_from;                                                 // the ReShade.ini of the mode just left
     auto carry = [&] { if (!carry_from.empty()) carry_reshade_keys(carry_from, g_game + L"ReShade.ini"); };
     if (!ieq(st.profile, target)) {
@@ -3761,27 +3636,7 @@ static void sync_profile(State& st, const wstr& target, bool dlss5, int dlss5_mo
         if (!st.profile.empty() || !target.empty()) mlog(L"ReShade settings: " + (st.profile.empty() ? wstr(L"-") : st.profile) + L" -> " + (target.empty() ? wstr(L"-") : target));
         st.profile = target;
     }
-    if (!dlss5) { carry(); return; }
-    wstr ini = g_game + L"ReShade.ini";
-    if (!is_file(ini)) {                                             // first start with DLSS 5: its own ReShade settings
-        ModScan s = scan_mod(dlss5_mod);
-        for (const ModItem& it : s.items)
-            if ((ieq(file_part(it.src), L"ReShade.ini") || ieq(file_part(it.src), L"ReShadePreset.ini")) && !is_file(g_game + file_part(it.src)))
-                copy_file(it.src, g_game + file_part(it.src));
-    }
     carry();
-    str d;
-    if (read_file(ini, d) && !(d.size() >= 2 && (unsigned char)d[0] == 0xFF)) {
-        size_t at = d.find("\nPresetPath=");
-        str cur = at == str::npos ? str() : d.substr(at + 12, d.find('\n', at + 1) - at - 12);
-        while (!cur.empty() && (cur.back() == '\r' || cur.back() == ' ')) cur.pop_back();
-        wstr target_preset = cur.empty() ? wstr() : full_path(g_game + widen(cur));
-        if ((cur.empty() || !is_file(target_preset)) && is_file(g_game + L"REMAKE.ini")) {
-            if (ini_text_set(d, "GENERAL", { { "PresetPath", ".\\REMAKE.ini" } }) && write_file(ini, d))
-                say_quiet(notes, L"ReShade preset set to REMAKE.ini (DLSS 5).");
-        }
-    }
-    if (!reshade_depth_fix(notes)) say(notes, L"Couldn't update ReShade.ini. In ReShade's global preprocessor settings, set RESHADE_DEPTH_INPUT_IS_REVERSED to 1.");
 }
 // Makes the game folder match the enabled mods for 'stack'. vanilla: everything out (backups stay, Apply puts the mods
 // back); undo_all: everything out and every replaced original back (Uninstall).
@@ -3807,8 +3662,12 @@ static bool sync_mods(int stack, bool vanilla, bool undo_all, wstr& err, wstr& n
     int removed = 0, added = 0, restored = 0, failed = 0;
     // A mod that is on for this mode but has no usable copy in the Mods folder (Materia.exe run from another folder,
     // Mods folder moved or emptied) keeps what it has installed: only turning it off or changing mode removes it.
-    // A mod that another one includes or rules out (decide_use) is never kept: its files come out.
+    // A mod that nothing in this mode loads (decide_use) is never kept: its files come out. Neither is the retired
+    // ReShade-based Luma (its add-on on Materia's list, or its download in Mods\Luma).
     std::vector<bool> kept(MOD_COUNT, false), out(MOD_COUNT, false);
+    int lm = mod_index(L"Luma");
+    for (const Owned& f : st.files) if (ieq(f.mod, MODS[lm].id) && wild(L"G\\Luma*.addon*", f.dest.c_str())) out[lm] = true;
+    if (sc[lm].state == SC_OLD) out[lm] = true;
     bool kept_reshade = false;
     {
         bool on[MOD_COUNT], use[MOD_COUNT];
@@ -3816,7 +3675,7 @@ static bool sync_mods(int stack, bool vanilla, bool undo_all, wstr& err, wstr& n
         for (int m = 0; m < MOD_COUNT; ++m) {
             wstr why[MOD_COUNT];
             decide_use(stack, sc.data(), on, m, use, why, nullptr);
-            out[m] = !why[m].empty();
+            if (!why[m].empty()) out[m] = true;
         }
     }
     // 1. Files Materia put there that are no longer wanted, or now come from another copy.
@@ -3827,7 +3686,7 @@ static bool sync_mods(int stack, bool vanilla, bool undo_all, wstr& err, wstr& n
         int om = mod_index(f.mod);
         if (wi < 0 && !vanilla && !undo_all && om > 0 && mod_on(om) && active_in(om, stack) && !out[om] && (sc[om].state != SC_READY || is_held(om))) {
             kept[om] = sc[om].state != SC_READY;
-            if (ieq(f.dest, L"G\\dxgi.dll") || ieq(f.dest, L"G\\ReShade64.dll")) kept_reshade = true;
+            if ((ieq(f.dest, L"G\\dxgi.dll") && om != lm) || ieq(f.dest, L"G\\ReShade64.dll")) kept_reshade = true;
             continue;
         }
         if (scs_recorder() && (ieq(f.dest, L"G\\d3d12.dll") || ieq(f.dest, L"G\\d3d11.dll"))) continue;   // the recorder's now
@@ -3882,23 +3741,12 @@ static bool sync_mods(int stack, bool vanilla, bool undo_all, wstr& err, wstr& n
         wstr kept = state_dir() + L"keep\\" + mid + L"\\" + x.dest;          // the user's edited copy from before
         if (is_file(kept)) { SetFileAttributesW(p.c_str(), FILE_ATTRIBUTE_NORMAL); DeleteFileW(p.c_str()); move_file(kept, p); prune_dirs(parent_of(kept)); }
     }
-    int op = mod_index(L"OptiScaler");
-    for (size_t k = 0; k < w.size(); ++k)                            // OptiScaler.ini with the user's own values: Materia's keys on top
-        if (w[k].mod == op && ieq(w[k].dest, L"G\\OptiScaler.ini") && ieq(w[k].src, optiscaler_gen())) {   // (not from the pack's own ini)
-            wstr p = dest_path(w[k].dest); str cur;
-            if (sha256_file(p, cur) && cur != want_sha[k] && !optiscaler_merge(w[k].src, p)) say(notes, L"Couldn't update OptiScaler.ini.");
-        }
     // 3. ReShade settings follow the mode.
-    bool reshade = false, dlss5 = false;
-    int d5 = mod_index(L"DLSS5"), lm = mod_index(L"Luma");
-    bool luma3 = lm >= 0 && luma_standalone(sc[lm]);
-    for (const Want& x : w) {
-        if ((ieq(x.dest, L"G\\dxgi.dll") && x.mod != op && !(x.mod == lm && luma3)) || ieq(x.dest, L"G\\ReShade64.dll")) reshade = true;
-        if (x.mod == d5) dlss5 = true;
-    }
+    bool reshade = false;
+    for (const Want& x : w)
+        if ((ieq(x.dest, L"G\\dxgi.dll") && x.mod != lm) || ieq(x.dest, L"G\\ReShade64.dll")) reshade = true;
     if (kept_reshade) reshade = true;
-    if (d5 >= 0 && kept[d5]) dlss5 = true;
-    sync_profile(st, reshade ? wstr(STACKS[stack].id) : wstr(), dlss5, d5, notes);
+    sync_profile(st, reshade ? wstr(STACKS[stack].id) : wstr());
     // Originals whose place is free go back: every one on Uninstall, otherwise those no mod needs any more (also after
     // a run that stopped half way). ReShade's own settings wait while a ReShade of Materia's is in the game.
     if (undo_all || !vanilla)
@@ -3958,64 +3806,41 @@ static void renodx_settings(wstr& notes) {
         ch = ini_text_set(d, sec.c_str(), { { "FXBloom", fx_value(L"Bloom") }, { "FXVignette", fx_value(L"Vignette") } }) || ch;
     if (ch && !write_file(ini, d)) say(notes, L"Couldn't update ReShade.ini for RenoDX, so it keeps its own bloom and vignette.");
 }
-// Luma keeps its settings in ReShade.ini [Luma]: DLSSRenderPreset (the DLSS model) and FXVignette (0-100, default 50).
-// The DX11 ReShade settings are in the game folder while DX11 is in use, else in materia\reshade\DX11.
+// Luma 3.x's settings (Luma.toml), and the DLSS model's needs.
 static void luma_settings(wstr& notes) {
-    State st = read_state();
     if (!mod_on(mod_index(L"Luma"))) return;
-    if (luma_standalone(scan_mod(mod_index(L"Luma")))) { luma_toml(notes); return; }   // 3.x: Luma.toml, no ReShade.ini
-    wstr ini = ieq(st.profile, STACKS[ST_DX11].id) ? g_game + L"ReShade.ini" : state_dir() + L"reshade\\DX11\\ReShade.ini";
-    if (!ieq(st.profile, STACKS[ST_DX11].id) && !is_file(ini)) return;
-    str d;
-    if (is_file(ini) && !read_file(ini, d)) return;
-    if (d.size() >= 2 && (unsigned char)d[0] == 0xFF && (unsigned char)d[1] == 0xFE) return;     // UTF-16: not ReShade's
-    int vo = opt_index(L"Vignette");
-    bool vig_off = vo >= 0 && g_sel[vo] == 1;
-    str pv = std::to_string(dlss_preset());
-    std::vector<std::pair<str, const char*>> kv = { { "DLSSRenderPreset", pv.c_str() } };
-    if (vig_off) kv.push_back({ "FXVignette", "0" });
-    else if (d.find("\nFXVignette=0\r") != str::npos || d.find("\nFXVignette=0\n") != str::npos) kv.push_back({ "FXVignette", nullptr });   // ours: back to Luma's 50
-    if (ini_text_set(d, "Luma", kv)) {
-        if (!mkdirs(parent_of(ini)) || !write_file(ini, d)) { say(notes, L"Couldn't update ReShade.ini for Luma."); return; }
-    }
+    luma_toml(notes);
     int pr = dlss_preset();
-    unsigned long long sr = file_version(g_game + L"nvngx_dlss.dll");
+    wstr dll = g_game + L"Luma\\Bin\\DLSS\\nvngx_dlss.dll";
+    unsigned long long sr = is_file(dll) ? file_version(dll) : 0;
     if (g_stack == ST_DX11 && (pr == 12 || pr == 13) && sr && sr < (310ULL << 48 | 5ULL << 32))
-        say(notes, L"DLSS model " + preset_name(pr) + L" needs DLSS 310.5 or newer. Add a newer nvngx_dlss.dll on the Mods tab (DLSS updates).");
+        say(notes, L"DLSS model " + preset_name(pr) + L" needs DLSS 310.5 or newer. Add a newer nvngx_dlss.dll to NVIDIA files (Mods tab).");
 }
 // What the selected mode still lacks, after a sync.
 static void mode_notes(wstr& notes) {
     State st = read_state();
-    int luma = mod_index(L"Luma"), async = mod_index(L"Async"), reno = mod_index(L"RenoDX"), d5 = mod_index(L"DLSS5");
+    int luma = mod_index(L"Luma"), async = mod_index(L"Async"), reno = mod_index(L"RenoDX");
     if (g_stack == ST_DX11 && !mod_installed(luma, st))
-        say(notes, L"Luma isn't installed, so DX11 + Luma has no DLSS or HDR yet. Add it on the Mods tab.");
+        say(notes, scan_mod(luma).state == SC_OLD ? L"Mods\\Luma holds the old, ReShade-based Luma, which Materia no longer uses. Get Luma 3.x with Download on its row."
+                                                  : L"Luma isn't enabled, so DX11 + Luma has no DLSS or HDR yet. Set it up on the Mods tab.");
     { int o = opt_index(L"LumaDx12");
       if (g_stack == ST_DX11 && o >= 0 && g_sel[o] == 1)
-          say(notes, luma_dx12() ? L"Luma runs on DX12 (experimental)." : L"Luma on DX12 needs Luma 3.x (Nexus 1974), so the game stays on DX11."); }
+          say(notes, luma_dx12() ? L"Luma runs on DX12 (experimental)." : L"Luma on DX12 needs Luma enabled, so the game stays on DX11."); }
     if (g_stack == ST_DX12 && !mod_installed(async, st) && !scs_recorder())
-        say(notes, L"Async Shader Compile isn't installed, so DX12 may stutter. Add it on the Mods tab.");
-    if (g_stack == ST_DX11 && mod_installed(d5, st) && !is_file(g_game + L"nvngx_dlssnr.dll"))
-        say(notes, L"DLSS 5 isn't ready: add NVIDIA Streamline and DLSS-NR on the Mods tab.");
+        say(notes, L"Async Shader Compile isn't enabled, so DX12 may stutter. Set it up on the Mods tab.");
+    bool dlss5 = false;                                              // RenoDX with a DLSS 5 runtime: its needs
     if (g_stack == ST_DX12 && mod_installed(reno, st)) {
         if (!is_file(g_game + L"sl.interposer.dll"))
-            say(notes, L"RenoDX's DLAA, frame generation and DLSS 5 need NVIDIA Streamline, which isn't installed. HDR works without it.");
+            say(notes, L"RenoDX's DLAA, frame generation and DLSS 5 need NVIDIA Streamline (NVIDIA files), which isn't in the game. HDR works without it.");
         else if (!is_file(g_game + L"nvngx_dlssnr.dll"))
-            say(notes, L"RenoDX's DLSS 5 needs DLSS-NR (nvngx_dlssnr.dll), which isn't installed. RTX 20-40 cards need the patched one.");
+            say(notes, L"RenoDX's DLSS 5 needs nvngx_dlssnr.dll in NVIDIA files, which isn't there. RTX 20-40 cards need the patched one.");
+        else dlss5 = true;
     }
-    int op = mod_index(L"OptiScaler");
-    bool dlss5 = is_file(g_game + L"nvngx_dlssnr.dll") || is_file(g_game + L"OptiScaler\\nvngx_dlssnr.dll");   // a DLSS 5 route is set up
-    dlss5 = dlss5 && ((g_stack == ST_DX11 && (mod_installed(d5, st) || mod_installed(op, st))) || (g_stack == ST_DX12 && mod_installed(reno, st)));
     if (dlss5 && g_sys.nv_driver && g_sys.nv_driver < 61664)
         say(notes, fmt(L"DLSS 5 needs NVIDIA driver 616.64 or newer, and this PC has %d.%02d. Update it in the NVIDIA app.", g_sys.nv_driver / 100, g_sys.nv_driver % 100));
     unsigned long long slv = is_file(g_game + L"sl.interposer.dll") ? file_version(g_game + L"sl.interposer.dll") : 0;
     if (dlss5 && slv && slv < (2ULL << 48 | 14ULL << 32))
-        say(notes, L"DLSS 5 needs NVIDIA Streamline 2.14 or newer, and the installed one is older. Add a newer one on the Mods tab.");
-    if (is_file(g_game + L"OptiScaler.ini") && !mod_installed(op, st))
-        say(notes, L"An OptiScaler that Materia didn't install is in the game folder. Remove it, then add OptiScaler on the Mods tab.");
-    if (mod_installed(op, st) && !is_file(g_game + L"nvngx_dlssnr.dll") && !is_file(g_game + L"OptiScaler\\nvngx_dlssnr.dll"))
-        say(notes, L"OptiScaler's DLSS 5 needs DLSS-NR (nvngx_dlssnr.dll), which isn't installed.");
-    if (g_stack == ST_DX11 && mod_installed(op, st) && !mod_installed(luma, st))
-        say(notes, L"OptiScaler needs Luma's DLSS, and Luma isn't installed.");
+        say(notes, L"DLSS 5 needs NVIDIA Streamline 2.14 or newer, and the one in the game is older. Add a newer one to NVIDIA files (Mods tab).");
 }
 
 // ---- 3.x layout (FF7R Configurator): mods lived in the game folder and ff7r_stacks
@@ -4031,7 +3856,6 @@ static bool migrate_legacy(wstr& msg) {
         wstr first = split(split(MODS[m].main, L';')[0].c_str(), L'|')[0];
         for (const wstr& d : { g_game, stacks + L"DX11\\", stacks + L"DX12\\", stacks + L"Vanilla\\" })
             if (!list_dir(d, first, false).empty()) found = true;
-        if (MODS[m].paks && !list_dir(paks_dir(), L"*FOV*.pak", false).empty()) found = true;
         if (ieq(MODS[m].id, L"ReShade")) found = false;
         set_mod_on(m, found);
     }
@@ -4152,6 +3976,7 @@ static int mod_need(int m, int stack) {
     if (stack == g_stack && !g_super[m].empty()) return 0;
     if (id == L"Luma") return stack == ST_DX11 ? 2 : 0;
     if (id == L"Async") return stack == ST_DX12 ? 2 : 0;
+    if (id == L"ReShade" && stack == ST_DX12 && mod_on(mod_index(L"RenoDX"))) return 2;   // RenoDX is a ReShade add-on
     if (MODS[m].kind == K_INSTALLER) return 1;
     return (MODS[m].modes & STACK_MASK[stack]) ? 1 : 0;
 }
@@ -4165,12 +3990,13 @@ static wstr modes_text(int m) {
 static wstr scan_problem(int m, const ModScan& s) {
     wstr f = mod_label(m);
     switch (s.state) {
-    case SC_EMPTY:   return f + L" is empty. Get " + MODS[m].get + L" from the Mod page, then use Add download.";
-    case SC_ZIP:     return L"Unzip " + s.archive + L" here, or use Add download with it.";
+    case SC_EMPTY:   return f + L" is empty. Get " + MODS[m].get + L" with Download, then use Install\x2026 with it.";
+    case SC_ZIP:     return L"Unzip " + s.archive + L" here, or use Install\x2026 with it.";
     case SC_MISSING:
-        if (!s.loose.empty()) return f + L" needs " + list_text(s.loose) + L", which is loose in the Mods folder. Install moves it in.";
+        if (!s.loose.empty()) return f + L" needs " + list_text(s.loose) + L", which is loose in the Mods folder. Enable moves it in.";
         return f + L" has no " + s.missing + L". Check the download: " + MODS[m].get + L".";
-    case SC_WRONG:   { int o = mod_index(s.other); return f + L" holds " + MODS[o].name + L" files. Install moves them to Mods\\" + s.other + L"."; }
+    case SC_WRONG:   { int o = mod_index(s.other); return f + L" holds " + MODS[o].name + L" files. Enable moves them to Mods\\" + s.other + L"."; }
+    case SC_OLD:     return f + L" holds the old, ReShade-based Luma, which Materia no longer uses. Get Luma 3.x with Download, then Install\x2026.";
     }
     return wstr();
 }
@@ -4178,10 +4004,11 @@ static wstr files_text(int m, int& tone) {
     const ModScan& s = g_scan[m];
     if (MODS[m].kind == K_STATUS) { tone = TONE_DIM; return L"Included"; }
     switch (s.state) {
-    case SC_EMPTY:   tone = mod_need(m, g_stack) == 2 ? TONE_BAD : TONE_DIM; return mod_need(m, g_stack) == 2 ? L"Empty: add the download" : L"Empty";
+    case SC_EMPTY:   tone = mod_need(m, g_stack) == 2 ? TONE_BAD : TONE_DIM; return mod_need(m, g_stack) == 2 ? L"Empty: Download, then Install" : L"Empty";
     case SC_ZIP:     tone = TONE_WARN; return L"Unzip " + s.archive + L" here";
     case SC_MISSING: tone = TONE_BAD; return s.loose.empty() ? L"Missing " + s.missing : s.loose[0] + L" is loose in Mods";
     case SC_WRONG:   tone = TONE_BAD; return L"Wrong folder: " + wstr(MODS[mod_index(s.other)].name) + L" files";
+    case SC_OLD:     tone = TONE_BAD; return L"Old Luma: get Luma 3.x";
     }
     if (!s.unverified.empty()) { tone = TONE_WARN; return L"Unverified: " + list_text(s.unverified, 1) + (s.build.empty() ? wstr() : L" (" + s.build + L")"); }
     tone = TONE_GOOD;
@@ -4190,28 +4017,33 @@ static wstr files_text(int m, int& tone) {
     if (const Newest* n = newer_build(MODS[m].id, s.build)) { tone = TONE_INFO; return L"Newer: " + wstr(n->where); }
     return s.build.empty() ? wstr(L"Verified") : L"Verified (" + s.build + L")";
 }
+// Status column: "Enabled" = in the game. Enable and Disable put a mod in and take it out.
 static wstr state_text(int m, const State& st, int& tone) {
     const ModDef& d = MODS[m];
     if (d.kind == K_STATUS) {
         if (vanilla_mode()) { tone = TONE_DIM; return L"Off (vanilla): Apply"; }
-        if (g_sys.loader.empty()) { tone = TONE_BAD; return L"Not installed: Apply"; }
+        if (g_sys.loader.empty()) { tone = TONE_BAD; return L"Not in the game: Apply"; }
         if (g_sys.loader == L"other") { tone = TONE_BAD; return L"Another mod's xinput1_3.dll: Apply"; }
-        tone = TONE_GOOD; return L"Installed v" + g_sys.loader;
+        tone = TONE_GOOD; return L"In the game, v" + g_sys.loader;
     }
     if (d.kind == K_INSTALLER) { bool in = !scs_folder().empty(); tone = in ? TONE_GOOD : TONE_DIM; return in ? L"Installed" : L"Not installed"; }
     if (mod_installed(m, st)) {
         if (!g_super[m].empty() && mod_on(m) && (d.modes & STACK_MASK[g_stack]) && !vanilla_mode()) { tone = TONE_WARN; return L"Apply removes it"; }
-        tone = TONE_GOOD; return L"Installed";
+        if (g_scan[m].state == SC_OLD || !mod_on(m)) { tone = TONE_WARN; return L"Apply removes it"; }
+        tone = TONE_GOOD; return L"Enabled";
     }
     if (mod_on(m)) {
         if (vanilla_mode()) { tone = TONE_DIM; return L"Off (vanilla): Apply"; }
-        if (!g_super[m].empty() && (d.modes & STACK_MASK[g_stack])) { tone = TONE_INFO; return L"On, kept out"; }
-        if (!(d.modes & STACK_MASK[g_stack])) { tone = TONE_INFO; return L"On for " + modes_text(m); }
-        if (ieq(d.id, L"ReShade")) { tone = TONE_INFO; return L"On (with Luma or RenoDX)"; }
-        tone = TONE_WARN; return g_scan[m].state == SC_READY ? L"On: press Apply" : L"On, files missing";
+        if (!g_super[m].empty() && (d.modes & STACK_MASK[g_stack])) { tone = TONE_INFO; return L"Enabled, not used here"; }
+        if (!(d.modes & STACK_MASK[g_stack])) { tone = TONE_INFO; return L"Enabled for " + modes_text(m); }
+        tone = TONE_WARN; return g_scan[m].state == SC_READY ? L"Enabled: press Apply" : L"Enabled, files missing";
+    }
+    if (ieq(d.id, L"ReShade") && g_stack == ST_DX12) {                  // RenoDX takes ReShade's download when its row is off
+        int o = find_owned(st, L"G\\dxgi.dll");
+        if (o >= 0 && ieq(st.files[o].mod, L"RenoDX")) { tone = TONE_GOOD; return L"In the game, for RenoDX"; }
     }
     if (mod_need(m, g_stack) == 2) { tone = TONE_BAD; return L"Needed for this mode"; }
-    tone = TONE_DIM; return L"Not installed";
+    tone = TONE_DIM; return L"Off";
 }
 // A graphics mode's tag on Setup: its mods are in the game ("Ready"), or what it still needs.
 static void update_mode_tags(const State& st) {
@@ -4226,23 +4058,26 @@ static void update_mode_tags(const State& st) {
         if (g_radio[s]) InvalidateRect(g_radio[s], nullptr, FALSE);
     }
 }
+// Mods list rows: a mod's index, or a group's heading (-1 - group).
+static int selected_mod();
 static void refresh_mod_list() {
     for (int m = 0; m < MOD_COUNT; ++m) g_scan[m] = scan_mod(m);
     update_super();
     State st = read_state();
     update_mode_tags(st);
     if (!g_mods_list) return;
-    int selm = -1;
-    { int i = ListView_GetNextItem(g_mods_list, -1, LVNI_SELECTED);
-      if (i >= 0) { LVITEMW it = {}; it.mask = LVIF_PARAM; it.iItem = i; ListView_GetItem(g_mods_list, &it); selm = (int)it.lParam; } }
+    int selm = selected_mod();
     SendMessageW(g_mods_list, WM_SETREDRAW, FALSE, 0);
     ListView_DeleteAllItems(g_mods_list);
     static const wchar_t* NEED[3] = { L"Not in this mode", L"Optional", L"Required" };
     int row = 0, selrow = -1;
     wstr miss_names;
-    for (int need = 2; need >= 0; --need)                                  // required first, then optional, then not used
+    for (int g = 0; g < G_COUNT; ++g) {                                    // fixed order, by job; nothing hidden
+        LVITEMW hd = {}; hd.mask = LVIF_TEXT | LVIF_PARAM; hd.iItem = row++; hd.lParam = -1 - g; hd.pszText = (LPWSTR)GROUP_NAMES[g];
+        ListView_InsertItem(g_mods_list, &hd);
         for (int m = 0; m < MOD_COUNT; ++m) {
-            if (mod_need(m, g_stack) != need) continue;
+            if (MODS[m].group != g) continue;
+            int need = mod_need(m, g_stack);
             g_mod_need[m] = need;
             int ft = 0;
             wstr ftxt = files_text(m, ft), stx = state_text(m, st, g_mod_tone[m]);
@@ -4261,6 +4096,7 @@ static void refresh_mod_list() {
             if (need == 2 && g_mod_tone[m] == TONE_BAD) miss_names += (miss_names.empty() ? L"" : L", ") + wstr(MODS[m].name);
             ++row;
         }
+    }
     if (selrow >= 0) ListView_SetItemState(g_mods_list, selrow, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
     SendMessageW(g_mods_list, WM_SETREDRAW, TRUE, 0);
     InvalidateRect(g_mods_list, nullptr, TRUE);
@@ -4268,13 +4104,6 @@ static void refresh_mod_list() {
     wstr summary = vanilla_mode() ? L"Vanilla: Apply puts your mods back."
                  : wstr(STACK_SHORT[g_stack]) + (miss_names.empty() ? wstr(L": ready.") : L": needs " + miss_names + L".");
     for (HWND t : { g_mod_summary, g_mods_head }) if (t) { SetWindowTextW(t, summary.c_str()); InvalidateRect(t, nullptr, TRUE); }
-    if (g_install_missing) {
-        int n = 0;
-        for (int m = 0; m < MOD_COUNT; ++m)
-            if (MODS[m].kind == K_FILES && !mod_on(m) && g_scan[m].state == SC_READY && mod_need(m, g_stack) && !ieq(MODS[m].id, L"ReShade")) ++n;
-        SetWindowTextW(g_install_missing, n ? fmt(L"Install all ready (%d)", n).c_str() : L"Install all ready");
-        EnableWindow(g_install_missing, n > 0);
-    }
 }
 static COLORREF tone_color(int tone) {
     switch (tone) {
@@ -4303,7 +4132,15 @@ static LRESULT mods_list_draw(NMLVCUSTOMDRAW* cd) {
         RECT r;
         ListView_GetSubItemRect(lv, item, sub, LVIR_BOUNDS, &r);
         if (sub == 0) r.right = r.left + ListView_GetColumnWidth(lv, 0);   // subitem 0's bounds are the whole row
+        if (m < 0) sel = false;                                            // a group heading: never drawn selected
         HBRUSH bg = CreateSolidBrush(sel ? col::selected : col::field); FillRect(cd->nmcd.hdc, &r, bg); DeleteObject(bg);
+        if (m < 0 && m >= -G_COUNT && sub == 0) {                          // its name: bold, muted
+            r.left += S(LIST_PAD); r.right -= S(6);
+            HGDIOBJ of = SelectObject(cd->nmcd.hdc, g_bold);
+            SetBkMode(cd->nmcd.hdc, TRANSPARENT); SetTextColor(cd->nmcd.hdc, col::muted);
+            DrawTextW(cd->nmcd.hdc, GROUP_NAMES[-1 - m], -1, &r, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+            SelectObject(cd->nmcd.hdc, of);
+        }
         if (m < 0 || m >= MOD_COUNT) return CDRF_SKIPDEFAULT;
         wchar_t t[512] = L""; ListView_GetItemText(lv, item, sub, t, 512);
         COLORREF c = sub == 4 ? tone_color(g_mod_tone[m]) : sub == 3 ? tone_color(g_mod_ftone[m]) : sub == 2 ? tone_color(g_mod_ntone[m])
@@ -4316,7 +4153,7 @@ static LRESULT mods_list_draw(NMLVCUSTOMDRAW* cd) {
         return CDRF_SKIPDEFAULT;
     }
     case CDDS_ITEMPOSTPAINT:
-        if (ListView_GetItemState(cd->nmcd.hdr.hwndFrom, (int)cd->nmcd.dwItemSpec, LVIS_SELECTED)) {
+        if ((int)cd->nmcd.lItemlParam >= 0 && ListView_GetItemState(cd->nmcd.hdr.hwndFrom, (int)cd->nmcd.dwItemSpec, LVIS_SELECTED)) {
             RECT r; ListView_GetItemRect(cd->nmcd.hdr.hwndFrom, (int)cd->nmcd.dwItemSpec, &r, LVIR_BOUNDS);
             RECT bar = { r.left + S(2), r.top + S(8), r.left + S(5), r.bottom - S(8) };
             Gfx g(cd->nmcd.hdc); g.fill(bar, SF(1.5f), col::accent);
@@ -4338,7 +4175,7 @@ static int selected_mod() {
     int i = g_mods_list ? ListView_GetNextItem(g_mods_list, -1, LVNI_SELECTED) : -1;
     if (i < 0) return -1;
     LVITEMW it = {}; it.mask = LVIF_PARAM; it.iItem = i; ListView_GetItem(g_mods_list, &it);
-    return (int)it.lParam;
+    return it.lParam >= 0 && it.lParam < MOD_COUNT ? (int)it.lParam : -1;          // a group heading is no mod
 }
 // The help line under the tabs: how to get the selected mod, and anything odd in its folder.
 static void show_mod_help(int m) {
@@ -4348,35 +4185,40 @@ static void show_mod_help(int m) {
     wstr t;
     if (d.kind == K_STATUS) t = L"FF7R Loader comes with Materia. Apply installs it; Restore vanilla takes it out.";
     else {
-        t = wstr(d.name) + L": get " + d.get + L" from the Mod page, then Add download (or drop it on this window).";
+        t = wstr(d.name) + L": get " + d.get + L" with Download, then Install\x2026 it (or drop it on this window).";
         if (!g_super[m].empty()) t = wstr(d.name) + L": not used now (" + g_super[m] + L").";
-        if (const Newest* n = newer_build(d.id, s.build)) t += L" You have " + s.build + L"; newer: " + n->where + L" (Mod page).";
+        if (const Newest* n = newer_build(d.id, s.build)) t += L" You have " + s.build + L"; newer: " + n->where + L" (Download).";
         if (ieq(mod_dir(m), mods_dir() + d.id + L"\\") == false) t += L" Found in " + mod_label(m) + L".";
         if (s.state != SC_READY && s.state != SC_EMPTY) t += L" " + scan_problem(m, s);
         if (!s.unverified.empty()) t += L" Not on the audited list: " + list_text(s.unverified) + L".";
-        if (!s.programs.empty()) t += L" Never installed: " + list_text(s.programs) + L".";
+        if (!s.programs.empty()) t += L" Never put in the game: " + list_text(s.programs) + L".";
         if (!s.unknown.empty()) t += L" Not recognized, left out: " + list_text(s.unknown) + L".";
     }
     SetWindowTextW(g_mod_help, t.c_str());
 }
+// Download (needs a mod with a page), Install... (always), Enable or Disable (the selected mod), Open folder.
 static void refresh_mod_buttons() {
     int m = selected_mod();
     bool files = m >= 0 && MODS[m].kind != K_STATUS;
     State st = read_state();
     bool in = files && (MODS[m].kind == K_INSTALLER ? !scs_folder().empty() : (mod_on(m) || mod_installed(m, st)));
-    if (g_mod_buttons[0]) EnableWindow(g_mod_buttons[0], files && !in);
-    if (g_mod_buttons[1]) EnableWindow(g_mod_buttons[1], files && in);
-    if (g_mod_buttons[2]) EnableWindow(g_mod_buttons[2], files);
+    if (g_mod_buttons[0]) EnableWindow(g_mod_buttons[0], files);
+    if (HWND t = g_mod_buttons[2]) {
+        EnableWindow(t, files);
+        const wchar_t* label = in ? L"Disable" : L"Enable";
+        wchar_t cur[32] = L""; GetWindowTextW(t, cur, 32);
+        if (wcscmp(cur, label)) { SetWindowTextW(t, label); InvalidateRect(t, nullptr, FALSE); }
+    }
     if (g_mod_buttons[3]) EnableWindow(g_mod_buttons[3], files);
 }
 
-// ---- install / remove one mod
+// ---- enable / disable one mod
 static bool apply_all(wstr& summary);
 // Files that are not audited: the user decides (owner null = command line: --allow-unverified).
 static bool ask_unverified(HWND owner, const Held& h) {
     if (!owner) return g_allow_unverified;
     wstr q = wstr(MODS[h.mod].name) + L": these files are not on Materia's audited list:\n\n" + list_text(h.files, 6) +
-             L"\n\nThey may be a newer build. Install anyway? Materia then trusts these exact files.";
+             L"\n\nThey may be a newer build. Enable anyway? Materia then trusts these exact files.";
     return td_message_box(owner, q.c_str(), APP_TITLE, MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES;
 }
 // Before Apply: downloads that changed since they were installed (or a ReShade borrowed from a mod never installed).
@@ -4399,7 +4241,7 @@ static bool move_all(const wstr& from, const wstr& to, wstr* failed = nullptr) {
 static void invalidate_scans() { g_found.clear(); if (g_scans) g_scans->clear(); }
 static bool mod_install(HWND owner, int m, wstr& msg) {
     const ModDef& d = MODS[m];
-    if (d.kind == K_STATUS) { msg = L"FF7R Loader comes with Materia: Apply installs it."; return false; }
+    if (d.kind == K_STATUS) { msg = L"FF7R Loader comes with Materia: Apply puts it in the game."; return false; }
     ModScan s = scan_mod(m);
     if (s.state == SC_MISSING && !s.loose.empty()) {                    // its file is loose in the Mods folder: move it in
         wstr q = L"Move " + list_text(s.loose) + L" from the Mods folder into " + mod_label(m) + L"?";
@@ -4418,7 +4260,7 @@ static bool mod_install(HWND owner, int m, wstr& msg) {
             wstr bad;
             if (!move_all(from, to, &bad)) { msg = L"Could not move " + bad + L" to Mods\\" + s.other + L"."; return false; }
             invalidate_scans();
-            msg = wstr(MODS[o].name) + L" files moved to Mods\\" + s.other + L". Install " + MODS[o].name + L" from its row; " + d.name + L" still needs its own download.";
+            msg = wstr(MODS[o].name) + L" files moved to Mods\\" + s.other + L". Enable " + MODS[o].name + L" from its row; " + d.name + L" still needs its own download.";
             return true;
         }
     }
@@ -4426,7 +4268,7 @@ static bool mod_install(HWND owner, int m, wstr& msg) {
     if (!s.unverified.empty()) {
         Held h = { m, s.root, s.unverified };
         if (!ask_unverified(owner, h)) {
-            msg = wstr(d.name) + L" not installed: unverified files (" + list_text(s.unverified) + L").";
+            msg = wstr(d.name) + L" not enabled: unverified files (" + list_text(s.unverified) + L").";
             return false;
         }
         trust_files(h);                                                     // not asked again for these exact files
@@ -4444,8 +4286,8 @@ static bool mod_install(HWND owner, int m, wstr& msg) {
     if (vanilla_mode()) { ok = apply_all(notes); if (!ok) err = notes; notes.clear(); }
     else ok = sync_mods(g_stack, false, false, err, notes);
     if (!ok) { msg = wstr(d.name) + L": " + err; return false; }
-    if (d.modes & STACK_MASK[g_stack]) { msg = wstr(d.name) + L" installed."; mode_notes(notes); }
-    else msg = wstr(d.name) + L" is on. It goes in when you use " + modes_text(m) + L".";
+    if (d.modes & STACK_MASK[g_stack]) { msg = wstr(d.name) + L" enabled."; mode_notes(notes); }
+    else msg = wstr(d.name) + L" is enabled. It goes in when you use " + modes_text(m) + L".";
     msg += notes;
     return true;
 }
@@ -4456,10 +4298,10 @@ static bool mod_remove(int m, wstr& msg) {
     set_mod_on(m, false);
     wstr err, notes;
     if (!sync_mods(g_stack, vanilla_mode(), false, err, notes)) { msg = wstr(d.name) + L": " + err; return false; }
-    msg = wstr(d.name) + L" removed." + notes;
+    msg = wstr(d.name) + L" disabled." + notes;
     return true;
 }
-// ---- Add download: a downloaded archive (zip, 7z, rar; ReShade's setup is a zip inside an exe), a single mod file or
+// ---- Install...: a downloaded archive (zip, 7z, rar; ReShade's setup is a zip inside an exe), a single mod file or
 // an unzipped folder goes into the Mods folder of the mod it holds. Archives are opened with Windows' own tar.exe: zip
 // on every Windows 10 and 11, 7z and rar on newer Windows 11. Only the newest download of a mod is kept: what was in its
 // folder before goes to the Recycle Bin (the app asks first).
@@ -4529,8 +4371,6 @@ static int add_download(const wstr& path_in, wstr& msg, HWND ask = nullptr) {
     int m = detect_folder(box);
     if (m < 0 || MODS[m].kind == K_STATUS)
         return fail(name + L" isn't a mod Materia knows. If it's an archive Windows can't open, extract it first and add the folder.");
-    if (ieq(MODS[m].id, L"DLSS") && !g_dlss_cfg.empty())
-        return fail(L"These are DLSS files, and Materia takes those from your DLSS folder: put them there.");
     wstr dest = mods_dir() + MODS[m].id + L"\\", kept = work + L"_old\\";
     bool had = !list_dir(dest, L"*", true).empty();
     if (had && ask) {
@@ -4558,7 +4398,7 @@ static int add_download(const wstr& path_in, wstr& msg, HWND ask = nullptr) {
 }
 static void select_mod_row(int m);
 static void ui_mod_result(bool ok, const wstr& msg);
-// Add download, from the button or files dropped on the window: each goes to its folder, then Install if the user wants.
+// Install..., from the button or files dropped on the window: each goes to its folder, then Enable if the user wants.
 static void ui_add_downloads(HWND h, const std::vector<wstr>& paths) {
     if (g_adding || paths.empty()) return;
     g_adding = true;
@@ -4573,7 +4413,7 @@ static void ui_add_downloads(HWND h, const std::vector<wstr>& paths) {
         select_mod_row(m);
         set_status(msg);
         bool in = mod_on(m) || mod_installed(m, read_state());
-        if (td_message_box(h, (msg + (in ? L"\n\nPut the new files in the game now?" : L"\n\nInstall it now?")).c_str(), APP_TITLE,
+        if (td_message_box(h, (msg + (in ? L"\n\nPut the new files in the game now?" : L"\n\nEnable it now?")).c_str(), APP_TITLE,
                            MB_YESNO | MB_ICONQUESTION) != IDYES) continue;
         ScanOnce once; wstr r; bool ok = mod_install(h, m, r);
         ui_mod_result(ok, r);
@@ -4587,7 +4427,7 @@ static void pick_downloads(HWND h) {
     of.lpstrFilter = L"Mod downloads\0*.zip;*.7z;*.rar;*.exe;*.dll;*.addon;*.addon64;*.asi;*.pak\0All files\0*.*\0";
     of.lpstrFile = file; of.nMaxFile = MAX_PATH * 4; of.lpstrInitialDir = start.c_str();
     of.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_EXPLORER | OFN_ALLOWMULTISELECT;
-    of.lpstrTitle = L"Add a mod you downloaded";
+    of.lpstrTitle = L"Install a mod you downloaded";
     if (!GetOpenFileNameW(&of)) return;
     std::vector<wstr> paths;
     wstr first = file;
@@ -4631,21 +4471,48 @@ static wstr mods_text() {
     if (!dl.empty()) s += L"DLSS in the game: " + dl + L"\r\n";
     if (scs_recorder()) s += L"SCSKiller's recorder is on (d3d12.dll).\r\n";
     for (const ShaderCache& c : shader_caches()) s += L"Shader cache: " + c.now + (c.moved ? L" (moved)" : L"") + L"\r\n";
-    if (is_file(g_game + L"OptiScaler.ini") && !mod_installed(mod_index(L"OptiScaler"), read_state())) s += L"OptiScaler: in the game folder, not installed by Materia\r\n";
+    if (is_file(g_game + L"OptiScaler.ini")) s += L"OptiScaler: in the game folder (Materia no longer uses it)\r\n";
     if (ffviihook_present()) s += L"FFVIIHook (xinput1_3.dll): PRESENT. Remove it: FF7R Loader replaces it.\r\n";
     if (is_file(g_game + L"dwmapi.dll") || is_dir(g_game + L"ue4ss")) s += L"UE4SS: present. Not needed with FF7R Loader.\r\n";
     if (test_on()) s += L"ANTI-PLACEBO TEST IS ON (Tools).\r\n";
     return s;
 }
-static void install_all_ready() {
-    wstr done, msg; bool ok = true;
+// Quick setup: enables every mod this mode can use whose download is ready, then lists the needed mods still
+// missing and opens their Download pages in order (the user then uses Install...). Materia downloads nothing itself.
+static std::vector<int> quick_missing() {
+    std::vector<int> v;
     for (int m = 0; m < MOD_COUNT; ++m) {
-        if (MODS[m].kind != K_FILES || mod_on(m) || g_scan[m].state != SC_READY || !mod_need(m, g_stack) || ieq(MODS[m].id, L"ReShade")) continue;
-        wstr one;
-        if (mod_install(g_main, m, one)) done += (done.empty() ? L"" : L", ") + wstr(MODS[m].name);
-        else { ok = false; msg += one + L" "; }
+        if (MODS[m].kind != K_FILES || !MODS[m].page || g_scan[m].state == SC_READY) continue;
+        if (mod_need(m, g_stack) == 2 || (mod_on(m) && (MODS[m].modes & STACK_MASK[g_stack]) && g_super[m].empty())) v.push_back(m);
     }
-    ui_mod_result(ok, ok ? L"Installed: " + done + L"." : trim(msg));
+    return v;
+}
+static bool quick_setup(HWND owner, wstr& msg) {
+    for (int m = 0; m < MOD_COUNT; ++m) g_scan[m] = scan_mod(m);
+    update_super();
+    wstr done, fail; bool ok = true;
+    for (int m = 0; m < MOD_COUNT; ++m) {
+        // Only what the mode needs (Luma, Async, ReShade for RenoDX): an optional mod left off stays off.
+        if (MODS[m].kind != K_FILES || mod_on(m) || g_scan[m].state != SC_READY || mod_need(m, g_stack) != 2) continue;
+        wstr one;
+        if (mod_install(owner, m, one)) done += (done.empty() ? L"" : L", ") + wstr(MODS[m].name);
+        else { ok = false; fail += one + L" "; }
+    }
+    for (int m = 0; m < MOD_COUNT; ++m) g_scan[m] = scan_mod(m);
+    update_super();
+    std::vector<int> miss = quick_missing();
+    wstr names;
+    for (int m : miss) names += (names.empty() ? L"" : L", ") + wstr(MODS[m].name);
+    msg = (done.empty() ? wstr() : L"Enabled: " + done + L". ") + trim(fail);
+    if (miss.empty()) { if (done.empty() && ok) msg = wstr(STACK_SHORT[g_stack]) + L": nothing missing."; return ok; }
+    msg += (msg.empty() || msg.back() == L' ' ? L"" : L" ") + wstr(L"Still needed: ") + names + L".";
+    if (g_cli) { for (int m : miss) cli_log(L"quick setup: open " + wstr(MODS[m].page)); return ok; }
+    wstr q = wstr(STACK_SHORT[g_stack]) + L" still needs:\n\n";
+    for (int m : miss) q += L"\x2022  " + wstr(MODS[m].name) + L": " + MODS[m].get + L"\n";
+    q += L"\nOpen " + wstr(miss.size() > 1 ? L"their download pages" : L"its download page") + L"? Then use Install\x2026 with each download.";
+    if (td_message_box(owner, q.c_str(), L"Quick setup", MB_YESNO | MB_ICONQUESTION) == IDYES)
+        for (int m : miss) open_path(MODS[m].page);
+    return ok;
 }
 
 // ---- segmented control (Text size, Theme, the Settings sub-pages): one row of choices; click, or Left/Right when
@@ -4843,7 +4710,7 @@ static void build_mods_page() {
     SendMessageW(g_mods_list, WM_SETFONT, (WPARAM)g_font, TRUE);
     g_lay.push_back({ g_mods_list, pg, { 25, 61, 935, 403 }, H_PROP, V_STRETCH, F_TEXT });
     ListView_SetExtendedListViewStyle(g_mods_list, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_INFOTIP);
-    struct C { const wchar_t* t; int w; } cols[] = { { L"Mod", 190 }, { L"What it does", 210 }, { L"Needed", 160 }, { L"Download", 200 }, { L"Status", 146 } };
+    struct C { const wchar_t* t; int w; } cols[] = { { L"Mod", 190 }, { L"What it does", 210 }, { L"Needed", 160 }, { L"Download", 176 }, { L"Status", 170 } };
     for (int i = 0; i < 5; ++i) {
         LVCOLUMNW c = {}; c.mask = LVCF_TEXT | LVCF_WIDTH; c.pszText = (LPWSTR)cols[i].t; c.cx = S(cols[i].w);
         g_mods_col_base[i] = cols[i].w;
@@ -4851,20 +4718,18 @@ static void build_mods_page() {
     }
     g_av = V_END;
     g_mod_help = mk_text(pg, L"Pick a mod to see where to get it.", 24, 412, 912, 44, TONE_DIM);
-    struct B { const wchar_t* t; int id; int w; const wchar_t* tip; } bs[] = {
-        { L"Install", ID_MOD_INSTALL, 104, L"Checks the mod's files and puts them in the game. Anything it replaces is kept." },
-        { L"Remove", ID_MOD_REMOVE, 104, L"Takes the mod out of the game and puts back what it replaced." },
-        { L"Mod page", ID_MOD_PAGE, 112, L"Where to download the mod." },
-        { L"Open folder", ID_MOD_FOLDER, 124, L"The mod's folder in the Mods folder." },
-        { L"Add download\x2026", ID_MOD_ADD, 160, L"Pick what you downloaded (zip, 7z, file). Materia puts it in the right folder. Or drop it on this window." } };
-    int x = 24;
+    // In the order a mod is set up: get it, hand it to Materia, put it in the game. Then the folder and Quick setup.
+    struct B { const wchar_t* t; int id; int x, w; int kind; const wchar_t* tip; } bs[] = {
+        { L"Download \x2197", ID_MOD_PAGE, 24, 136, BK_NORMAL, L"Opens the mod's download page." },
+        { L"Install\x2026", ID_MOD_ADD, 168, 112, BK_NORMAL, L"Pick what you downloaded (zip, 7z, file). Materia puts it in the mod's folder. Or drop it on this window." },
+        { L"Enable", ID_MOD_INSTALL, 288, 112, BK_NORMAL, L"Enable checks the mod's files and puts them in the game; Disable takes them out. Anything they replace comes back." },
+        { L"Open folder", ID_MOD_FOLDER, 646, 130, BK_NORMAL, L"The mod's folder in the Mods folder." },
+        { L"Quick setup", ID_QUICK_SETUP, 784, 152, BK_PRIMARY, L"Enables the mods this graphics mode needs, if they're downloaded, then opens the download pages of what's still missing." } };
     for (int i = 0; i < 5; ++i) {
-        g_mod_buttons[i] = mk_btn(pg, bs[i].t, BK_NORMAL, x, 468, bs[i].w, 32, bs[i].id);
-        add_tip(g_mod_buttons[i], bs[i].tip);
-        x += bs[i].w + 8;
+        HWND b = mk_btn(pg, bs[i].t, bs[i].kind, bs[i].x, 468, bs[i].w, 32, bs[i].id);
+        add_tip(b, bs[i].tip);
+        if (i < 4) g_mod_buttons[i] = b;
     }
-    g_install_missing = mk_btn(pg, L"Install all ready", BK_PRIMARY, 736, 468, 200, 32, ID_INSTALL_MISSING);
-    add_tip(g_install_missing, L"Installs every mod for this graphics mode whose files are in the Mods folder.");
     g_ah = H_FIX; g_av = V_FIX;
 }
 // Tools: shaders and troubleshooting, folders, then what the loader did at the last game start.
@@ -5465,7 +5330,7 @@ static bool confirm_delete(HWND owner, const wstr& name) {
 static LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
     case WM_APP_UPDATE: on_update_msg(h, (UpdMsg*)l); return 0;
-    case WM_COPYDATA: {                       // paths sent by another program (the UI tests): Add download, as if dropped
+    case WM_COPYDATA: {                       // paths sent by another program (the UI tests): Install…, as if dropped
         const COPYDATASTRUCT* cd = (const COPYDATASTRUCT*)l;
         if (!cd || cd->dwData != COPY_ADD_DOWNLOADS || g_adding) return FALSE;
         std::vector<wstr>* paths = new std::vector<wstr>;
@@ -5480,7 +5345,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         delete paths;
         return 0;
     }
-    case WM_DROPFILES: {                                                  // downloads dropped on the window: Add download
+    case WM_DROPFILES: {                                                  // downloads dropped on the window: Install…
         HDROP d = (HDROP)w;
         std::vector<wstr> paths;
         for (UINT i = 0, n = DragQueryFileW(d, 0xFFFFFFFF, nullptr, 0); i < n; ++i) {
@@ -5632,11 +5497,12 @@ static LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
                            L"\x2022  Characters Displayed: 10\n"
                            L"\x2022  HDR settings: leave them at their defaults", L"In-game settings", MB_ICONINFORMATION);
             return 0;
-        case ID_MOD_INSTALL: case ID_MOD_REMOVE: {
+        case ID_MOD_INSTALL: {                                          // Enable or Disable, as the button says
             int m = selected_mod();
             if (m < 0) { set_status(L"Pick a mod in the list first."); return 0; }
+            bool in = MODS[m].kind == K_INSTALLER ? !scs_folder().empty() : (mod_on(m) || mod_installed(m, read_state()));
             wstr msg;
-            bool ok = id == ID_MOD_INSTALL ? mod_install(h, m, msg) : mod_remove(m, msg);
+            bool ok = in ? mod_remove(m, msg) : mod_install(h, m, msg);
             ui_mod_result(ok, msg);
             return 0;
         }
@@ -5678,13 +5544,13 @@ static LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (!d.empty()) ShellExecuteW(h, L"open", (d + L"SCSKiller.exe").c_str(), nullptr, d.c_str(), SW_SHOWNORMAL);
             return 0;
         }
-        case ID_INSTALL_MISSING: install_all_ready(); return 0;
+        case ID_QUICK_SETUP: { wstr msg; bool ok = quick_setup(h, msg); ui_mod_result(ok, msg); return 0; }
         case ID_T_COPY:
             set_status(copy_text(h, full_report()) ? L"Report copied. Paste it into your message." : L"Could not copy the report.");
             return 0;
         case ID_T_FIX: {
             wstr f = fix_ini();
-            if (f.empty()) set_status(L"FF7RemakeFix is not installed. Get it on the Mods tab.");
+            if (f.empty()) set_status(L"FF7RemakeFix isn't enabled. Set it up on the Mods tab.");
             else open_text(f);
             return 0;
         }
@@ -5713,6 +5579,17 @@ static LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (n->idFrom == ID_MODS_LIST && n->code == NM_CUSTOMDRAW) return mods_list_draw((NMLVCUSTOMDRAW*)l);
         if (n->hwndFrom == g_tip && n->code == TTN_SHOW) { place_tip((HWND)n->idFrom); return TRUE; }
         if (n->idFrom == ID_MODS_LIST && n->code == LVN_ITEMCHANGED && (((NMLISTVIEW*)l)->uNewState & LVIS_SELECTED)) {
+            static int last_row = 0;                                     // a group heading passes the selection on, the way it went
+            NMLISTVIEW* nl = (NMLISTVIEW*)l;
+            if (nl->lParam < 0) {
+                int to = nl->iItem + (nl->iItem < last_row && nl->iItem > 0 ? -1 : 1);
+                if (to < ListView_GetItemCount(g_mods_list)) {
+                    ListView_SetItemState(g_mods_list, to, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+                    ListView_EnsureVisible(g_mods_list, to, FALSE);
+                }
+                return 0;
+            }
+            last_row = nl->iItem;
             show_mod_help(selected_mod()); refresh_mod_buttons(); return 0;
         }
         if (n->idFrom == ID_MODS_LIST && n->code == NM_DBLCLK) { int m = selected_mod(); if (m >= 0 && MODS[m].page) { mkdirs(mod_dir(m)); open_path(mod_dir(m)); } return 0; }
@@ -5910,7 +5787,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     if (argc > 3 && wcscmp(argv[1], L"/updated") == 0) { upd_note = finish_update(wcstoul(argv[2], nullptr, 10), argv[3]); first = 4; }
     bool check_update = false, install_update = false, migrate_sh = false; wstr copy_arg, restore_from;
     int uninstall_mode = 0;                                   // 1 ask (window), 2 keep settings, 3 delete everything
-    std::vector<wstr> adds; wstr dir, docs, preset, stack, mod_add, mod_del, cache_to, save_preset, del_preset, ren_from, ren_to; int tab = 0; bool apply = false, uninstall = false, vanilla = false, migrate = false, status = false;
+    std::vector<wstr> adds; wstr dir, docs, preset, stack, mod_add, mod_del, cache_to, save_preset, del_preset, ren_from, ren_to; int tab = 0; bool apply = false, uninstall = false, vanilla = false, migrate = false, status = false, quick = false;
     std::vector<wstr> sets; wstr mods_arg = L"?", move_to, dlss_arg = L"?";
 #ifdef MATERIA_SCREENSHOTS
     bool demo = false;
@@ -5954,17 +5831,18 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         else if (a == L"--custom" && i + 1 < argc) g_custom_cli = argv[++i];
         else if (a == L"--scale" && i + 1 < argc) g_scale_cli = argv[++i];
         else if (a == L"--mod-install" && i + 1 < argc) mod_add = argv[++i];
-        else if (a == L"--add" && i + 1 < argc) adds.push_back(argv[++i]);   // Add download
+        else if (a == L"--add" && i + 1 < argc) adds.push_back(argv[++i]);   // Install... (a download into its Mods folder)
+        else if (a == L"--quick-setup") quick = true;
         else if (a == L"--mod-remove" && i + 1 < argc) mod_del = argv[++i];
         else if (a == L"--mods-dir" && i + 1 < argc) mods_arg = argv[++i];   // "" = Materia's own Mods folder
         else if (a == L"--move-mods" && i + 1 < argc) move_to = argv[++i];  // move the downloads there and use it
-        else if (a == L"--dlss-dir" && i + 1 < argc) dlss_arg = argv[++i];  // "" = DLSS updates from the Mods folder
+        else if (a == L"--dlss-dir" && i + 1 < argc) dlss_arg = argv[++i];  // "" = NVIDIA files from the Mods folder only
         else if (a == L"--shader-cache" && i + 1 < argc) cache_to = argv[++i];
 #ifdef MATERIA_SCREENSHOTS
         else if (a == L"--screenshot-demo") demo = true;      // README pictures only: SCREENSHOTS=1 bash src/build.sh
 #endif
     }
-    g_cli = apply || uninstall || vanilla || migrate || status || !adds.empty() || !mod_add.empty() || !mod_del.empty() || !cache_to.empty() || !del_preset.empty() || !ren_from.empty()
+    g_cli = apply || uninstall || vanilla || migrate || status || quick || !adds.empty() || !mod_add.empty() || !mod_del.empty() || !cache_to.empty() || !del_preset.empty() || !ren_from.empty()
             || check_update || install_update || !move_to.empty() || uninstall_mode >= 2
             || !copy_arg.empty() || !restore_from.empty() || migrate_sh;
     remove_legacy_token();
@@ -5991,9 +5869,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     if (!copy_arg.empty()) set_settings_copy(ieq(copy_arg, L"off") ? wstr() : ieq(copy_arg, L"appdata") ? default_copy_dir() : copy_arg);
     if (!ieq(full_path(g_self_dir), full_path(g_game)))
         shared_put(L"Materia", L"Game", g_game.c_str());
+    retire_mod_folders();
     for (int m = 0; m < MOD_COUNT; ++m)                                 // a folder per mod, named for it: where its download goes
-        if (MODS[m].kind != K_STATUS && !(ieq(MODS[m].id, L"DLSS") && !g_dlss_cfg.empty())) mkdirs(mods_dir() + MODS[m].id + L"\\");
+        if (MODS[m].kind != K_STATUS) mkdirs(mods_dir() + MODS[m].id + L"\\");
     g_ini = g_game + L"ff7r_loader.ini";
+    retire_mod_keys();
     wstr d = docs.empty() ? known_folder(FOLDERID_Documents) : full_path(docs);
     g_docs_cfg = with_slash(d) + L"My Games\\FINAL FANTASY VII REMAKE\\Saved\\Config\\WindowsNoEditor\\";
     detect_store(); detect_gpu(); detect_cpu();
@@ -6026,6 +5906,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
             int m = mod_index(id);
             wstr msg; bool ok = m >= 0 && (add ? mod_install(nullptr, m, msg) : mod_remove(m, msg));
             cli_log(fmt(L"%ls %ls: %ls: %ls", add ? L"mod-install" : L"mod-remove", id.c_str(), ok ? L"OK" : L"FAILED", m < 0 ? L"unknown mod" : msg.c_str()));
+            if (!ok) rc = 1;
+        }
+        if (quick && rc == 0) {
+            wstr msg; bool ok = quick_setup(nullptr, msg);
+            cli_log(fmt(L"quick-setup: %ls: %ls", ok ? L"OK" : L"FAILED", msg.c_str()));
             if (!ok) rc = 1;
         }
         if (apply && rc == 0) {

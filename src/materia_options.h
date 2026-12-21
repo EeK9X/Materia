@@ -31,7 +31,7 @@ struct Opt {
 // Lines are "name value" (T_RUN, T_START) or "Section.Key=Value" (T_LOADER). A T_START line may start with
 // "[Section]" to go to that Engine.ini section instead of [SystemSettings].
 // Placeholders: {MODE} f or wf (fullscreen choice), {CUSTOM} the custom resolution box, {SCALE} the render scale box,
-// {AUTOPOOL} pool from VRAM. T_MOD lines are read by the code that writes the mods' own settings (Luma, OptiScaler).
+// {AUTOPOOL} pool from VRAM. T_MOD lines are read by the code that writes the mods' own settings (Luma, RenoDX).
 static const Opt OPTS[] = {
     // ---------------- Display
     // Fixed render scale = the engine's dynamic resolution pinned to one value (Luma's DLSS reads its viewport).
@@ -62,13 +62,6 @@ static const Opt OPTS[] = {
         { L"E (CNN)", "preset 5" },
         { L"N (newer DLLs)", "preset 14" },
         { L"O (newer DLLs)", "preset 15" } } },
-    { L"OptiFG", P_DISPLAY, L"Frame generation (OptiScaler)",
-      L"OptiScaler's frame generation (XeFG). Only with OptiScaler installed. 2x suits 120 Hz+; more adds latency.",
-      T_MOD, M_DX11 | M_DX12, { 1, 1 }, {
-        { L"Off", "fg 0" },
-        { L"2x", "fg 1" },
-        { L"3x", "fg 2" },
-        { L"4x", "fg 3" } } },
     { L"ResScale", P_DISPLAY, L"Render resolution (no Luma)",
       L"Dynamic resolution blurs the image under load. Native 100% turns it off; fixed values trade sharpness for fps.",
       T_RUN, M_NOLUMA, { 0, 1 }, {
@@ -120,7 +113,7 @@ static const Opt OPTS[] = {
         { L"5120 x 2880 (5K)", "once: r.SetRes 5120x2880{MODE}\n" },
         { L"Custom (box below)", "once: r.SetRes {CUSTOM}{MODE}\n" } } },
     { L"FOV", P_DISPLAY, L"Field of view",
-      L"Horizontal FOV in gameplay; cutscenes keep theirs. In-game keys below. Not with FOV Plus.",
+      L"Horizontal FOV in gameplay; cutscenes keep theirs. In-game keys below.",
       T_LOADER, M_ALL, { 0, 4 }, {
         { L"Game default (55)", "FOV.Enabled=0\n" },
         { L"75", "FOV.Enabled=1\nFOV.Value=75\n" },
@@ -418,10 +411,10 @@ static inline int opt_index(const wchar_t* key) { for (int i = 0; i < OPT_COUNT;
 struct StackDef { const wchar_t* id; const wchar_t* label; const wchar_t* desc; const wchar_t* folder; const wchar_t* mode; };
 [[maybe_unused]] static const StackDef STACKS[ST_COUNT] = {
     { L"DX11", L"DX11 + Luma",
-      L"DLSS upscaling, HDR and DLSS 5.",
+      L"DLSS, FSR or XeSS upscaling, frame gen and HDR.",
       L"DX11", L"DX11" },
     { L"DX12", L"DX12 + Async Shader Compile",
-      L"Fewer stutters. HDR, DLAA and frame gen via RenoDX.",
+      L"Fewer stutters. HDR, DLAA, frame gen and DLSS 5 via RenoDX.",
       L"DX12", L"DX12" },
     { L"DX12N", L"DX12, no mods",
       L"Plain DX12 with Materia's settings.",
