@@ -15,6 +15,7 @@
 #include <cwchar>
 #include <string>
 #include <vector>
+#include <algorithm>
 
 typedef std::wstring wstr;
 static int g_fail = 0, g_pass = 0;
@@ -347,15 +348,6 @@ int wmain(int argc, wchar_t** argv) {
         if (rb) { SendMessageW(pg, WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(rb), BN_CLICKED), (LPARAM)rb); pump(300); }
         DWORD_PTR q = 0;
         check(SendMessageTimeoutW(main, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 5000, &q) != 0, "Refresh leaves the window responsive");
-        {   HWND ob = pg ? child_by_text(pg, L"Delete old downloads\x2026") : nullptr;
-            RECT o = {}; if (ob) GetWindowRect(ob, &o);
-            bool room = ob != nullptr;                                 // the summary on that line ends before the button
-            for (HWND c : children(pg, true)) {
-                RECT t; GetWindowRect(c, &t);
-                if (c != ob && class_of(c) == L"Static" && t.top < o.bottom && t.bottom > o.top && t.left < o.left && t.right > o.left) room = false;
-            }
-            check(ob && IsWindowVisible(ob) && room, "old downloads in Mods\\_replaced: a Delete button, the summary makes room");
-        }
         HWND lv = nullptr; for (HWND c : children(pg, false)) if (class_of(c) == L"SysListView32") lv = c;
         HWND hd = lv ? (HWND)SendMessageW(lv, LVM_GETHEADER, 0, 0) : nullptr;
         check(hd != nullptr, "Mods tab has the mods list");
@@ -366,7 +358,13 @@ int wmain(int argc, wchar_t** argv) {
             HDC dc = GetDC(nullptr);
             hr.right -= 6 * GetDeviceCaps(dc, LOGPIXELSX) / 96;        // nor its edge
             int dpi = GetDeviceCaps(dc, LOGPIXELSX), h = hr.bottom - hr.top, gap = 12 * dpi / 96, tol = 2 * dpi / 96;
-            std::vector<int> names = text_starts(dc, hr.left, hr.right, hr.top + 2, hr.bottom - 2, gap);
+            std::vector<int> names;                                    // per column, inside its dividers
+            for (int c = 0, x0 = hr.left; c < 5; ++c) {
+                int w = (int)SendMessageW(lv, LVM_GETCOLUMNWIDTH, c, 0), x1 = std::min((int)hr.right, x0 + w - 3);
+                std::vector<int> t = x0 + 2 < x1 ? text_starts(dc, x0 + 2, x1, hr.top + 2, hr.bottom - 2, gap) : std::vector<int>();
+                if (!t.empty()) names.push_back(t[0]);
+                x0 += w;
+            }
             std::vector<int> cells = text_starts(dc, hr.left, hr.right, hr.bottom + 2, hr.bottom + h, gap);
             ReleaseDC(nullptr, dc);
             int off = 0; wstr d;
@@ -376,6 +374,24 @@ int wmain(int argc, wchar_t** argv) {
                 d += fmt(L"%d ", best);
             }
             check(names.size() >= 5 && off == 0, "column names line up with their cells", fmt(L"%d names, offsets ", (int)names.size()) + d);
+        }
+        if (hd) {   // column dividers show (they were invisible until hovered); a double-click on one fits its column
+            RECT hr; GetWindowRect(hd, &hr);
+            HDC dc = GetDC(nullptr); int dpi = GetDeviceCaps(dc, LOGPIXELSX);
+            int w0 = (int)SendMessageW(lv, LVM_GETCOLUMNWIDTH, 0, 0), y = (hr.top + hr.bottom) / 2;
+            COLORREF line = GetPixel(dc, hr.left + w0 - 1, y), field = GetPixel(dc, hr.left + w0 - 1 - 4 * dpi / 96, y);
+            ReleaseDC(nullptr, dc);
+            check(line != field, "column dividers are drawn", fmt(L"line %06X, field %06X", (unsigned)line, (unsigned)field));
+            int w1 = (int)SendMessageW(lv, LVM_GETCOLUMNWIDTH, 1, 0), w2 = (int)SendMessageW(lv, LVM_GETCOLUMNWIDTH, 2, 0);
+            int x = w0 + w1 + w2 - 1;                                     // the divider after Needed
+            PostMessageW(hd, WM_LBUTTONDBLCLK, MK_LBUTTON, MAKELPARAM(x, (hr.bottom - hr.top) / 2)); pump(500);
+            int fit = (int)SendMessageW(lv, LVM_GETCOLUMNWIDTH, 2, 0);
+            RECT wr; GetWindowRect(main, &wr);
+            SetWindowPos(main, nullptr, 0, 0, wr.right - wr.left + 40 * dpi / 96, wr.bottom - wr.top, SWP_NOMOVE | SWP_NOZORDER); pump(500);
+            SetWindowPos(main, nullptr, 0, 0, wr.right - wr.left, wr.bottom - wr.top, SWP_NOMOVE | SWP_NOZORDER); pump(500);
+            int kept = (int)SendMessageW(lv, LVM_GETCOLUMNWIDTH, 2, 0);   // wider and back: still fitted, not automatic
+            check(fit != w2 && fit > 40 * dpi / 96 && kept == fit, "double-click on a divider fits the column, and a resize keeps it",
+                  fmt(L"before %d, fitted %d, after resize %d", w2, fit, kept));
         }
         select_tab(main, TAB_SETUP);
     }
@@ -575,6 +591,30 @@ int wmain(int argc, wchar_t** argv) {
         if (td) PostMessageW(td, WM_CLOSE, 0, 0);
         pump(1000);
         check(exists(g_exe) && exists(g_dir + L"Data\\Materia.ini") && IsWindow(main), "Uninstall Cancel leaves everything");
+    }
+
+    // ---- Add download over an earlier download: asks first; No keeps it, Yes keeps only the new one (old files to the Recycle Bin)
+    {
+        wstr mods = g_dir + L"Mods\\", old = mods + L"RenoDX\\renodx-old.addon64", fresh = mods + L"RenoDX\\renodx-ff7remake.addon64";
+        CreateDirectoryW(mods.c_str(), nullptr); CreateDirectoryW((mods + L"RenoDX").c_str(), nullptr); CreateDirectoryW((g_dir + L"dl").c_str(), nullptr);
+        put_file(old, "old"); put_file(g_dir + L"dl\\renodx-ff7remake.addon64", "reno");
+        wstr list = g_dir + L"dl\\renodx-ff7remake.addon64"; list.push_back(L'\0');
+        COPYDATASTRUCT cd = { 0x4D414444, (DWORD)((list.size() + 1) * sizeof(wchar_t)), (void*)list.c_str() };   // as if dropped on the window
+        auto add = [&]() { DWORD_PTR r = 0; return SendMessageTimeoutW(main, WM_COPYDATA, 0, (LPARAM)&cd, SMTO_ABORTIFHUNG, 5000, &r) && r; };
+        wstr q; HWND d = add() ? wait_dialog(L"Replace it with", 15000, &q) : nullptr;
+        check(d && q.find(L"renodx-ff7remake.addon64") != wstr::npos && q.find(L"Recycle Bin") != wstr::npos, "Add download over an earlier one asks first", q);
+        if (d) PostMessageW(d, WM_COMMAND, IDNO, 0);
+        for (int t = 0; t < 10000 && exists(mods + L"_adding"); t += 250) pump(250);   // the dialog closes, then Materia tidies up
+        check(exists(old) && !exists(fresh) && !exists(mods + L"_adding"), "No keeps the earlier download as it was",
+              fmt(L"old %d, new %d, _adding %d", exists(old), exists(fresh), exists(mods + L"_adding")));
+        d = add() ? wait_dialog(L"Replace it with", 15000) : nullptr;
+        if (d) PostMessageW(d, WM_COMMAND, IDYES, 0);
+        HWND next = wait_dialog(L"it now?", 15000);                       // then: install it?
+        if (next) PostMessageW(next, WM_COMMAND, IDNO, 0);
+        pump(1000);
+        check(d && !exists(old) && exists(fresh) && !exists(mods + L"_adding") && !exists(mods + L"_replaced"),
+              "Yes: only the new download stays, no old copy left in Mods");
+        DeleteFileW(fresh.c_str()); DeleteFileW((g_dir + L"dl\\renodx-ff7remake.addon64").c_str()); RemoveDirectoryW((g_dir + L"dl").c_str());
     }
 
     // ---- Luma installed and DX11 + Luma saved from the command line, for the changed-download check after the restart

@@ -575,22 +575,12 @@ check "T24 preloader version.dll kept" 'grep -qa "S.C.S.K" $G3/version.dll && [ 
 runw "$G3W" --restore-vanilla
 check "T24 Restore vanilla leaves SCSKiller alone" '[ "$(cat $G3/d3d12.dll)" = SCSREC -a -f $G3/scskiller.cfg -a -f $G3/d3d12-original.dll -a -f $G3/amd_ags_x64_scskiller.dll -a -f $G3/version.dll ]'
 
-echo "== T25 ReShade Async PSO (either/or with Async, beside the recorder), distant shadows"
-LIB="$T/Mod Library"; mkdir -p "$LIB/ReShade Async PSO" "$LIB/Async"; printf APSO > "$LIB/ReShade Async PSO/dxgi.dll"   # the shared Mods folder now
-cp $MD/Async/d3d12.dll "$LIB/Async/"
-runw "$G3W" --mod-install AsyncPSO --allow-unverified --stack DX12
-check "T25 found by folder name, installed as dxgi.dll" '[ $RC -eq 0 -a "$(cat $G3/dxgi.dll 2>/dev/null)" = APSO ]'
-check "T25 recorder keeps d3d12.dll" '[ "$(cat $G3/d3d12.dll)" = SCSREC ]'
-check "T25 ReShade update check off" 'tr -d "\r" < $G3/ReShade.ini | grep -q "^CheckForUpdates=0"'
-runw "$G3W" --mod-install Async --stack DX12
-check "T25 Async turns Async PSO off" '[ ! -e $G3/dxgi.dll -a "$(cat $G3/d3d12.dll)" = SCSREC ]'
-runw "$G3W" --mod-install AsyncPSO --allow-unverified --stack DX12
-check "T25 and back" '[ "$(cat $G3/dxgi.dll 2>/dev/null)" = APSO ] && grep -q "Async Shader Compile isn.t used\|ReShade Async PSO installed" $T/cli.log'
+echo "== T25 ReShade Async PSO retired: a copy an older Materia installed comes out on Apply; distant shadows"
+mkdir -p $G3/materia; printf APSO > $G3/dxgi.dll
+printf 'F\tAsyncPSO\tG\\dxgi.dll\t%s\r\n' "$(printf APSO | sha256sum | cut -c1-64)" >> $G3/materia/installed.txt
 runw "$G3W" --apply --stack DX12 --set ShadowFar=2
+check "T25 Async PSO's dxgi.dll removed, the recorder keeps d3d12.dll" '[ $RC -eq 0 -a ! -e $G3/dxgi.dll -a "$(cat $G3/d3d12.dll)" = SCSREC ] && ! tr -d "\r" < $G3/materia/installed.txt | grep -q AsyncPSO'
 check "T25 distant shadows Ultra" 'grep -q "r.Shadow.TexelsPerPixel 3" $G3/ff7_cvars_dx12.txt && grep -q "r.Shadow.CSM.TransitionScale 2" $G3/ff7_cvars_dx12.txt'
-runw "$G3W" --mod-remove AsyncPSO --stack DX12
-check "T25 removed" '[ ! -e $G3/dxgi.dll ]'
-rm -rf "$LIB/ReShade Async PSO" "$LIB/Async"
 
 echo "== T26 update: check and install from the builds branch (public, no sign-in)"
 U=$T/upd; UE=$T/upd-empty; mkdir -p $U $UE
@@ -973,7 +963,7 @@ printf old > "$MX/Mods/Luma/old.addon"
 dw(){ "$WINE" winepath -w "$1" | tr -d '\r'; }
 mx --add "$(dw "$DL/luma3.zip")" --status
 check "T42 zip: Luma, in Mods\\Luma, ready" '[ $RC -eq 0 -a -f "$MX/Mods/Luma/dxgi.dll" ] && grep -q "^add luma3.zip: OK Luma" $T/cli.log && grep -q "^Luma: Unverified" $T/cli.log'
-check "T42 the earlier download kept in Mods\\_replaced" 'ls "$MX/Mods/_replaced/"Luma*/old.addon >/dev/null 2>&1 && [ ! -e "$MX/Mods/_adding" ]'
+check "T42 only the newest download kept: the old one out of Mods, no copy left behind" '[ ! -e "$MX/Mods/Luma/old.addon" -a ! -e "$MX/Mods/_adding" -a ! -e "$MX/Mods/_replaced" ] && grep -q "old files are in the Recycle Bin" $T/cli.log'
 mx --add "$(dw "$W")"
 check "T42 folder: copied, the download stays where it was" '[ $RC -eq 0 -a -f "$W/dxgi.dll" -a -f "$MX/Mods/Luma/dxgi.dll" -a -f "$MX/Mods/Luma/Luma/Bin/DXC/dxcompiler.dll" ]'
 mkdir -p "$DL/rs"; printf RS64 > "$DL/rs/ReShade64.dll"; printf RS32 > "$DL/rs/ReShade32.dll"

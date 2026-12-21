@@ -22,10 +22,10 @@ MODS
 Each mod has a folder in Mods, named for it. For each one you want:
 1. Mods tab: select it, press Mod page, download the file named under the list.
 2. Press Add download and pick what you downloaded (zip, 7z, rar or a single file), or drop it or its unzipped
-   folder on the window. Materia finds which mod it is and puts it in that mod's folder; an older download there
-   moves to Mods\_replaced. 7z and rar need a recent Windows 11; otherwise extract them first and add the folder.
+   folder on the window. Materia finds which mod it is and puts it in that mod's folder. If that folder already has
+   a download, Materia asks before replacing it and sends the old files to the Recycle Bin, so each mod keeps only
+   its newest copy. 7z and rar need a recent Windows 11; otherwise extract them first and add the folder.
 3. Say Yes to Install (or press Install later).
-Delete old downloads (Mods tab, shown while Mods\_replaced has files) sends those earlier downloads to the Recycle Bin.
 Unzipping into the mod's folder yourself works too, in any layout. A file of a mod lying loose in Mods, or another
 mod's download in a mod's folder, is shown on its row; Install moves it where it belongs.
 The Needed column says when a mod isn't used beside another (Luma 3.x includes Streamline, for example; Apply
@@ -44,7 +44,6 @@ on first start or with Mods, DLSS folder. DLSS updates then come from there.
 
   Mod                 Download                                                      Folder
   Async Shader        nexusmods.com/finalfantasy7remake/mods/2130, main file        Mods\Async
-  ReShade Async PSO   RenoDX Discord (Ritsu), dxgi.dll; instead of Async Shader     Mods\AsyncPSO
   RenoDX              github.com/clshortfuse/renodx/wiki/Mods, FF7 Remake snapshot  Mods\RenoDX
                       (HDR only; DLAA, FG and DLSS 5 build: RenoDX Discord)
   Luma                nexusmods.com/finalfantasy7remake/mods/1974, main file (3.x)  Mods\Luma
@@ -93,10 +92,9 @@ OptiScaler: Materia runs its DLSS through D3D12 in DX11 (needed for its frame ge
 DLSS indicator (Tools): NVIDIA's on-screen label with the DLSS version, preset and real render size. Asks for admin.
 SCSKiller: precompiles shaders, DX11 and DX12. Tools, Shaders: Compile shaders, Shader cache, Frame times.
   Portable SCSKiller works too: pick its SCSKiller.exe once. Materia never touches its recorder files.
-  While its recorder is on it uses d3d12.dll, so Async Shader Compile waits. ReShade Async PSO works beside it.
-ReShade Async PSO (DX12): a ReShade build that compiles shaders in the background, in place of Async Shader Compile.
-  One or the other: turning one on turns the other off. Materia turns its update check off (it would offer ReShade
-  builds without the async part).
+  While its recorder is on it uses d3d12.dll, so Async Shader Compile waits.
+ReShade Async PSO is no longer supported: Async Shader Compile does the same job and is kept up to date. Apply
+  removes a copy an older Materia installed; delete Mods\AsyncPSO yourself.
   Shaders go to the GPU driver's cache (NVIDIA: %LOCALAPPDATA%\NVIDIA\DXCache), shared by all games.
   Shader cache... moves it to another folder (a link stays in its place) or back, and raises its size limit.
 Mods stay installed when Materia runs without them (another folder, Mods moved). Turn a mod off to remove it.
