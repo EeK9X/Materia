@@ -1,7 +1,7 @@
 // materia_window.inc -- the Materia window in the ReShade overlay (part of ff7r_loader.cpp)
 //
 //   The loader registers itself as a ReShade add-on once ReShade is in the process (it may load before or after
-//   the loader, also as ReShade64.dll under OptiScaler) and adds a "Materia" window to the overlay (Home key).
+//   the loader, also as ReShade64.dll beside Luma) and adds a "Materia" window to the overlay (Home key).
 //   Nothing happens without ReShade, or with a ReShade that lacks add-on support or this ImGui version.
 //
 //   A change in the window:
@@ -56,7 +56,7 @@ static bool win_shows(int i) {
     return o.tgt == T_RUN && !key_in(SKIP_KEYS, o.key);
 }
 static bool win_live(int i) {
-    if (!wcscmp(OPTS[i].key, L"Vignette")) return g_win_mask != M_DX11;      // Luma's own vignette is in ReShade.ini
+    if (!wcscmp(OPTS[i].key, L"Vignette")) return g_win_mask != M_DX11;      // Luma 3.x reads its own from Luma.toml at start
     if (!wcscmp(OPTS[i].key, L"FOV")) return g_fov_hooked;
     return key_in(LIVE_KEYS, OPTS[i].key);
 }

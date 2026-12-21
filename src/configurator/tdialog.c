@@ -7,6 +7,7 @@
 
 #include <string.h>
 #include <wchar.h>
+#define WRAP (DT_WORDBREAK | DT_EDITCONTROL)        /* a path longer than the line breaks too, instead of being cut */
 
 #define TD_MAX 12
 
@@ -131,7 +132,7 @@ static int text_h(HDC dc, HFONT f, const wchar_t *s, int width)
 {
     RECT r = {0, 0, width, 0};
     HGDIOBJ old = SelectObject(dc, f);
-    DrawTextW(dc, s, -1, &r, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX | DT_EXPANDTABS);
+    DrawTextW(dc, s, -1, &r, DT_CALCRECT | WRAP | DT_NOPREFIX | DT_EXPANDTABS);
     SelectObject(dc, old);
     return r.bottom;
 }
@@ -315,8 +316,8 @@ static void paint(TdDlg *d, HDC out)
     DeleteObject(bg);
     DeleteObject(foot);
     SetBkMode(dc, TRANSPARENT);
-    if (!IsRectEmpty(&d->r_head)) draw_text(dc, d->f_head, p->text, d->heading, d->r_head, DT_WORDBREAK);
-    if (!IsRectEmpty(&d->r_text)) draw_text(dc, d->f_text, p->text, d->text, d->r_text, DT_WORDBREAK | DT_EXPANDTABS);
+    if (!IsRectEmpty(&d->r_head)) draw_text(dc, d->f_head, p->text, d->heading, d->r_head, WRAP);
+    if (!IsRectEmpty(&d->r_text)) draw_text(dc, d->f_text, p->text, d->text, d->r_text, WRAP | DT_EXPANDTABS);
     for (i = 0; i < d->n; i++) {
         TdItem *t = &d->it[i];
         int hot = d->hot == i, down = d->down == i && hot, focus = d->focus == i;
@@ -351,15 +352,15 @@ static void paint(TdDlg *d, HDC out)
             }
             draw_text(dc, d->f_text, p->text, t->text, tr, DT_SINGLELINE | DT_VCENTER | DT_PATH_ELLIPSIS);
         } else if (t->choice == 2) {
-            draw_text(dc, d->f_link, p->accent, t->label, t->rc, DT_WORDBREAK);
+            draw_text(dc, d->f_link, p->accent, t->label, t->rc, WRAP);
         } else if (t->choice == 3) {
-            draw_text(dc, d->f_text, p->muted, t->label, t->rc, DT_WORDBREAK);
+            draw_text(dc, d->f_text, p->muted, t->label, t->rc, WRAP);
         } else if (t->choice) {
             fill = down ? p->page : hot ? p->hover : p->surface;
             line = t->style == TD_DANGER ? p->bad : hot ? p->text : p->border;
             fill_round(dc, &t->rc, px(d, 8), fill, line, px(d, 1) < 1 ? 1 : px(d, 1));
-            draw_text(dc, d->f_bold, t->style == TD_DANGER ? p->bad : p->text, t->label, t->r_title, DT_WORDBREAK);
-            draw_text(dc, d->f_text, p->muted, t->detail, t->r_detail, DT_WORDBREAK);
+            draw_text(dc, d->f_bold, t->style == TD_DANGER ? p->bad : p->text, t->label, t->r_title, WRAP);
+            draw_text(dc, d->f_text, p->muted, t->detail, t->r_detail, WRAP);
             if (t->tag) { /* "Recommended" pill at the top right */
                 RECT g;
                 int tw = 0;
@@ -410,7 +411,7 @@ static void paint(TdDlg *d, HDC out)
             SelectObject(dc, op);
             DeleteObject(pen);
         }
-        draw_text(dc, d->f_text, p->text, d->check_text, tr, DT_WORDBREAK);
+        draw_text(dc, d->f_text, p->text, d->check_text, tr, WRAP);
         if (d->focus == d->n) {
             RECT f = box;
             HGDIOBJ ob = SelectObject(dc, GetStockObject(NULL_BRUSH));

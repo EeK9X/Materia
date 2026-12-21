@@ -335,8 +335,9 @@ static HRESULT STDMETHODCALLTYPE hk_CreateSwapChainHwnd(IDXGIFactory2* f, IUnkno
     return hr;
 }
 
+static bool ovl_luma_here() { return g_mods.luma || dir_has(L"Luma\\Bin"); }     // not Luma.toml: Luma's settings stay when it leaves
 static DWORD WINAPI ovl_thread(LPVOID) {
-    g_ovl_luma = g_mods.luma || dir_has(L"Luma.toml") || dir_has(L"Luma\\Bin");
+    g_ovl_luma = ovl_luma_here();
     // Wait until the process has loaded a dxgi.dll by name (the game's import, or ReShade's / Luma's in the game folder):
     // loading the system's copy first could make a later load by name return it instead of the one in the game folder.
     for (int t = 0; t < 12000 && !GetModuleHandleW(L"dxgi.dll"); ++t) Sleep(50);

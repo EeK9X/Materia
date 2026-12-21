@@ -50,7 +50,7 @@ static const Opt OPTS[] = {
         { L"Ultra Performance (33%)", "r.DynamicRes.OperationMode 2\nr.DynamicRes.PausingDenied 1\nr.DynamicRes.MinScreenPercentage 33\nr.DynamicRes.MaxScreenPercentage 33\nr.DynamicRes.CPUBoundScreenPercentage 33\nr.ScreenPercentage 100\n" },
         { L"Custom (box below)", "{SCALE}" } } },
     { L"DLSSPreset", P_DISPLAY, L"DLSS model (Luma)",
-      L"Also sets Luma's. Auto: K, M at Performance, L at Ultra Performance. L and M need DLSS 310.5+; newer letters need a newer DLL (Mods\\DLSS).",
+      L"Also sets Luma's. Auto: K, M at Performance, L at Ultra Performance. L and M need DLSS 310.5+; newer letters need newer NVIDIA files.",
       T_MOD, M_DX11, { 0, 1 }, {
         { L"DLL default", "preset 0" },
         { L"Auto (for the render scale)", "preset auto" },

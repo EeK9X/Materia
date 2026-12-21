@@ -8,9 +8,8 @@ B="$(cd "${1:?usage: overlay_tests.sh <build dir> [shots dir]}" && pwd)"
 SHOTS="${2:-}"
 export WINEDEBUG=-all
 WINE="${WINE:-wine64}"
-disp=:$((40 + RANDOM % 50))
-Xvfb $disp -screen 0 1920x1080x24 >/dev/null 2>&1 & XP=$!
-sleep 1
+Xvfb -displayfd 3 -screen 0 1920x1080x24 3>"$B/menu-display" >/dev/null 2>&1 & XP=$!       # a free display number
+for _ in $(seq 50); do [ -s "$B/menu-display" ] && break; sleep 0.1; done; disp=:$(cat "$B/menu-display")
 export DISPLAY=$disp
 rm -f "$B/ff7r_loader_test.log" "$B/menu-sdr.ppm"
 echo "== Menu drawing tests (Direct3D 11 and 12 under Wine)"

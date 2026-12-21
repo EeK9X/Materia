@@ -49,15 +49,16 @@ $CXX "${IMF[@]}" -DD3DCompile=Materia_D3DCompile -c "$TP/backends/imgui_impl_dx1
 $CXX "${IMF[@]}" -DD3DCompile=Materia_D3DCompile -DCreateDXGIFactory1=Materia_CreateDXGIFactory1 -c "$TP/backends/imgui_impl_dx12.cpp" -o "$OUT/obj/ig_dx12.o" & PIDS+=($!)
 $CXX -O2 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -fno-exceptions -fno-rtti -DWIDL_EXPLICIT_AGGREGATE_RETURNS -DImGui=MGui -I"$SRC/reshade" -I"$TP" -I"$TP/backends" -I"$OUT/obj" \
     -c "$SRC/materia_gui.cpp" -o "$OUT/obj/materia_gui.o" & PIDS+=($!)
-for p in "${PIDS[@]}"; do wait "$p"; done        # set -e does not see a failed background job: check each
+built() { local p; for p in "${PIDS[@]}"; do wait "$p"; done; PIDS=(); }        # set -e does not see a failed background job: check each
+built
 GUI=("$OUT"/obj/ig_*.o "$OUT/obj/materia_gui.o")
 
 # FF7R Loader: version.dll proxy that forwards the 17 real exports and loads the features into the game
 $CXX -O2 -Wall -Wextra -Wno-unused-parameter -DWIDL_EXPLICIT_AGGREGATE_RETURNS -shared -s -static -static-libgcc -static-libstdc++ -I"$OUT/obj" \
-    -o "$OUT/version.dll" "$SRC/ff7r_loader.cpp" "${MH[@]}" "${GUI[@]}" "$SRC/version.def" -luser32 -lgdi32 -ldxguid
+    -o "$OUT/version.dll" "$SRC/ff7r_loader.cpp" "${MH[@]}" "${GUI[@]}" "$SRC/version.def" -luser32 -lgdi32 -ldxguid & PIDS+=($!)
 # Offline test harness: ff7r_test.exe [path to ff7remake_.exe]  ->  ff7r_loader_test.log next to it
 $CXX -O2 -Wall -Wextra -Wno-unused-parameter -DWIDL_EXPLICIT_AGGREGATE_RETURNS -DFF7R_TEST -municode -static -static-libgcc -static-libstdc++ -I"$OUT/obj" \
-    -o "$OUT/ff7r_test.exe" "$SRC/ff7r_loader.cpp" "${MH[@]}" "${GUI[@]}" -luser32 -lgdi32 -ldxguid
+    -o "$OUT/ff7r_test.exe" "$SRC/ff7r_loader.cpp" "${MH[@]}" "${GUI[@]}" -luser32 -lgdi32 -ldxguid & PIDS+=($!)
 
 # Materia (settings and mod manager)
 C="$SRC/configurator"
@@ -66,7 +67,8 @@ printf '#define VER_STR "%s"\n#define VER_NUM %s,0\n' "$V" "${V//./,}" > "$OUT/o
 $WINDRES -I"$C" -I"$OUT/obj" "$C/ff7r_configurator.rc" -O coff -o "$OUT/obj/configurator_res.o"
 $CXX -O2 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -municode -mwindows -static ${SCREENSHOTS:+-DMATERIA_SCREENSHOTS} \
     -static-libgcc -static-libstdc++ -Wl,--dynamicbase,--nxcompat,--high-entropy-va,--strip-debug -o "$OUT/Materia.exe" "$C/ff7r_configurator.cpp" "$C/tdialog.c" \
-    "$OUT/obj/configurator_res.o" -lcomctl32 -lshell32 -lole32 -luuid -lcomdlg32 -lshlwapi -luxtheme -lbcrypt -lwintrust -lcrypt32 -lgdiplus
+    "$OUT/obj/configurator_res.o" -lcomctl32 -lshell32 -lole32 -luuid -lcomdlg32 -lshlwapi -luxtheme -lbcrypt -lwintrust -lcrypt32 -lgdiplus & PIDS+=($!)
+built
 # Antivirus ML models (Defender's "!ml") weigh stripped, checksum-less, unsigned MinGW programs against a file: keep
 # the symbol table (debug info only is dropped) and write the PE checksum.
 python3 -I "$SRC/tests/set_pe_checksum.py" "$OUT/Materia.exe"
@@ -116,9 +118,27 @@ if [ "${2:-}" = "test" ]; then
     echo "LOADER IMPORTS: $IMPORTS"
     $CXX -O2 -Wall -municode -static -static-libgcc -static-libstdc++ -s -o "$OUT/materia_ui_test.exe" "$SRC/tests/ui/materia_ui_test.cpp" -luser32 -lgdi32
     $CC -O2 -s -o "$OUT/tar_stub.exe" "$SRC/tests/tar_stub.c"            # Windows' tar.exe, for the Add download tests
-    bash "$SRC/tests/configurator_tests.sh" "$OUT" && CT=0 || CT=$?   # run every suite, then fail
-    bash "$SRC/tests/golden_tests.sh" "$OUT" && GT=0 || GT=$?
-    bash "$SRC/tests/ui_tests.sh" "$OUT" "${UI_SHOTS:-}" && UT=0 || UT=$?
-    bash "$SRC/tests/overlay_tests.sh" "$OUT" "${UI_SHOTS:-}" && OT=0 || OT=$?
-    [ $CT -eq 0 ] && [ $GT -eq 0 ] && [ $UT -eq 0 ] && [ $OT -eq 0 ]
+    # The suites run at the same time, each in its own copy of the Wine prefix; every one finishes, then the results show.
+    PREFIX="${WINEPREFIX:-$HOME/.wine}"; WS="$(dirname "$(command -v "$WINE")")/wineserver"; [ -x "$WS" ] || WS=wineserver
+    "$WS" -w 2>/dev/null || true
+    NAMES=(); SPIDS=()
+    suite() {   # suite <name> <command...>
+        local name=$1; shift
+        rm -rf "$OUT/prefix-$name"; cp -a "$PREFIX" "$OUT/prefix-$name"
+        WINEPREFIX="$OUT/prefix-$name" "$@" > "$OUT/test-$name.log" 2>&1 &
+        SPIDS+=($!); NAMES+=("$name")
+    }
+    suite ui-300pct    env UI_ONLY=300pct bash "$SRC/tests/ui_tests.sh" "$OUT" "${UI_SHOTS:-}"
+    suite ui-100pct    env UI_ONLY=100pct bash "$SRC/tests/ui_tests.sh" "$OUT" "${UI_SHOTS:-}"
+    suite configurator bash "$SRC/tests/configurator_tests.sh" "$OUT"
+    suite golden       bash "$SRC/tests/golden_tests.sh" "$OUT"
+    suite menu         bash "$SRC/tests/overlay_tests.sh" "$OUT" "${UI_SHOTS:-}"
+    BAD=0
+    for i in "${!SPIDS[@]}"; do
+        if wait "${SPIDS[$i]}"; then R=ok; else R=FAILED; BAD=1; fi
+        echo "== ${NAMES[$i]}: $R, $(grep -c '^PASS' "$OUT/test-${NAMES[$i]}.log" || true) passed"
+        grep -E '^FAIL| FAIL |NOT RUN|TESTS:' "$OUT/test-${NAMES[$i]}.log" || true
+        rm -rf "$OUT/prefix-${NAMES[$i]}"
+    done
+    [ $BAD -eq 0 ]
 fi

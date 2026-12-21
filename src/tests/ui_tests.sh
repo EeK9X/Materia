@@ -12,18 +12,22 @@ WS="$(dirname "$(command -v "$WINE")")/wineserver"; [ -x "$WS" ] || WS=wineserve
 V=$(grep -o 'define APP_VERSION L"[0-9.]*"' "$(dirname "$0")/../configurator/ff7r_configurator.cpp" | grep -o '[0-9][0-9.]*')
 TOTAL=0
 run_at() {   # run_at <WxH> <dpi> <name>
-    local geo=$1 dpi=$2 name=$3 disp=:$((40 + RANDOM % 50))
+    local geo=$1 dpi=$2 name=$3 disp
     local T=$B/uitest-$name; rm -rf "$T"; mkdir -p "$T/Materia" "$T/game/End/Binaries/Win64" "$T/docs" "$T/shared"
     cp "$B/Materia.exe" "$B/version.dll" "$T/Materia/"
     ln "$B/ff7remake_.exe" "$T/game/End/Binaries/Win64/" 2>/dev/null || cp "$B/ff7remake_.exe" "$T/game/End/Binaries/Win64/"
-    Xvfb $disp -screen 0 ${geo}x24 >/dev/null 2>&1 & local XP=$!
-    sleep 1
+    Xvfb -displayfd 3 -screen 0 ${geo}x24 3>"$T/display" >/dev/null 2>&1 & local XP=$!       # a free display number
+    for _ in $(seq 50); do [ -s "$T/display" ] && break; sleep 0.1; done; disp=:$(cat "$T/display")
     export DISPLAY=$disp
     "$WINE" reg add 'HKCU\Control Panel\Desktop' /v LogPixels /t REG_DWORD /d $dpi /f >/dev/null 2>&1
     "$WS" -w 2>/dev/null
     export MATERIA_HOME="$("$WINE" winepath -w "$T/shared" | tr -d '\r')"
     local wexe wgame wdocs; wexe=$("$WINE" winepath -w "$T/Materia/Materia.exe" | tr -d '\r')
     wgame=$("$WINE" winepath -w "$T/game/End/Binaries/Win64" | tr -d '\r'); wdocs=$("$WINE" winepath -w "$T/docs" | tr -d '\r')
+    mkdir -p "$T/builds"                                                    # the stand-in update server for the check at startup
+    printf '{"version":"9.9.9","notes":"n","zip":"Materia-9.9.9-portable.zip","sha256":"%064d"}' 0 > "$T/builds/latest.json"
+    python3 -I "$(dirname "$0")/update_server.py" "$T/builds" $((18440 + dpi)) & local SRV=$!
+    export MATERIA_UI_UPDATE_BASE=http://127.0.0.1:$((18440 + dpi))/
     echo "== UI tests at $geo, $dpi dpi"
     timeout 600 "$WINE" "$B/materia_ui_test.exe" "$wexe" "$wgame" "$wdocs" "$V" ${SHOTS:+shots} | while IFS= read -r line; do
         line="${line%$'\r'}"
@@ -36,6 +40,7 @@ run_at() {   # run_at <WxH> <dpi> <name>
     TOTAL=$((TOTAL + f))
     "$WINE" reg add 'HKCU\Control Panel\Desktop' /v LogPixels /t REG_DWORD /d 96 /f >/dev/null 2>&1
     "$WS" -k 2>/dev/null
+    kill $SRV 2>/dev/null; wait $SRV 2>/dev/null
     kill $XP 2>/dev/null; wait $XP 2>/dev/null
 }
 case "${UI_ONLY:-all}" in all|100pct) run_at 1920x1080 96 100pct ;; esac

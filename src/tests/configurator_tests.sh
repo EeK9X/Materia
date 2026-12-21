@@ -8,6 +8,7 @@
 # presets and the in-game options file. Needs wine64.
 B="$(cd "${1:?usage: configurator_tests.sh <build dir>}" && pwd)"
 export WINEDEBUG=-all
+export MATERIA_TEST_NVDRIVER=61664          # an NVIDIA PC with a current driver, whatever runs the tests
 WINE="${WINE:-wine64}"          # set WINE=/usr/lib/wine/wine64 if wine64 is not on PATH
 T=$B/cfgtest; M=$T/Materia; MD=$M/Mods; G=$T/game/End/Binaries/Win64; D=$T/docs
 E="$D/My Games/FINAL FANTASY VII REMAKE/Saved/Config/WindowsNoEditor/Engine.ini"; PK="$T/game/End/Content/Paks/~mods"
@@ -116,6 +117,8 @@ run --apply --stack DX12 --allow-unverified
 check "T5 RenoDX in, ReShade's download loads it (row not enabled)" '[ -f $G/renodx-ff7remake.addon64 -a "$(cat $G/dxgi.dll)" = RSDXGI -a "$(owned dxgi.dll)" = RenoDX ]'
 check "T5 original dxgi kept" '[ "$(cat $G/materia/backup/G/dxgi.dll)" = MYDXGI ]'
 check "T5 Streamline note" 'grep -q "need NVIDIA Streamline" $T/cli.log'
+MATERIA_TEST_NVDRIVER=0 run --apply --stack DX12
+check "T5 AMD or Intel graphics: nothing about NVIDIA Streamline" '[ $RC -eq 0 ] && ! grep -q "Streamline" $T/cli.log'
 run --status --stack DX12
 check "T5 with RenoDX on, ReShade's row says RenoDX uses it" 'grep "^ReShade:" $T/cli.log | grep -q " | In the game, for RenoDX"'
 printf 'renoini' > $G/ReShade.ini
@@ -189,7 +192,7 @@ run --apply --allow-unverified --stack DX12
 check "T7b DLSS 5 runtime in" '[ "$(cat $G/nvngx_dlssnr.dll)" = PATCHEDNR -a "$(owned nvngx_dlssnr.dll)" = NVIDIA ] && ! grep -q "DLSS 5 needs nvngx_dlssnr" $T/cli.log'
 export MATERIA_TEST_NVDRIVER=61088; run --apply --stack DX12
 check "T7b DLSS 5 on an older NVIDIA driver: says which one it needs and which one this PC has" 'grep -q "needs NVIDIA driver 616.64 or newer, and this PC has 610.88" $T/cli.log'
-export MATERIA_TEST_NVDRIVER=61664; run --apply --stack DX12; unset MATERIA_TEST_NVDRIVER
+export MATERIA_TEST_NVDRIVER=61664; run --apply --stack DX12
 check "T7b driver 616.64: no driver note" '! grep -q "needs NVIDIA driver" $T/cli.log'
 cp $B/fixtures/ngx/nvngx_dlss_2.13.dll $G/sl.interposer.dll; run --apply --stack DX12
 check "T7b Streamline 2.13 in the game: DLSS 5 needs 2.14" 'grep -q "needs NVIDIA Streamline 2.14 or newer" $T/cli.log'
@@ -989,6 +992,168 @@ check "T46 DX12 with RenoDX on: ReShade's page too" 'grep -q "^quick setup: open
 printf RSDXGI > "$MX/Mods/ReShade/dxgi.dll"
 mx --quick-setup --allow-unverified --stack DX12
 check "T46 a ReShade download RenoDX needs is enabled" '[ $RC -eq 0 -a "$(cat "$GX/dxgi.dll")" = RSDXGI ] && grep -q "^quick-setup: OK: Enabled: ReShade" $T/cli.log'
+
+echo "== T47 Materia without its mod downloads: Luma and RenoDX stay, and so does what they load"
+fresh t47; mx --apply
+luma3 "$MX/Mods/Luma"; cp $B/fixtures/ngx/nvngx_dlss_310.5.dll "$MX/Mods/Luma/Luma/Bin/DLSS/nvngx_dlss.dll"
+cp $B/fixtures/ngx/nvngx_dlss_310.6.dll "$MX/Mods/NVIDIA/nvngx_dlss.dll"; printf RSDXGI > "$MX/Mods/ReShade/dxgi.dll"; printf SLX > "$MX/Mods/NVIDIA/sl.interposer.dll"
+printf reno > "$MX/Mods/RenoDX/renodx-ff7remake.addon64"
+for m in Luma NVIDIA ReShade; do mx --mod-install $m --allow-unverified --stack DX11; done
+mx --status --stack DX11
+check "T47 the report names the DLSS Luma loads and where it is from" 'grep -q "^DLSS in the game: SR 310.6.*(NVIDIA)" $T/cli.log'
+mv "$MX/Mods" "$MX/Mods-away"
+mx --apply --stack DX11
+check "T47 DX11: Luma, its newer DLSS and ReShade stay" '[ $RC -eq 0 -a "$(cat "$GX/dxgi.dll")" = LUMADXGI -a "$(cat "$GX/ReShade64.dll")" = RSDXGI ] && cmp -s "$GX/Luma/Bin/DLSS/nvngx_dlss.dll" $B/fixtures/ngx/nvngx_dlss_310.6.dll'
+check "T47 the note names all three" 'grep "Still in the game, though missing" $T/cli.log | grep "Luma" | grep "NVIDIA files" | grep -q "ReShade"'
+rm -rf "$MX/Mods"; mv "$MX/Mods-away" "$MX/Mods"
+mx --mod-install RenoDX --allow-unverified --stack DX12
+check "T47 DX12 set up" '[ "$(cat "$GX/dxgi.dll")" = RSDXGI -a "$(cat "$GX/sl.interposer.dll")" = SLX -a -f "$GX/renodx-ff7remake.addon64" ]'
+mv "$MX/Mods" "$MX/Mods-away"
+mx --apply --stack DX12
+check "T47 DX12: RenoDX, ReShade and NVIDIA files stay" '[ $RC -eq 0 -a "$(cat "$GX/dxgi.dll")" = RSDXGI -a "$(cat "$GX/sl.interposer.dll")" = SLX -a -f "$GX/renodx-ff7remake.addon64" ] && ! grep -q "RenoDX needs ReShade" $T/cli.log'
+mx --mod-remove RenoDX --stack DX12
+check "T47 RenoDX turned off: what only it loads comes out too" '[ ! -e "$GX/renodx-ff7remake.addon64" -a ! -e "$GX/dxgi.dll" -a ! -e "$GX/sl.interposer.dll" ]'
+rm -rf "$MX/Mods"; mv "$MX/Mods-away" "$MX/Mods"
+
+echo "== T48 a mod file replaced by hand is set aside, not deleted, when the mod's new version goes in"
+fresh t48; mx --apply; luma3 "$MX/Mods/Luma"; mx --mod-install Luma --allow-unverified --stack DX11
+printf MINE > "$GX/dxgi.dll"; printf NEWDXGI > "$MX/Mods/Luma/dxgi.dll"
+mx --mod-install Luma --allow-unverified --stack DX11
+check "T48 the new version is in, the user's file in set-aside" '[ $RC -eq 0 -a "$(cat "$GX/dxgi.dll")" = NEWDXGI -a "$(cat "$GX/materia/set-aside/G/dxgi.dll")" = MINE ]'
+
+echo "== T49 newer DLSS files nobody checked: Luma's own DLSS goes in meanwhile"
+fresh t49; mx --apply; luma3 "$MX/Mods/Luma"
+cp $B/fixtures/ngx/nvngx_dlss_310.5.dll "$MX/Mods/Luma/Luma/Bin/DLSS/nvngx_dlss.dll"; cp $B/fixtures/ngx/nvngx_dlss_310.6.dll "$MX/Mods/NVIDIA/nvngx_dlss.dll"
+iniput "$GX/ff7r_loader.ini" Mods NVIDIA 1
+mx --mod-install Luma --allow-unverified --stack DX11
+check "T49 Luma has its own DLSS, and the note says NVIDIA files wait" '[ $RC -eq 0 ] && cmp -s "$GX/Luma/Bin/DLSS/nvngx_dlss.dll" $B/fixtures/ngx/nvngx_dlss_310.5.dll && grep -q "Not updated yet (unverified files): NVIDIA files" $T/cli.log'
+mx --apply --allow-unverified --stack DX11
+check "T49 trusted: the newer one takes its place" 'cmp -s "$GX/Luma/Bin/DLSS/nvngx_dlss.dll" $B/fixtures/ngx/nvngx_dlss_310.6.dll'
+
+echo "== T50 a DLSS folder that is Mods\\DLSS stays where it is"
+fresh t50; mkdir -p "$MX/Mods/DLSS/SR"; cp $B/fixtures/ngx/nvngx_dlss_310.6.dll "$MX/Mods/DLSS/SR/nvngx_dlss.dll"
+mkdir -p "$MX/Data"; iniput "$MX/Data/Materia.ini" Materia DLSS "$(dw "$MX/Mods/DLSS")\\"
+mx --status
+check "T50 not moved into NVIDIA files, still the DLSS folder" '[ -f "$MX/Mods/DLSS/SR/nvngx_dlss.dll" -a ! -e "$MX/Mods/NVIDIA/DLSS" ] && grep -q "^DLSS folder: .*Mods.DLSS" $T/cli.log'
+
+echo "== T51 Install: a download left by an interrupted run goes to the Recycle Bin; a folder that isn't one download is refused uncopied"
+fresh t51; mx --apply; mkdir -p "$MX/Mods/_adding/Luma" "$T/t51/dl/pics"; LEFT=left-$$.dat; printf left > "$MX/Mods/_adding/Luma/$LEFT"
+printf reno > "$T/t51/dl/renodx-ff7remake.addon64"; printf pic > "$T/t51/dl/pics/a.png"
+mx --add "$(dw "$T/t51/dl/renodx-ff7remake.addon64")"
+check "T51 added, and the old leftover is recoverable" '[ $RC -eq 0 -a -f "$MX/Mods/RenoDX/renodx-ff7remake.addon64" -a ! -e "$MX/Mods/_adding" ] && [ -n "$(find "${XDG_DATA_HOME:-$HOME/.local/share}/Trash/files" -name "$LEFT" 2>/dev/null)" ]'
+mx --add "$(dw "$MX")"
+check "T51 a folder that holds the Mods folder is refused" '[ $RC -ne 0 -a ! -e "$MX/Mods/_adding" ] && grep -q "holds more than one mod.s download" $T/cli.log'
+mx --add "$(dw "$T/t51/dl/pics")"
+check "T51 a folder with no mod is refused" '[ $RC -ne 0 -a ! -e "$MX/Mods/_adding" ] && grep -q "isn.t a mod Materia knows" $T/cli.log'
+
+echo "== T52 Luma.toml: kept through Restore vanilla, removed by Uninstall"
+fresh t52; mx --apply; luma3 "$MX/Mods/Luma"; mx --mod-install Luma --allow-unverified --stack DX11
+printf '[Luma.Display]\nPaperWhite = 250\n' > "$GX/Luma.toml"; printf log > "$GX/Luma.log"
+mx --restore-vanilla
+check "T52 vanilla: Luma is out, its settings wait" '[ $RC -eq 0 -a ! -e "$GX/dxgi.dll" -a ! -e "$GX/Luma" ] && grep -q "PaperWhite = 250" "$GX/Luma.toml"'
+mx --apply --stack DX11
+check "T52 Apply: Luma is back with the user's settings" '[ "$(cat "$GX/dxgi.dll")" = LUMADXGI ] && grep -q "PaperWhite = 250" "$GX/Luma.toml"'
+printf log > "$GX/Luma.log"; mx --uninstall-game
+check "T52 Uninstall leaves nothing of Luma" '[ $RC -eq 0 -a ! -e "$GX/Luma.toml" -a ! -e "$GX/Luma.log" -a ! -e "$GX/dxgi.dll" ]'
+
+echo "== T53 names outside the PC's code page: a preset and a Mods folder in Japanese"
+fresh t53; export LC_ALL=C.UTF-8
+mx --apply --set Bloom=1 --save-preset 'クラウド'
+check "T53 preset saved under its name" '[ $RC -eq 0 ] && grep -q "^save-preset: OK" $T/cli.log && python3 -I -c "import sys; sys.exit(\"Name=クラウド\" not in open(sys.argv[1], encoding=\"utf-16\").read())" "$MX/Data/Materia.ini"'
+mx --apply --preset 'クラウド'
+check "T53 and found by it" '[ $RC -eq 0 ] && ! grep -q "unknown preset" $T/cli.log'
+mkdir -p "$T/t53/モッド/Luma"; luma3 "$T/t53/モッド/Luma"
+mx --mods-dir "$(dw "$T/t53/モッド")" --status; mx --status
+check "T53 the Mods folder is remembered" 'grep -q "^Mods folder: .*モッド" $T/cli.log && grep -q "^Luma: Unverified" $T/cli.log'
+unset LC_ALL
+
+echo "== T54 Engine.ini that can't be read is left alone"
+fresh t54; mx --apply --stack DX12
+truncate -s 300M "$E"                                                       # past the size Materia reads: any read error looks the same
+mx --apply --stack DX12
+check "T54 Apply says so and doesn't write it" '[ $RC -ne 0 -a "$(stat -c %s "$E")" = 314572800 ] && grep -q "Could not read .*Engine.ini" $T/cli.log'
+rm -f "$E"
+
+echo "== T55 Quick setup installs a needed mod that was on before its download came"
+fresh t55; mx --apply; iniput "$GX/ff7r_loader.ini" Mods Luma 1; mx --apply --stack DX11
+luma3 "$MX/Mods/Luma"; mx --quick-setup --allow-unverified --stack DX11
+check "T55 Luma goes in" '[ $RC -eq 0 -a "$(cat "$GX/dxgi.dll")" = LUMADXGI ] && grep -q "^quick-setup: OK: Enabled: Luma" $T/cli.log'
+
+echo "== T56 check at startup: once a day, silent offline, off means off"
+fresh t56; mx --apply; UP=$T/upd56; mkdir -p $UP
+printf '{"version":"9.9.9","notes":"n","zip":"Materia-9.9.9-portable.zip","sha256":"%064d"}' 0 > $UP/latest.json
+python3 -I "$(dirname "$0")/update_server.py" $UP 18433 & S3=$!; sleep 1
+last(){ tr -d '\r' < "$MX/Data/Materia.ini" | sed -n 's/^LastCheck=//p'; }
+auto(){ mx --auto-check --update-base "http://127.0.0.1:${1:-18433}/"; }
+auto 18439
+check "T56 offline: no answer, not counted" 'grep -q "^auto-check: no answer" $T/cli.log && [ -z "$(last)" ]'
+auto; check "T56 first time: asks and remembers when" 'grep -q "^auto-check: available 9.9.9" $T/cli.log && [ "$(( $(date +%s) - $(last) ))" -lt 60 ]'
+auto; check "T56 the same day: doesn't ask" 'grep -q "^auto-check: not due" $T/cli.log'
+for v in "25 hours ago=$(( $(date +%s) - 90000 ))" "a date in the future=$(( $(date +%s) + 90000 ))" "an unreadable date=soon"; do
+    sed -i "s/^LastCheck=.*/LastCheck=${v#*=}\r/" "$MX/Data/Materia.ini"; auto
+    check "T56 ${v%%=*}: asks again" 'grep -q "^auto-check: available" $T/cli.log'
+done
+sed -i "s/^LastCheck=.*/AutoCheck=0\r/" "$MX/Data/Materia.ini"; auto
+check "T56 switched off: doesn't ask" 'grep -q "^auto-check: off" $T/cli.log && [ -z "$(last)" ]'
+newest(){ tr -d '\r' < "$MX/Data/Materia.ini" | sed -n 's/^Newest=//p'; }
+sed -i "/^AutoCheck=/d" "$MX/Data/Materia.ini"; auto
+check "T56 the version found is remembered for later starts" '[ "$(newest)" = 9.9.9 ]'
+mv $UP/latest.json $UP/away.json; sed -i "s/^LastCheck=.*/LastCheck=1000\r/" "$MX/Data/Materia.ini"; auto
+check "T56 an error from GitHub counts as asked, and the version found stays" 'grep -q "^auto-check: error" $T/cli.log && [ "$(last)" -gt 1000 -a "$(newest)" = 9.9.9 ]'
+sed 's/9\.9\.9/4.0.0/g' $UP/away.json > $UP/latest.json; sed -i "s/^LastCheck=.*/LastCheck=1000\r/" "$MX/Data/Materia.ini"; auto
+check "T56 up to date: nothing left to announce" 'grep -q "^auto-check: up to date" $T/cli.log && [ -z "$(newest)" ]'
+check "T56 nothing downloaded" '[ ! -e "$MX/Data/update" ]'
+kill $S3 2>/dev/null; wait $S3 2>/dev/null
+
+echo "== T57 big files are read once: Data/checked.txt remembers them until they change"
+fresh t57; mx --apply; mkdir -p "$MX/Mods/NVIDIA"; BIG="$MX/Mods/NVIDIA/nvngx_dlss.dll"; K="$MX/Data/checked.txt"
+sha(){ grep -i 'nvngx_dlss.dll' "$K" | cut -f3; }
+head -c 2000000 /dev/zero > "$BIG"; touch -d '2026-01-02 03:04:05' "$BIG"; mx --status
+check "T57 remembered with its SHA-256" '[ "$(sha)" = "$(sha256sum "$BIG" | cut -d" " -f1)" ]'
+check "T57 no signature: asked again next time, never remembered as unsigned" '[ "$(grep -i nvngx_dlss.dll "$K" | cut -f4)" = -1 ]'
+F=$(printf 'f%.0s' $(seq 64)); sed -i "s/$(sha)/$F/" "$K"; touch -d '2026-01-01' "$K"; O=$(stat -c %Y "$K"); mx --status
+check "T57 same file: not read again, nothing rewritten" '[ "$(sha)" = $F -a "$(stat -c %Y "$K")" = $O ]'
+head -c 2000000 /dev/zero | tr "\0" x > "$BIG"; mx --status
+check "T57 changed file: read again" '[ "$(sha)" = "$(sha256sum "$BIG" | cut -d" " -f1)" ]'
+printf 'junk\n\t\t\t\t\n1\t2\tabc\t1\tx\n' > "$K"; mx --status
+check "T57 a damaged list is ignored" '[ $RC -eq 0 -a "$(sha)" = "$(sha256sum "$BIG" | cut -d" " -f1)" ]'
+rm "$BIG"; head -c 1500000 /dev/zero > "$MX/Mods/NVIDIA/nvngx_dlssg.dll"; mx --status
+check "T57 a deleted file is forgotten" '[ -z "$(sha)" ] && grep -qi nvngx_dlssg "$K"'
+
+echo "== T58 Install: NVIDIA downloads sit side by side; only what a newer one replaces goes"
+fresh t58; mx --apply; N="$MX/Mods/NVIDIA"; DL=$T/t58/dl; X=$B/fixtures/ngx; mkdir -p "$DL/sdk-1/bin" "$DL/sdk-2/bin" "$DL/old"
+cp $X/nvngx_dlss_2.13.dll "$DL/sdk-1/bin/sl.interposer.dll"; cp $X/nvngx_dlss_310.5.dll "$DL/sdk-1/bin/nvngx_dlss.dll"; printf h > "$DL/sdk-1/sl.h"
+cp $X/nvngx_dlss_2.14.dll "$DL/sdk-2/bin/sl.interposer.dll"; cp $X/nvngx_dlss_310.5.dll "$DL/sdk-2/bin/nvngx_dlss.dll"
+cp $X/nvngx_dlss_310.6.dll "$DL/nvngx_dlssnr.dll"; cp $X/nvngx_dlss_310.6.dll "$DL/nvngx_dlss.dll"; cp $X/nvngx_dlss_310.5.dll "$DL/old/nvngx_dlssnr.dll"
+mx --add "$(dw "$DL/sdk-1")"; mx --add "$(dw "$DL/nvngx_dlssnr.dll")"
+check "T58 the SDK stays when another NVIDIA file comes" '[ $RC -eq 0 -a -f "$N/sdk-1/bin/sl.interposer.dll" -a -f "$N/nvngx_dlssnr/nvngx_dlssnr.dll" ] && ! grep -q "Recycle Bin" $T/cli.log'
+mx --add "$(dw "$DL/nvngx_dlss.dll")"
+check "T58 a newer DLSS takes only the SDK's older DLSS out" '[ $RC -eq 0 -a -f "$N/nvngx_dlss/nvngx_dlss.dll" -a ! -e "$N/sdk-1/bin/nvngx_dlss.dll" -a -f "$N/sdk-1/bin/sl.interposer.dll" ] && grep -q "Recycle Bin" $T/cli.log'
+mx --add "$(dw "$DL/sdk-2")"
+check "T58 a newer SDK replaces the old one whole, the newer DLSS stays" '[ $RC -eq 0 -a ! -e "$N/sdk-1" -a -f "$N/sdk-2/bin/sl.interposer.dll" -a -f "$N/nvngx_dlss/nvngx_dlss.dll" -a ! -e "$MX/Mods/_adding" ]'
+mx --add "$(dw "$DL/old/nvngx_dlssnr.dll")"
+check "T58 an older copy never pushes out a newer one" '[ $RC -eq 0 ] && cmp -s "$N/nvngx_dlssnr/nvngx_dlssnr.dll" "$DL/nvngx_dlssnr.dll"'
+printf reno > "$MX/Mods/RenoDX/renodx-ff7remake.addon64"; mx --mod-install RenoDX --allow-unverified --stack DX12; mx --mod-install NVIDIA --allow-unverified --stack DX12
+check "T58 the game gets all of them, each in its newest version" '[ $RC -eq 0 ] && cmp -s "$GX/nvngx_dlss.dll" $X/nvngx_dlss_310.6.dll && cmp -s "$GX/nvngx_dlssnr.dll" $X/nvngx_dlss_310.6.dll && cmp -s "$GX/sl.interposer.dll" $X/nvngx_dlss_2.14.dll'
+
+echo "== T59 NVIDIA downloads under their own folder names are all read"
+fresh t59; mx --apply; printf reno > "$MX/Mods/RenoDX/renodx-ff7remake.addon64"; mkdir -p "$MX/Mods/streamline-sdk-v2.14/bin" "$MX/Mods/dlssnr-310.6"
+cp $X/nvngx_dlss_2.14.dll "$MX/Mods/streamline-sdk-v2.14/bin/sl.interposer.dll"; cp $X/nvngx_dlss_310.6.dll "$MX/Mods/dlssnr-310.6/nvngx_dlssnr.dll"
+mx --mod-install RenoDX --allow-unverified --stack DX12; mx --mod-install NVIDIA --allow-unverified --stack DX12
+check "T59 both are in the game" '[ $RC -eq 0 -a -f "$GX/sl.interposer.dll" -a -f "$GX/nvngx_dlssnr.dll" ]'
+cp $X/nvngx_dlss_310.6.dll "$MX/Mods/NVIDIA/nvngx_dlss.dll"; mx --apply --allow-unverified --stack DX12
+check "T59 still there once Mods/NVIDIA has files too" '[ $RC -eq 0 -a -f "$GX/sl.interposer.dll" -a -f "$GX/nvngx_dlssnr.dll" -a -f "$GX/nvngx_dlss.dll" ]'
+mkdir -p "$T/t59/other/Streamline"; cp $X/nvngx_dlss_2.14.dll "$T/t59/other/Streamline/sl.interposer.dll"
+mx --mods-dir "$(dw "$T/t59/other")" --status
+check "T59 a Mods folder picked later: its old rows join NVIDIA files too" '[ -f "$T/t59/other/NVIDIA/Streamline/sl.interposer.dll" ]'
+
+echo "== T60 Luma on DX12: disabling Luma puts the game back on DX11, enabling it on DX12"
+fresh t60; mx --apply; luma3 "$MX/Mods/Luma"; mx --mod-install Luma --allow-unverified --stack DX11; mx --apply --stack DX11 --set LumaDx12=1
+check "T60 set up: DX12 with the DX11 + Luma settings" '[ $RC -eq 0 -a "$(gmode)" = DX12 ] && cmp -s <(grep -v "^#\|^;" "$GX/ff7_cvars_dx12.txt") <(grep -v "^#\|^;" "$GX/ff7_cvars_dx11.txt")'
+mx --mod-remove Luma --stack DX11
+check "T60 disabled: DX11, and the DX12 file has its own settings again" '[ $RC -eq 0 -a "$(gmode)" = DX11 ] && ! cmp -s <(grep -v "^#\|^;" "$GX/ff7_cvars_dx12.txt") <(grep -v "^#\|^;" "$GX/ff7_cvars_dx11.txt")'
+mx --mod-install Luma --allow-unverified --stack DX11
+check "T60 enabled: DX12 again" '[ $RC -eq 0 -a "$(gmode)" = DX12 ] && cmp -s <(grep -v "^#\|^;" "$GX/ff7_cvars_dx12.txt") <(grep -v "^#\|^;" "$GX/ff7_cvars_dx11.txt")'
 
 echo; echo "TOTAL FAILURES: $FAIL"
 [ $FAIL -eq 0 ]

@@ -23,8 +23,9 @@ The Mods tab lists every supported mod by job: Main, Shared files, Extras. For e
 1. Select it and press Download. Its page opens; get the file named under the list.
 2. Press Install... and pick what you downloaded (zip, 7z, rar or a single file), or drop it or its unzipped folder
    on the window. Materia finds which mod it is and puts it in that mod's folder in Mods. If the folder already has
-   a download, Materia asks before replacing it and sends the old files to the Recycle Bin. 7z and rar need a
-   recent Windows 11; otherwise extract them first and add the folder.
+   a download, Materia asks before replacing it and sends the old files to the Recycle Bin. NVIDIA downloads stay
+   side by side: only the older copies of the same files go. 7z and rar need a recent Windows 11; otherwise
+   extract them first and add the folder.
 3. Say Yes to "Enable it now?" (or press Enable later). Disable takes it out of the game again.
 Quick setup enables the downloaded mods the selected graphics mode needs and opens the pages of what's missing.
 Unzipping into the mod's folder yourself works too, in any layout. A file of a mod lying loose in Mods, or another
@@ -37,8 +38,9 @@ NVIDIA files count as verified when NVIDIA's signature is valid.
 Keep your downloads between Materia versions: pick a folder outside Materia's (e.g. D:\Mod Library) on first start,
 or later with Mods, Change Mods folder (it offers to move what's there). Any folder names work; Materia finds each
 mod by its files.
-DLSS folder: keep NVIDIA's DLSS files in one folder for all games (e.g. DLSS Sorter's output) and point Materia to it
-on first start or with Mods, DLSS folder. NVIDIA files then also come from there.
+DLSS folder: keep NVIDIA's DLSS files in one folder for all games (e.g. DLSSX's output) and point Materia to it
+on first start or with Mods, DLSS folder. NVIDIA files then also come from there. Mods, DLSS folder again: change it or
+stop using it.
 
   Mod                 Download                                                      Folder
   Main
@@ -140,7 +142,8 @@ TROUBLESHOOTING
 
 UNDO
 Disable (Mods tab)   One mod out; what it replaced goes back.
-Restore vanilla      Every mod and the loader out of the game; other mods' files go to materia\set-aside.
+Restore vanilla      Every mod and the loader out of the game; other mods' files go to materia\set-aside. Luma.toml (Luma's
+                     settings) stays, so Apply brings your Luma back as it was.
 (Options)            Materia, your settings and Mods stay. Apply puts everything back. Saves stay.
 Uninstall            Options, Uninstall (or Materia.exe --uninstall). Undoes every Materia change, then deletes
                      Materia's own files. Choose: keep my settings (copied to the settings copy folder or one you
@@ -159,10 +162,15 @@ from %LOCALAPPDATA%\Materia into its folder.
 
 
 UPDATES
-Materia never checks on its own. About: Check for updates. If there is a newer version you see
-its notes: Install update downloads it, checks its SHA-256, backs up your settings (Data\settings.pre-update.*),
-replaces Materia's files and restarts. Your settings and Mods folder stay. On any failure the old version
-is put back. Updates come from github.com/EeK9X/Materia; no account needed.
+At most once a day, a few seconds after it starts, Materia asks GitHub for the newest version number. A newer one shows
+as a dot on About and a line there; offline, nothing happens. GitHub sees your IP address, as with any website. Turn it
+off with About, Check at startup. It never downloads anything by itself.
+About, Check for updates looks right away. If there is a newer version you see its notes: Install update downloads it,
+checks its SHA-256, backs up your settings (Data\settings.pre-update.*), replaces Materia's files and restarts. Your
+settings and Mods folder stay. On any failure the old version is put back. Updates come from github.com/EeK9X/Materia;
+no account needed.
+About, Send feedback opens a GitHub issue with your Materia and Windows versions filled in; nothing is sent until you
+submit it there.
 
 
 FILES

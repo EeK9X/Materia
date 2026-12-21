@@ -117,8 +117,8 @@ static HANDLE start_other(const wstr& extra) {     // another copy of the same e
     CloseHandle(pi.hThread);
     return pi.hProcess;
 }
-static bool start() {
-    wstr cmd = L"\"" + g_exe + L"\" --dir \"" + g_game + L".\" --docs \"" + g_docs + L".\"";
+static bool start(const wstr& extra = L"") {
+    wstr cmd = L"\"" + g_exe + L"\" --dir \"" + g_game + L".\" --docs \"" + g_docs + L".\" " + extra;
     STARTUPINFOW si = { sizeof(si) }; PROCESS_INFORMATION pi = {};
     if (!CreateProcessW(g_exe.c_str(), &cmd[0], nullptr, nullptr, FALSE, 0, nullptr, g_dir.c_str(), &si, &pi)) return false;
     CloseHandle(pi.hThread);
@@ -298,6 +298,9 @@ int wmain(int argc, wchar_t** argv) {
     if (g_docs.back() != L'\\') g_docs += L'\\';
     g_dir = g_exe.substr(0, g_exe.find_last_of(L'\\') + 1);
     printf("screen dpi %d\n", sys_dpi());
+    wstr links = g_dir + L"links.txt";                                // web links go here instead of the browser
+    SetEnvironmentVariableW(L"MATERIA_TEST_LINKS", links.c_str());
+    SetEnvironmentVariableW(L"MATERIA_TEST_NO_AUTO_CHECK", L"1");      // one part below turns the check at startup on
 
     // ---- first run: one "Set up Materia" screen, answered like a new user who keeps everything in the folder
     check(start(), "starts");
@@ -589,6 +592,23 @@ int wmain(int argc, wchar_t** argv) {
             RECT r; GetClientRect(kofi, &r);
             check(sz.cx <= r.right, "the Ko-fi line fits", fmt(L"text %d px, link %d px", sz.cx, r.right));
         }
+        HWND fb = child_by_text(pg, L"Send feedback"), autoseg = child_by_class(pg, L"MateriaSeg");
+        check(fb != nullptr, "About has Send feedback", all);
+        HWND adm = child_by_text(pg, L"When Windows asks, and why");
+        if (adm) PostMessageW(pg, WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(adm), BN_CLICKED), (LPARAM)adm);
+        wstr why; HWND ad = adm ? wait_dialog(L"administrator rights", 10000, &why) : nullptr;
+        check(ad && why.find(L"protected folder") != wstr::npos && why.find(L"DLSS indicator") != wstr::npos, "About says when Windows asks for administrator rights", why);
+        shot("admin");
+        if (ad) PostMessageW(ad, WM_COMMAND, IDOK, 0);
+        pump(500);
+        if (fb) { DWORD_PTR r; SendMessageTimeoutW(fb, BM_CLICK, 0, 0, SMTO_ABORTIFHUNG, 5000, &r); pump(500); }
+        wstr url = read_file(links);
+        while (!url.empty() && url.back() == L'\n') url.pop_back();
+        std::string want = "https://github.com/EeK9X/Materia/issues/new?body=";
+        size_t tail = url.rfind(L"Materia%20" + g_version + L"%0AWindows%20build%20");
+        check(url.compare(0, want.size(), wstr(want.begin(), want.end())) == 0 && tail != wstr::npos && url.size() - tail < 60 && url.find(L'\n') == wstr::npos,
+              "Send feedback opens a GitHub issue with only the two versions filled in", url);
+        check(autoseg && get_text(autoseg) == L"On", "Check at startup is on by default", autoseg ? get_text(autoseg) : wstr(L"no switch"));
         shot("about");
     }
     // ---- Uninstall, Cancel: nothing changes
@@ -634,6 +654,8 @@ int wmain(int argc, wchar_t** argv) {
         CreateDirectoryW((g_dir + d).c_str(), nullptr);
     put_file(g_dir + L"Mods\\Luma\\Luma\\Bin\\DXC\\dxcompiler.dll", "DXC"); put_file(g_dir + L"Mods\\Luma\\dxgi.dll", "LUMADXGI");
     bool luma_ok = run_cli(L"--mod-install Luma --allow-unverified --stack DX11") && run_cli(L"--apply --stack DX11");
+    CreateDirectoryW((g_dir + L"dlssx").c_str(), nullptr);
+    run_cli(L"--dlss-dir \"" + g_dir + L"dlssx\"");                 // a DLSS folder, for its link on the Mods tab
 
     // ---- a dragged size is not kept
     check(close_app(main), "closes");
@@ -642,9 +664,38 @@ int wmain(int argc, wchar_t** argv) {
         if (p != wstr::npos) { body.replace(p, 12, L"TextSize=200"); std::string nb(body.begin(), body.end()); put_file(ini, nb.c_str()); }
         check(p != wstr::npos, "an old 200% Text size is set up for the reopen");
     }
-    check(start(), "starts again");
+    SetEnvironmentVariableW(L"MATERIA_TEST_NO_AUTO_CHECK", nullptr);
+    SetEnvironmentVariableW(L"MATERIA_TEST_AUTO_CHECK_DELAY_MS", L"300");
+    wchar_t base[128] = L""; GetEnvironmentVariableW(L"MATERIA_UI_UPDATE_BASE", base, 128);
+    check(start(wstr(L"--update-base ") + base), "starts again");
     main = find_top(L"Materia", 30000);
     check(main != nullptr, "opens again without questions");
+    if (main) {   // ---- the check at startup: a newer Materia shows as a dot and a line on About, nothing else
+        HWND nav = child_by_class(main, L"MateriaNav");
+        auto dot = [&] { DWORD_PTR q = 0; SendMessageTimeoutW(nav, WM_APP + 43, 0, 0, SMTO_ABORTIFHUNG, 5000, &q); return q != 0; };
+        for (int t = 0; t < 15000 && !dot(); t += 200) Sleep(200);
+        check(dot(), "a newer version puts a dot on the About tab");
+        shot("about-dot");
+        Find dlg = { g_pid, L"TDialog", nullptr }; EnumWindows(find_top_cb, (LPARAM)&dlg);
+        check(!dlg.out && !exists(g_dir + L"Data\\update"), "the check at startup shows no dialog and downloads nothing");
+        check(read_file(g_dir + L"Data\\Materia.ini").find(L"LastCheck=") != wstr::npos, "the day of the check is saved");
+        select_tab(main, TAB_ABOUT); HWND ap = shown_page(main); wstr all; HWND sw = child_by_class(ap, L"MateriaSeg");
+        for (HWND c : children(ap, true)) all += get_text(c) + L"\n";
+        check(all.find(L"Materia 9.9.9 is available") != wstr::npos && !dot(), "About says which version is out, and the dot goes", all);
+        shot("about-newer");
+        // a new start the same day: no new check, but the version found is still announced
+        SetEnvironmentVariableW(L"MATERIA_TEST_NO_AUTO_CHECK", L"1");
+        check(close_app(main) && start() && (main = find_top(L"Materia", 30000)) != nullptr, "starts once more");
+        SetEnvironmentVariableW(L"MATERIA_TEST_NO_AUTO_CHECK", nullptr);
+        nav = child_by_class(main, L"MateriaNav");
+        for (int t = 0; t < 5000 && !dot(); t += 200) Sleep(200);
+        check(dot(), "the dot is back at the next start, until the update is in");
+        select_tab(main, TAB_ABOUT); ap = shown_page(main); all.clear(); sw = child_by_class(ap, L"MateriaSeg");
+        for (HWND c : children(ap, true)) all += get_text(c) + L"\n";
+        check(all.find(L"Materia 9.9.9 is available") != wstr::npos && !dot(), "and so is the line on About", all);
+        DWORD_PTR r2; if (sw) SendMessageTimeoutW(sw, SEG_PICK, 1, 0, SMTO_ABORTIFHUNG, 5000, &r2);
+        check(read_file(g_dir + L"Data\\Materia.ini").find(L"AutoCheck=0") != wstr::npos, "Check at startup Off is saved");
+    }
     if (main) {
         check_default_size(main, 150, "reopens at the default size, not the dragged one; an old 200% loads as 150%");
         select_tab(main, TAB_OPTIONS);
@@ -653,6 +704,19 @@ int wmain(int argc, wchar_t** argv) {
         check(s2 && get_text(s2) == L"150%", "an old 200% Text size shows as 150%", s2 ? get_text(s2) : wstr());
         if (s2) { DWORD_PTR r2; SendMessageTimeoutW(s2, WM_APP + 41, 2, 0, SMTO_ABORTIFHUNG, 10000, &r2); pump(800); }
         check_default_size(main, 100, "back to 100% for the rest of the run");
+        {   // ---- the DLSS folder link: change the folder or stop using it
+            select_tab(main, TAB_MODS);
+            HWND mp = shown_page(main), link = child_by_text(mp, L"DLSS folder\x2026");
+            check(link && read_file(g_dir + L"Data\\Materia.ini").find(L"dlssx") != wstr::npos, "a DLSS folder is set for its link");
+            if (link) PostMessageW(mp, WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(link), STN_CLICKED), (LPARAM)link);
+            wstr q; HWND d = wait_dialog(L"DLSS folder", 10000, &q);
+            check(d && q.find(L"Stop using it") != wstr::npos && q.find(L"dlssx") != wstr::npos, "the DLSS folder link offers to stop using the folder", q);
+            shot("dlss-folder");
+            if (d) PostMessageW(d, WM_COMMAND, 321, 0);
+            auto gone = [&] { return read_file(g_dir + L"Data\\Materia.ini").find(L"dlssx") == wstr::npos; };
+            for (int t = 0; t < 10000 && !gone(); t += 250) pump(250);
+            check(gone(), "Stop using it forgets the DLSS folder", read_file(g_dir + L"Data\\Materia.ini"));
+        }
         // ---- Apply asks before it installs a download that changed since Install; No keeps the installed file
         HWND apply = apply_button(main);
         check(luma_ok && apply != nullptr, "Luma installed for the changed-download check");
@@ -682,6 +746,10 @@ int wmain(int argc, wchar_t** argv) {
             check(d != nullptr && next.find(L"Saved for") != wstr::npos && next.find(L"audited list") == wstr::npos, "Not asked again once trusted", next);
             if (d) { PostMessageW(d, WM_COMMAND, IDOK, 0); pump(600); }
         }
+        wstr dir2 = g_dir + L"..\\Materia2\\", exe2 = dir2 + L"Materia.exe";       // a second copy, for the last test
+        CreateDirectoryW(dir2.c_str(), nullptr); CreateDirectoryW((dir2 + L"Data").c_str(), nullptr);
+        CopyFileW(g_exe.c_str(), exe2.c_str(), FALSE); CopyFileW((g_dir + L"version.dll").c_str(), (dir2 + L"version.dll").c_str(), FALSE);
+        put_file(dir2 + L"Data\\Materia.ini", "[Materia]\r\nSettings=Portable\r\n[Update]\r\nAutoCheck=0\r\n");
         // ---- Uninstall and delete everything while the window is open: it closes the window first
         std::set<HWND> before = console_windows(), seen;   // console windows that appear from the uninstall until the exe is gone + 2 s
         HANDLE un2 = start_other(L"--uninstall delete");
@@ -702,6 +770,24 @@ int wmain(int argc, wchar_t** argv) {
         check(!exists(g_dir + L"Data\\Materia.ini") && !exists(g_game + L"ff7r_loader.ini") && !exists(g_game + L"xinput1_3.dll"),
               "Uninstall (delete everything) removes Materia's files");
         if (IsWindow(main)) close_app(main);
+
+        // ---- Uninstall from the window: a check at startup that comes due while the summary shows writes nothing back
+        g_exe = exe2; g_dir = dir2;
+        check(start(wstr(L"--update-base ") + base) && (main = find_top(L"Materia", 30000)) != nullptr, "the second copy opens");
+        if (main) {
+            select_tab(main, TAB_OPTIONS);
+            HWND b = child_by_text(shown_page(main), L"Uninstall\x2026");
+            if (b) PostMessageW(main, WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(b), BN_CLICKED), (LPARAM)b);
+            HWND d = wait_dialog(L"Uninstall Materia?", 10000);
+            if (d) PostMessageW(d, WM_COMMAND, 602, 0);
+            d = wait_dialog(L"Materia is uninstalled", 30000);
+            check(d && !exists(dir2 + L"Data"), "Uninstall from the window removes the Data folder");
+            PostMessageW(main, WM_TIMER, 1, 0); pump(3000);
+            check(!exists(dir2 + L"Data"), "the check at startup doesn't bring it back");
+            if (d) PostMessageW(d, WM_COMMAND, IDOK, 0);
+            for (int t = 0; t < 20000 && exists(exe2); t += 250) Sleep(250);
+            check(!exists(dir2), "nothing of Materia is left, its folder included");
+        }
     }
     printf("UI TESTS: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail;

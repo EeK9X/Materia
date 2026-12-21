@@ -3135,6 +3135,9 @@ int wmain(int argc, wchar_t** argv) {
         scan_mods(); g_stack = STACK_NONE; load_config();
         CHECK(g_stack == STACK_DX11 && g_mods.scskiller, "SCSKiller's recorder does not override Luma (%s)", g_stack_why);
         del_file(L"Luma-Final Fantasy VII Remake.addon");
+        write_file(L"Luma.toml", x, 1); scan_mods();
+        CHECK(!ovl_luma_here(), "menu: Luma.toml left behind doesn't count as Luma");
+        del_file(L"Luma.toml");
         scan_mods(); g_stack = STACK_NONE; load_config();
         CHECK(g_stack == STACK_NONE, "SCSKiller's recorder alone does not force DX12 (%s)", g_stack_why);
         del_file(L"d3d12.dll"); del_file(L"scskiller.ini");

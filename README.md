@@ -45,11 +45,15 @@ The full guide is `Materia README.txt` in the zip ([docs/Materia README.txt](doc
 
 **Portable:** everything Materia keeps is in its own `Data` folder. A settings copy in `%APPDATA%\Materia Settings`
 (or a folder you pick) is opt-in.
-**Updates:** Materia only checks when you ask (About, Check for updates). It downloads the new version from this
-repo's `builds` branch, checks its SHA-256 and keeps your settings.
+**Updates:** at most once a day, when it starts, Materia asks GitHub for the newest version number (GitHub sees your IP
+address). A newer version shows as a dot on About. To turn it off: About, Check at startup. Nothing is downloaded until you
+press Check for updates and then Install update; that comes from this repo's `builds` branch, its SHA-256 is checked, and
+your settings stay.
 **Uninstall:** Options, Uninstall. It undoes every change and you choose whether to keep your settings.
-**Admin rights:** only when the game is in a protected folder such as Program Files, because Materia has to write
-there.
+**Admin rights:** Materia runs without them. Windows asks when the game is in a protected folder such as Program Files,
+because Materia has to write there, and when you switch NVIDIA's DLSS indicator or raise SCSKiller's cache limit.
+**Feedback:** About, Send feedback opens a new GitHub issue with your Materia and Windows versions filled in. You can edit it
+first, and nothing is sent until you submit it.
 
 ## First run on Windows
 

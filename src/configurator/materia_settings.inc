@@ -42,7 +42,7 @@ static bool set_settings_copy(const wstr& dir) {
     wstr d = dir.empty() ? wstr() : with_slash(full_path(dir));
     if (!d.empty() && under_dir(d, g_self_dir)) return false;    // inside Materia's folder: no use
     mkdirs(data_dir());
-    WritePrivateProfileStringW(L"Materia", L"Copy", d.empty() ? nullptr : d.c_str(), app_ini().c_str());
+    ini_write(app_ini(), L"Materia", L"Copy", d.empty() ? nullptr : d.c_str());
     if (!d.empty() && !copy_settings_to(d)) return false;
     return true;
 }
@@ -81,7 +81,7 @@ static void merge_ini(const wstr& from, const wstr& to) {
             const wchar_t* eq = wcschr(kv, L'=');
             if (!eq || eq == kv) continue;
             wstr key(kv, eq - kv);
-            if (ini_read(to, s, key.c_str()).empty()) WritePrivateProfileStringW(s, key.c_str(), eq + 1, to.c_str());
+            if (ini_read(to, s, key.c_str()).empty()) ini_write(to, s, key.c_str(), eq + 1);
         }
     }
 }
@@ -164,7 +164,7 @@ static void first_run() {
                      { 201, L"Materia's own Mods folder", L"Mod downloads", TD_OPTION | TD_SEL },
                      { 200, L"A folder I choose", L"Mod downloads", TD_OPTION | TD_PICK },
                      { 301, L"In my Mods folder, or none", L"DLSS files", TD_OPTION | TD_SEL },
-                     { 300, L"A folder I choose\te.g. DLSS Sorter output", L"DLSS files", TD_OPTION | TD_PICK },
+                     { 300, L"A folder I choose\te.g. DLSSX output", L"DLSS files", TD_OPTION | TD_PICK },
                      { IDOK, L"Continue", nullptr, TD_PRIMARY } };
     TdButton shown[8]; int n = 0;
     for (const TdButton& x : b)
@@ -240,7 +240,7 @@ static bool full_uninstall(const UninstallPlan& p, wstr& summary) {
     if (p.keep) {
         kept = !p.keep_to.empty() ? with_slash(full_path(p.keep_to)) : !copy_dir().empty() ? copy_dir() : default_copy_dir();
         if (under_dir(kept, g_self_dir) || !copy_settings_to(kept)) { summary = L"Could not save your settings to " + kept + L". Nothing was removed."; return false; }
-        WritePrivateProfileStringW(L"Materia", L"Copy", kept.c_str(), (kept + L"Materia.ini").c_str());
+        ini_write(kept + L"Materia.ini", L"Materia", L"Copy", kept.c_str());
     }
     if (p.cache_back) { wstr m; if (!move_shader_cache(wstr(), m)) { summary = L"Shader cache: " + m + L" Nothing was removed."; return false; } }
     wstr msg;
@@ -253,6 +253,7 @@ static bool full_uninstall(const UninstallPlan& p, wstr& summary) {
     wstr mods = mods_dir();
     bool mods_inside = under_dir(mods, g_self_dir);
     if (p.delete_mods) delete_tree(mods.substr(0, mods.size() - 1));
+    g_uninstalled = true;                                                    // from here on nothing writes Data\\Materia.ini again
     delete_tree(data_dir().substr(0, data_dir().size() - 1));
     for (const wchar_t* f : { L"Materia.ini", L"materia_cli.log", L"Materia README.txt", L"version.dll", L"Materia.old.exe" }) {
         wstr q = g_self_dir + f; SetFileAttributesW(q.c_str(), FILE_ATTRIBUTE_NORMAL); DeleteFileW(q.c_str());
