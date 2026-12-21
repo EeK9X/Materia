@@ -1,11 +1,14 @@
-// materia_gui.cpp -- Materia's own in-game menu: Dear ImGui on the game's DX11 swap chain (see materia_gui.h).
+// materia_gui.cpp -- Materia's own in-game menu: Dear ImGui on the game's DX11 or DX12 swap chain (see materia_gui.h).
 //
 // Built with Dear ImGui (third_party/imgui, unmodified) under the namespace MGui (-DImGui=MGui): the loader also holds
-// ReShade's ImGui wrappers, and the two must not meet. Also built with -DD3DCompile=Materia_D3DCompile for the DX11
-// backend: the compiler DLL is loaded when the menu first opens (never at start), and the pixel shader gets the output's
-// color math. The loader's draw code reaches this ImGui through the function table below.
+// ReShade's ImGui wrappers, and the two must not meet. Also built with -DD3DCompile=Materia_D3DCompile for the DX11 and
+// DX12 backends: the compiler DLL is loaded when the menu first opens (never at start), and the pixel shader gets the
+// output's color math. The DX12 backend's CreateDXGIFactory1 is Materia_CreateDXGIFactory1 below (the system's dxgi.dll,
+// never a proxy, and no import). The loader's draw code reaches this ImGui through the function table below.
 #include <windows.h>
 #include <d3d11.h>
+#include <d3d12.h>
+#include <dxgi.h>
 #include <d3dcompiler.h>
 #include <dwmapi.h>
 #include <cstdarg>
@@ -16,6 +19,7 @@
 #include "imgui.h"
 #include "imgui_impl_win32.h"
 #include "imgui_impl_dx11.h"
+#include "imgui_impl_dx12.h"
 #include "mgui_table.h"                 // generated from reshade/reshade_overlay.hpp by build.sh
 #include "materia_gui.h"
 
@@ -32,7 +36,7 @@ HRESULT WINAPI DwmEnableBlurBehindWindow(HWND, const DWM_BLURBEHIND*) { return E
 namespace mgui {
 
 static ImGuiContext* g_ctx = nullptr;
-static bool  g_win32 = false, g_dx11 = false, g_headless = false;
+static bool  g_win32 = false, g_dx11 = false, g_dx12 = false, g_headless = false;
 static float g_px = 14.0f, g_nits = 203.0f;
 static ColorMode g_mode = CM_SDR;
 
@@ -101,6 +105,23 @@ extern "C" HRESULT WINAPI Materia_D3DCompile(LPCVOID src, SIZE_T n, LPCSTR name,
         return fn(s.data(), s.size(), name, defs, inc, entry, target, f1, f2, code, err);
     }
     return fn(src, n, name, defs, inc, entry, target, f1, f2, code, err);
+}
+
+// The DX12 backend's factory (renamed by -DCreateDXGIFactory1=Materia_CreateDXGIFactory1): the system's own dxgi.dll, the
+// one the loader hooks, so the loader keeps its four imports and no proxy in the game folder is asked.
+extern "C" HRESULT WINAPI Materia_CreateDXGIFactory1(REFIID riid, void** out) {
+    typedef HRESULT (WINAPI *Fn)(REFIID, void**);
+    static Fn fn = nullptr;
+    if (!fn) {
+        wchar_t p[MAX_PATH];
+        UINT n = GetSystemDirectoryW(p, MAX_PATH);
+        if (!n || n + 12 >= MAX_PATH) return E_FAIL;
+        wcscat(p, L"\\dxgi.dll");
+        HMODULE m = LoadLibraryW(p);
+        fn = m ? (Fn)(void*)GetProcAddress(m, "CreateDXGIFactory1") : nullptr;
+    }
+    if (out) *out = nullptr;
+    return fn ? fn(riid, out) : E_FAIL;
 }
 
 namespace mgui {
@@ -212,12 +233,125 @@ bool init(HWND window, ID3D11Device* dev, ID3D11DeviceContext* ctx) {
     if (!g_dx11) { shutdown(); return false; }
     return true;
 }
+// ---------------------------------------------------------------- DX12: the menu's own command list, on the game's queue
+// The menu records one command list a frame into the back buffer (PRESENT -> RENDER_TARGET -> PRESENT) and runs it on the
+// queue the swap chain presents from, just before Present. FRAMES contexts take turns; before one is used again, its last
+// run must be done on the GPU (that also keeps the backend's per-frame vertex buffers safe: it gets NumFramesInFlight =
+// FRAMES). No back buffer is held between frames, so the game's ResizeBuffers is never blocked by the menu.
+static const int FRAMES = 3, SRV_SLOTS = 64;
+struct Dx12 {
+    ID3D12Device* dev; ID3D12CommandQueue* queue;
+    ID3D12DescriptorHeap* rtv_heap; ID3D12DescriptorHeap* srv_heap;
+    ID3D12CommandAllocator* alloc[FRAMES]; UINT64 done_at[FRAMES];
+    ID3D12GraphicsCommandList* list; ID3D12Fence* fence; HANDLE event; UINT64 fence_value; int next;
+    DXGI_FORMAT format; UINT srv_step; bool srv_used[SRV_SLOTS];
+};
+static Dx12 g12;
+static bool wait12(UINT64 v, DWORD ms) {                         // the menu's work up to v is done on the GPU
+    if (!v || g12.fence->GetCompletedValue() >= v) return true;
+    if (FAILED(g12.fence->SetEventOnCompletion(v, g12.event))) return false;
+    return WaitForSingleObject(g12.event, ms) == WAIT_OBJECT_0;
+}
+static void srv_alloc(ImGui_ImplDX12_InitInfo*, D3D12_CPU_DESCRIPTOR_HANDLE* cpu, D3D12_GPU_DESCRIPTOR_HANDLE* gpu) {
+    int i = 0;
+    while (i < SRV_SLOTS && g12.srv_used[i]) ++i;
+    if (i == SRV_SLOTS) i = SRV_SLOTS - 1;                         // never reached: the menu has one texture (its font)
+    g12.srv_used[i] = true;
+    cpu->ptr = g12.srv_heap->GetCPUDescriptorHandleForHeapStart().ptr + (SIZE_T)i * g12.srv_step;
+    gpu->ptr = g12.srv_heap->GetGPUDescriptorHandleForHeapStart().ptr + (UINT64)i * g12.srv_step;
+}
+static void srv_free(ImGui_ImplDX12_InitInfo*, D3D12_CPU_DESCRIPTOR_HANDLE cpu, D3D12_GPU_DESCRIPTOR_HANDLE) {
+    SIZE_T i = (cpu.ptr - g12.srv_heap->GetCPUDescriptorHandleForHeapStart().ptr) / g12.srv_step;
+    if (i < (SIZE_T)SRV_SLOTS) g12.srv_used[i] = false;
+}
+static void release12() {
+    if (g12.fence) wait12(g12.fence_value, 5000);              // nothing of ours may still run on the GPU
+    for (int i = 0; i < FRAMES; ++i) if (g12.alloc[i]) g12.alloc[i]->Release();
+    if (g12.list) g12.list->Release();
+    if (g12.fence) g12.fence->Release();
+    if (g12.event) CloseHandle(g12.event);
+    if (g12.rtv_heap) g12.rtv_heap->Release();
+    if (g12.srv_heap) g12.srv_heap->Release();
+    if (g12.queue) g12.queue->Release();
+    if (g12.dev) g12.dev->Release();
+    memset(&g12, 0, sizeof(g12));
+}
+static bool make12(ID3D12CommandQueue* queue, DXGI_FORMAT fmt) {
+    memset(&g12, 0, sizeof(g12));
+    D3D12_COMMAND_QUEUE_DESC qd = queue->GetDesc();
+    if (qd.Type != D3D12_COMMAND_LIST_TYPE_DIRECT) return false;    // drawing needs a direct queue (a present queue is one)
+    if (FAILED(queue->GetDevice(__uuidof(ID3D12Device), (void**)&g12.dev)) || !g12.dev) return false;
+    g12.queue = queue; queue->AddRef();
+    g12.format = fmt;
+    D3D12_DESCRIPTOR_HEAP_DESC hd = {};
+    hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV; hd.NumDescriptors = 1;
+    if (FAILED(g12.dev->CreateDescriptorHeap(&hd, __uuidof(ID3D12DescriptorHeap), (void**)&g12.rtv_heap))) return false;
+    hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV; hd.NumDescriptors = SRV_SLOTS; hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+    if (FAILED(g12.dev->CreateDescriptorHeap(&hd, __uuidof(ID3D12DescriptorHeap), (void**)&g12.srv_heap))) return false;
+    g12.srv_step = g12.dev->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    for (int i = 0; i < FRAMES; ++i)
+        if (FAILED(g12.dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, __uuidof(ID3D12CommandAllocator), (void**)&g12.alloc[i]))) return false;
+    if (FAILED(g12.dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, g12.alloc[0], nullptr, __uuidof(ID3D12GraphicsCommandList), (void**)&g12.list))) return false;
+    g12.list->Close();
+    if (FAILED(g12.dev->CreateFence(0, D3D12_FENCE_FLAG_NONE, __uuidof(ID3D12Fence), (void**)&g12.fence))) return false;
+    g12.event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    return g12.event != nullptr;
+}
+
+bool init12(HWND window, ID3D12CommandQueue* queue, DXGI_FORMAT view_format) {
+    if (g_ctx) return true;
+    g_headless = false;
+    if (!queue || !make_context()) return false;
+    g_win32 = ImGui_ImplWin32_Init(window);
+    if (g_win32 && make12(queue, view_format)) {
+        ImGui_ImplDX12_InitInfo ii;
+        ii.Device = g12.dev; ii.CommandQueue = g12.queue; ii.NumFramesInFlight = FRAMES;
+        ii.RTVFormat = view_format; ii.DSVFormat = DXGI_FORMAT_UNKNOWN;
+        ii.SrvDescriptorHeap = g12.srv_heap; ii.SrvDescriptorAllocFn = srv_alloc; ii.SrvDescriptorFreeFn = srv_free;
+        g_dx12 = ImGui_ImplDX12_Init(&ii);
+    }
+    if (!g_dx12) { shutdown(); return false; }
+    return true;
+}
+bool is12() { return g_ctx && g_dx12; }
+
+bool render12(ID3D12Resource* bb) {
+    ImDrawData* dd = g_ctx && g_dx12 ? ImGui::GetDrawData() : nullptr;
+    if (!dd || !dd->Valid || dd->CmdListsCount == 0 || !bb) return false;
+    const int f = g12.next;
+    if (!wait12(g12.done_at[f], 1000)) return false;               // the GPU is that far behind: skip the menu this frame
+    if (FAILED(g12.alloc[f]->Reset()) || FAILED(g12.list->Reset(g12.alloc[f], nullptr))) return false;
+    D3D12_RENDER_TARGET_VIEW_DESC rd = {};
+    rd.Format = g12.format; rd.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
+    D3D12_CPU_DESCRIPTOR_HANDLE rtv = g12.rtv_heap->GetCPUDescriptorHandleForHeapStart();
+    g12.dev->CreateRenderTargetView(bb, &rd, rtv);                // read when recorded: one view serves every frame
+    D3D12_RESOURCE_BARRIER b = {};
+    b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    b.Transition.pResource = bb; b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    b.Transition.StateBefore = D3D12_RESOURCE_STATE_PRESENT; b.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
+    g12.list->ResourceBarrier(1, &b);
+    g12.list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+    g12.list->SetDescriptorHeaps(1, &g12.srv_heap);
+    ImGui_ImplDX12_RenderDrawData(dd, g12.list);                    // a new font texture is uploaded (and waited for) here
+    b.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET; b.Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;
+    g12.list->ResourceBarrier(1, &b);
+    if (FAILED(g12.list->Close())) return false;
+    ID3D12CommandList* l = g12.list;
+    g12.queue->ExecuteCommandLists(1, &l);
+    g12.queue->Signal(g12.fence, ++g12.fence_value);
+    g12.done_at[f] = g12.fence_value;
+    g12.next = (f + 1) % FRAMES;
+    return true;
+}
+
 void shutdown() {
     if (!g_ctx) return;
     if (g_dx11) ImGui_ImplDX11_Shutdown();
+    if (g_dx12) { if (g12.fence) wait12(g12.fence_value, 5000); ImGui_ImplDX12_Shutdown(); }
+    if (g12.dev) release12();
     if (g_win32) ImGui_ImplWin32_Shutdown();
     ImGui::DestroyContext(g_ctx);
-    g_ctx = nullptr; g_dx11 = g_win32 = false;
+    g_ctx = nullptr; g_dx11 = g_dx12 = g_win32 = false;
 }
 
 void configure(float text_px, ColorMode mode, float nits) {
@@ -226,8 +360,10 @@ void configure(float text_px, ColorMode mode, float nits) {
     if (text_px > 64.0f) text_px = 64.0f;
     if (fabsf(text_px - g_px) > 0.01f) { g_px = text_px; apply_style(g_px); }
     if (mode != g_mode || (mode != CM_SDR && fabsf(nits - g_nits) > 0.5f)) {
+        if (g_dx12 && !wait12(g12.fence_value, 1000)) return;   // DX12: only once the GPU is done with the old ones (else next frame)
         g_mode = mode; g_nits = nits;
         if (g_dx11) ImGui_ImplDX11_InvalidateDeviceObjects();     // the shaders are rebuilt on the next frame
+        if (g_dx12) ImGui_ImplDX12_InvalidateDeviceObjects();
     }
 }
 
@@ -262,7 +398,7 @@ static bool window(int cw, int ch, const Content& c) {
 
 bool frame(int cw, int ch, int bw, int bh, const Content& c) {
     if (!g_ctx || g_headless || cw < 64 || ch < 64) return false;
-    ImGui_ImplDX11_NewFrame();
+    if (g_dx12) ImGui_ImplDX12_NewFrame(); else ImGui_ImplDX11_NewFrame();
     ImGui_ImplWin32_NewFrame();
     ImGuiIO& io = ImGui::GetIO();
     io.DisplaySize = ImVec2((float)cw, (float)ch);

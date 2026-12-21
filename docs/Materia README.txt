@@ -113,8 +113,8 @@ Pages too tall for the window scroll (mouse wheel, Page Up/Down).
 In game     Home opens ReShade; the Materia tab changes render scale, frame cap, FOV and more while you play.
             Changes are saved for Materia. "After restart" ones apply at the next start. Needs ReShade (Luma, or
             RenoDX in DX12: install RenoDX first).
-Own menu    Fixes, "Materia menu in game (experimental)", off by default, DX11 mode only. Opens the same pages with a
-            key (End; change it under "Menu key") without ReShade. Mouse and keyboard go to the menu while it is open;
+Own menu    Fixes, "Materia menu in game (experimental)", off by default, DX11 and DX12. Opens the same pages
+            with a key (End; change it under "Menu key") without ReShade. Mouse and keyboard go to the menu while it is open;
             the gamepad still plays the game. It closes when ReShade's overlay opens. If Luma's own menu (Insert) is open,
             the key waits. Turn it off if the game crashes or the key clashes.
 Frame rate  The engine maxes out at 120. With G-Sync/FreeSync: 120 for 144 Hz+, 116 for 120 Hz, V-Sync on.

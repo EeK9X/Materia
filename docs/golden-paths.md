@@ -15,7 +15,7 @@ What "works" means for Materia, one test per line. Started with 4.17.0; older be
 - With Luma 3.x, Streamline and DLSS-NR installed earlier come out on Apply, even when their folders are empty; their rows say so first (T45)
 - Luma 3.1's own build shows on its row, never "Newer" (T43, needs local fixtures from the Nexus zip)
 - Your ReShade keys and screenshot settings follow you from one graphics mode to the next (T5)
-- Materia's menu on while Luma runs DX12: Apply says End won't open it and what to do (T38)
 - Luma 3.x in the game: bloom, vignette and DLSS model only in Luma's menu, not Materia's in-game tab (loader test)
 - Old downloads in Mods\_replaced: a "Delete old downloads" button (Recycle Bin) appears, the summary makes room (UI)
 - DLSS 5 set up on an NVIDIA driver older than 616.64, or with Streamline older than 2.14: Apply says what to update (T7b)
+- Materia's own in-game menu works in DX12 too: drawn on the game's queue in SDR, scRGB and HDR10, Present and Present1, survives a resize and an HDR format change (overlay tests "menu DX12"); the option reaches the loader in DX12 (T44)

@@ -916,10 +916,6 @@ check "T38 OptiScaler stays out (both are dxgi.dll) and says so" '[ "$(cat "$GX/
 mx --mod-remove OptiScaler --stack DX11; mx --mod-remove ReShade --stack DX11
 mx --apply --stack DX11 --set LumaDx12=1
 check "T38 DX12 renderer: the loader starts DX12 and the Luma settings apply there" '[ $RC -eq 0 ] && [ "$(gmode)" = DX12 ] && grep -q "r.DynamicRes.MinScreenPercentage 67" $GX/ff7_cvars_dx12.txt && grep -q "Luma runs on DX12" $T/cli.log'
-mx --apply --stack DX11 --set LumaDx12=1 --set OwnMenu=1
-check "T38 the own menu on while Luma runs DX12: Apply says End won't open it and what to do" 'grep -q "in-game menu doesn.t work on DX12 yet" $T/cli.log'
-mx --apply --stack DX11 --set LumaDx12=1 --set OwnMenu=0
-check "T38 own menu off: no such note" '! grep -q "in-game menu doesn.t work on DX12" $T/cli.log'
 mx --apply --stack DX11 --set LumaDx12=0
 check "T38 DX12 renderer off: back to DX11 and the DX12 file is the plain one" '[ "$(gmode)" = DX11 ] && ! grep -q "r.DynamicRes.MinScreenPercentage 67" $GX/ff7_cvars_dx12.txt'
 mx --mod-remove Luma --stack DX11
@@ -1013,13 +1009,13 @@ if [ -f "$B/fixtures/luma31-dxgi.dll" -a -f "$B/fixtures/luma31-dxcompiler.dll" 
     check "T43 Luma 3.1 itself: its build, never \"Newer\" (DXC's \"Microsoft\" is not Luma's build)" 'grep -q "^Luma: Verified (3.1, Nexus 2026-12-13)" $T/cli.log'
 else echo "NOT RUN T43 Luma 3.1 needs fixtures/luma31-dxgi.dll and luma31-dxcompiler.dll (from the Nexus 1974 3.1 zip, not shipped)"; fi
 
-echo "== T44 Materia's own in-game menu: off by default, DX11 only, its key reaches the loader"
+echo "== T44 Materia's own in-game menu: off by default, DX11 and DX12, its key reaches the loader"
 run --apply --preset recommended --stack DX11
 check "T44 off by default, key End" '[ $RC -eq 0 -a "$(iniget Features OwnMenu)" = 0 -a "$(iniget Features OwnMenuKey)" = End -a "$(iniget Configurator OwnMenu)" = Off ]'
 run --apply --stack DX11 --set OwnMenu=1 --set OwnMenuKey=2
 check "T44 On with Page Down" '[ $RC -eq 0 -a "$(iniget Features OwnMenu)" = 1 -a "$(iniget Features OwnMenuKey)" = PageDown -a "$(iniget Configurator OwnMenu)" = "On (experimental)" ]'
 run --apply --stack DX12 --set OwnMenu=1 --set OwnMenuKey=2
-check "T44 not in DX12: the loader gets the default" '[ $RC -eq 0 -a "$(iniget Features OwnMenu)" = 0 -a "$(iniget Features OwnMenuKey)" = End ]'
+check "T44 DX12 too: the loader gets the menu and its key" '[ $RC -eq 0 -a "$(iniget Features OwnMenu)" = 1 -a "$(iniget Features OwnMenuKey)" = PageDown ]'
 run --apply --preset recommended --stack DX11
 
 echo "== T45 Streamline and DLSS-NR installed before Luma 3.x, their folders emptied since: Luma 3.x takes them out"

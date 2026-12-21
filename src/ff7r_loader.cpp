@@ -789,7 +789,7 @@ struct Config {
     int CacheCCDAffinity;         // 0 off, 1 auto
     int InGameWindow;             // Materia window in the ReShade overlay
     int SafeMode;                 // unlisted game build: no game features at the start after a failed start
-    int OwnMenu;                  // Materia's own in-game menu (experimental, DX11 only)
+    int OwnMenu;                  // Materia's own in-game menu (experimental, DX11 and DX12)
     int OwnMenuKey;               // its key (virtual-key code)
 };
 static Config g_cfg = { 1, 1, 1, 1, 1, 0, 1, 1,  3, 20,  0, 1,  1, 1,  0, VK_END };
@@ -2168,8 +2168,7 @@ BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved) {
         HANDLE k = CreateThread(nullptr, 0, fov_keys, nullptr, 0, nullptr);
         if (k) CloseHandle(k);
     }
-    const bool own = g_cfg.OwnMenu && g_stack == STACK_DX11;
-    if (g_cfg.OwnMenu && !own) logln("menu: OwnMenu=1 but the graphics mode is not DX11; no menu of its own");
+    const bool own = g_cfg.OwnMenu != 0;
     if (safe) {}
     else if (g_cfg.InGameWindow || own) {
         HANDLE w = CreateThread(nullptr, 0, win_thread, nullptr, 0, nullptr);
@@ -2668,6 +2667,28 @@ static LRESULT CALLBACK test_wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
     else if (m == WM_USER + 1) InterlockedIncrement(&g_test_other);
     return DefWindowProcW(h, m, w, l);
 }
+// The menu's pixels: the window's background in each output (sRGB, linear FP16 at 203 nits, PQ 10 bit; palette 30,33,39,
+// window alpha 0.97 over black), and text and controls on it.
+static void ovl_check_shot(const Shot& sh, mgui::ColorMode m, const char* api) {
+    float v[3]; shot_rgb(sh, 338, 360, v);                     // left padding of the centered window
+    float lin[3]; const float pal[3] = { 30 / 255.0f, 33 / 255.0f, 39 / 255.0f };
+    for (int k = 0; k < 3; ++k) lin[k] = mgui::srgb_to_linear(pal[k]);
+    float want[3];
+    if (m == mgui::CM_SDR) for (int k = 0; k < 3; ++k) want[k] = pal[k] * 0.97f;
+    else if (m == mgui::CM_SCRGB) for (int k = 0; k < 3; ++k) want[k] = lin[k] * (203.0f / 80.0f) * 0.97f;
+    else {
+        const float b[3] = { 0.627404f * lin[0] + 0.329283f * lin[1] + 0.043313f * lin[2], 0.069097f * lin[0] + 0.919540f * lin[1] + 0.011362f * lin[2],
+                             0.016391f * lin[0] + 0.088013f * lin[1] + 0.895595f * lin[2] };
+        for (int k = 0; k < 3; ++k) want[k] = mgui::pq_encode(b[k] * 203.0f) * 0.97f;
+    }
+    bool close_ok = true;
+    for (int k = 0; k < 3; ++k) close_ok = close_ok && fabsf(v[k] - want[k]) <= 0.012f + 0.03f * want[k];
+    CHECK(close_ok, "menu %s: window color in format %d is %.4f %.4f %.4f (want %.4f %.4f %.4f)", api, (int)sh.f, (double)v[0], (double)v[1], (double)v[2], (double)want[0], (double)want[1], (double)want[2]);
+    // the accent (checkbox and slider colors) shows somewhere: the frame is not just a flat panel
+    int lit = 0;
+    for (UINT y = 100; y < 620; y += 4) for (UINT x = 330; x < 950; x += 4) { float c[3]; shot_rgb(sh, x, y, c); if (fabsf(c[0] - v[0]) + fabsf(c[1] - v[1]) + fabsf(c[2] - v[2]) > 0.08f) ++lit; }
+    CHECK(lit > 300, "menu %s: text and controls are on the window (%d sample points differ from the background)", api, lit);
+}
 static void ovl_graphics_tests() {
     HMODULE d3d = LoadLibraryA("d3d11.dll");
     typedef HRESULT (WINAPI *CreateDevFn)(IDXGIAdapter*, D3D_DRIVER_TYPE, HMODULE, UINT, const D3D_FEATURE_LEVEL*, UINT, UINT, ID3D11Device**, D3D_FEATURE_LEVEL*, ID3D11DeviceContext**);
@@ -2709,24 +2730,7 @@ static void ovl_graphics_tests() {
         bool read = shot_read(dev, ctx, tex, sh);
         CHECK(open && read, "menu: frame drawn and read back (format %d)", (int)md.f);
         if (read) {
-            float v[3]; shot_rgb(sh, 338, 360, v);                 // left padding of the centered window
-            float lin[3]; const float pal[3] = { 30 / 255.0f, 33 / 255.0f, 39 / 255.0f };
-            for (int k = 0; k < 3; ++k) lin[k] = mgui::srgb_to_linear(pal[k]);
-            float want[3];
-            if (md.m == mgui::CM_SDR) for (int k = 0; k < 3; ++k) want[k] = pal[k] * 0.97f;
-            else if (md.m == mgui::CM_SCRGB) for (int k = 0; k < 3; ++k) want[k] = lin[k] * (203.0f / 80.0f) * 0.97f;
-            else {
-                const float b[3] = { 0.627404f * lin[0] + 0.329283f * lin[1] + 0.043313f * lin[2], 0.069097f * lin[0] + 0.919540f * lin[1] + 0.011362f * lin[2],
-                                     0.016391f * lin[0] + 0.088013f * lin[1] + 0.895595f * lin[2] };
-                for (int k = 0; k < 3; ++k) want[k] = mgui::pq_encode(b[k] * 203.0f) * 0.97f;
-            }
-            bool close_ok = true;
-            for (int k = 0; k < 3; ++k) close_ok = close_ok && fabsf(v[k] - want[k]) <= 0.012f + 0.03f * want[k];
-            CHECK(close_ok, "menu: window color in format %d is %.4f %.4f %.4f (want %.4f %.4f %.4f)", (int)md.f, (double)v[0], (double)v[1], (double)v[2], (double)want[0], (double)want[1], (double)want[2]);
-            // the accent (checkbox and slider colors) shows somewhere: the frame is not just a flat panel
-            int lit = 0; float first[3]; shot_rgb(sh, 338, 360, first);
-            for (UINT y = 100; y < 620; y += 4) for (UINT x = 330; x < 950; x += 4) { float c[3]; shot_rgb(sh, x, y, c); if (fabsf(c[0] - first[0]) + fabsf(c[1] - first[1]) + fabsf(c[2] - first[2]) > 0.08f) ++lit; }
-            CHECK(lit > 300, "menu: text and controls are on the window (%d sample points differ from the background)", lit);
+            ovl_check_shot(sh, md.m, "DX11");
             if (md.shot) shot_save(sh, md.shot);
         }
         rtv->Release(); tex->Release();
@@ -2780,6 +2784,136 @@ static void ovl_graphics_tests() {
     ctx->Release(); dev->Release();
 }
 
+// ---- DX12: the menu on a Direct3D 12 device (vkd3d under Wine), then the swap chain path ----
+struct T12 { ID3D12Device* dev; ID3D12CommandQueue* q; ID3D12CommandAllocator* al; ID3D12GraphicsCommandList* cl; ID3D12Fence* f; HANDLE ev; UINT64 v; };
+static void t12_wait(T12& t) { t.q->Signal(t.f, ++t.v); if (t.f->GetCompletedValue() < t.v) { t.f->SetEventOnCompletion(t.v, t.ev); WaitForSingleObject(t.ev, 10000); } }
+static bool shot_read12(T12& t, ID3D12Resource* tex, Shot& out) {          // tex in the COMMON (PRESENT) state
+    D3D12_RESOURCE_DESC d = tex->GetDesc();
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp; UINT64 total = 0;
+    t.dev->GetCopyableFootprints(&d, 0, 1, 0, &fp, nullptr, nullptr, &total);
+    D3D12_HEAP_PROPERTIES hp = {}; hp.Type = D3D12_HEAP_TYPE_READBACK;
+    D3D12_RESOURCE_DESC bd = {}; bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; bd.Width = total; bd.Height = 1; bd.DepthOrArraySize = 1; bd.MipLevels = 1;
+    bd.SampleDesc.Count = 1; bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    ID3D12Resource* rb = nullptr;
+    if (FAILED(t.dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, __uuidof(ID3D12Resource), (void**)&rb))) return false;
+    t.al->Reset(); t.cl->Reset(t.al, nullptr);
+    D3D12_RESOURCE_BARRIER b = {}; b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION; b.Transition.pResource = tex;
+    b.Transition.Subresource = 0; b.Transition.StateBefore = D3D12_RESOURCE_STATE_COMMON; b.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    t.cl->ResourceBarrier(1, &b);
+    D3D12_TEXTURE_COPY_LOCATION dst = {}, src = {};
+    dst.pResource = rb; dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT; dst.PlacedFootprint = fp;
+    src.pResource = tex; src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; src.SubresourceIndex = 0;
+    t.cl->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+    b.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE; b.Transition.StateAfter = D3D12_RESOURCE_STATE_COMMON;
+    t.cl->ResourceBarrier(1, &b);
+    t.cl->Close();
+    ID3D12CommandList* l = t.cl; t.q->ExecuteCommandLists(1, &l);
+    t12_wait(t);
+    void* mp = nullptr; D3D12_RANGE r = { 0, (SIZE_T)total };
+    bool ok = SUCCEEDED(rb->Map(0, &r, &mp)) && mp;
+    if (ok) {
+        UINT bpp = d.Format == DXGI_FORMAT_R16G16B16A16_FLOAT ? 8 : 4;
+        out.w = (UINT)d.Width; out.h = d.Height; out.f = d.Format; out.px.assign((size_t)out.w * out.h * bpp, 0);
+        for (UINT y = 0; y < out.h; ++y) memcpy(&out.px[(size_t)y * out.w * bpp], (BYTE*)mp + fp.Offset + (size_t)y * fp.Footprint.RowPitch, (size_t)out.w * bpp);
+        D3D12_RANGE none = { 0, 0 }; rb->Unmap(0, &none);
+    }
+    rb->Release();
+    return ok;
+}
+static void ovl_dx12_tests() {
+    HMODULE d3d = LoadLibraryA("d3d12.dll");
+    PFN_D3D12_CREATE_DEVICE cd = d3d ? (PFN_D3D12_CREATE_DEVICE)(void*)GetProcAddress(d3d, "D3D12CreateDevice") : nullptr;
+    T12 t = {};
+    if (!cd || FAILED(cd(nullptr, D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device), (void**)&t.dev)) || !t.dev) {
+        logln("NOT RUN: DX12 menu tests (no Direct3D 12 device here; Wine needs a Vulkan driver)"); return;
+    }
+    D3D12_COMMAND_QUEUE_DESC qd = {}; qd.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+    bool base = SUCCEEDED(t.dev->CreateCommandQueue(&qd, __uuidof(ID3D12CommandQueue), (void**)&t.q)) &&
+                SUCCEEDED(t.dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, __uuidof(ID3D12CommandAllocator), (void**)&t.al)) &&
+                SUCCEEDED(t.dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, t.al, nullptr, __uuidof(ID3D12GraphicsCommandList), (void**)&t.cl)) &&
+                SUCCEEDED(t.dev->CreateFence(0, D3D12_FENCE_FLAG_NONE, __uuidof(ID3D12Fence), (void**)&t.f));
+    CHECK(base, "menu DX12: device, queue and command list");
+    if (!base) return;
+    t.cl->Close();
+    t.ev = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    HWND wnd = CreateWindowW(L"MateriaMenuTest", L"t12", WS_POPUP | WS_VISIBLE, 0, 0, 1280, 720, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    const imgui_function_table*& inst = imgui_function_table_instance();
+    const imgui_function_table* saved = inst;
+    inst = (const imgui_function_table*)mgui::function_table();
+    // 1. Drawing: a back buffer stand-in in each output format, drawn and read back.
+    const struct { DXGI_FORMAT f; mgui::ColorMode m; } modes[] = {
+        { DXGI_FORMAT_R8G8B8A8_UNORM, mgui::CM_SDR }, { DXGI_FORMAT_R16G16B16A16_FLOAT, mgui::CM_SCRGB }, { DXGI_FORMAT_R10G10B10A2_UNORM, mgui::CM_HDR10 } };
+    for (const auto& md : modes) {
+        D3D12_HEAP_PROPERTIES hp = {}; hp.Type = D3D12_HEAP_TYPE_DEFAULT;
+        D3D12_RESOURCE_DESC rd = {}; rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D; rd.Width = 1280; rd.Height = 720; rd.DepthOrArraySize = 1; rd.MipLevels = 1;
+        rd.Format = md.f; rd.SampleDesc.Count = 1; rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+        D3D12_CLEAR_VALUE cv = {}; cv.Format = md.f; cv.Color[3] = 1;
+        ID3D12Resource* tex = nullptr;
+        bool made = SUCCEEDED(t.dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COMMON, &cv, __uuidof(ID3D12Resource), (void**)&tex)) && tex;
+        CHECK(made, "menu DX12: render target (format %d)", (int)md.f);
+        if (!made) continue;
+        bool up = mgui::init12(wnd, t.q, md.f);                    // one pipeline per target format, as in the game
+        CHECK(up && mgui::is12(), "menu DX12: Dear ImGui starts on the game's queue (format %d)", (int)md.f);
+        if (!up) { tex->Release(); continue; }
+        mgui::configure(14.0f, md.m, 203.0f);
+        bool open = true, drawn = true;
+        for (int f = 0; f < 4; ++f) { open = mgui::frame(1280, 720, 1280, 720, OVL_CONTENT) && open; drawn = mgui::render12(tex) && drawn; }   // more frames than FRAMES: contexts are reused
+        Shot sh;
+        bool read = drawn && shot_read12(t, tex, sh);
+        CHECK(open && read, "menu DX12: frames drawn and read back (format %d)", (int)md.f);
+        if (read) ovl_check_shot(sh, md.m, "DX12");
+        mgui::shutdown();
+        CHECK(!mgui::ready() && t.dev->GetDeviceRemovedReason() == S_OK, "menu DX12: stops cleanly, the device is fine (format %d)", (int)md.f);
+        tex->Release();
+    }
+    // 2. The real path: a DX12 swap chain made through the hooked factory (ovl_thread ran in the DX11 tests).
+    HMODULE dx = GetModuleHandleW(L"dxgi.dll");
+    typedef HRESULT (WINAPI *CreateFactoryFn)(REFIID, void**);
+    CreateFactoryFn cf = dx ? (CreateFactoryFn)(void*)GetProcAddress(dx, "CreateDXGIFactory1") : nullptr;
+    IDXGIFactory2* fac = nullptr;
+    IDXGISwapChain1* sc1 = nullptr;
+    DXGI_SWAP_CHAIN_DESC1 sd = {}; sd.Width = 1280; sd.Height = 720; sd.Format = DXGI_FORMAT_R16G16B16A16_FLOAT; sd.SampleDesc.Count = 1;
+    sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT; sd.BufferCount = 2; sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+    bool made = cf && SUCCEEDED(cf(__uuidof(IDXGIFactory2), (void**)&fac)) && fac && SUCCEEDED(fac->CreateSwapChainForHwnd(t.q, wnd, &sd, nullptr, nullptr, &sc1)) && sc1;
+    CHECK(made, "menu DX12: swap chain created");
+    if (made) {
+        ID3D12CommandQueue* kept = nullptr; UINT n = sizeof(kept);
+        CHECK(SUCCEEDED(sc1->GetPrivateData(OVL_QUEUE_ID, &n, &kept)) && kept == t.q, "menu DX12: the creation hook kept the swap chain's queue");
+        if (kept) kept->Release();
+        int kinds = 0; for (int i = 0; i < OVL_KINDS; ++i) kinds += g_ovl_present_at[i] != nullptr;
+        bool hooked = false; for (int i = 0; i < OVL_KINDS; ++i) hooked = hooked || g_ovl_present_at[i] == (*(void***)sc1)[8];
+        CHECK(hooked, "menu DX12: its Present is hooked (%d kind(s) of swap chain hooked)", kinds);
+        OvlInput none = { false, false, false, false }, key = { true, false, false, false };
+        LONG f0 = g_ovl_frames;
+        g_ovl_script = &none;
+        HRESULT h1 = sc1->Present(0, 0);
+        CHECK(SUCCEEDED(h1) && !g_ovl.open && g_ovl_frames == f0 && !mgui::ready(), "menu DX12: a Present without the key draws nothing and loads nothing");
+        g_ovl_script = &key; h1 = sc1->Present(0, 0);
+        g_ovl_script = &none; HRESULT h2 = sc1->Present(0, 0);
+        DXGI_PRESENT_PARAMETERS pp = {}; HRESULT h3 = sc1->Present1(0, 0, &pp);
+        CHECK(SUCCEEDED(h1) && SUCCEEDED(h2) && SUCCEEDED(h3) && g_ovl.open && mgui::is12() && g_ovl_frames == f0 + 3,
+              "menu DX12: the key opens it, Present and Present1 draw it (%ld frames)", (long)(g_ovl_frames - f0));
+        CHECK(g_ovl_fmt == DXGI_FORMAT_R16G16B16A16_FLOAT, "menu DX12: built for the FP16 (scRGB) back buffer");
+        // The game resizes or switches HDR: no back buffer may be held by the menu, and its pipeline follows the new format.
+        t12_wait(t);
+        HRESULT rs = sc1->ResizeBuffers(0, 1920, 1080, DXGI_FORMAT_R10G10B10A2_UNORM, 0);
+        CHECK(SUCCEEDED(rs), "menu DX12: the game can resize its buffers while the menu is open (0x%08lX)", (unsigned long)rs);
+        sc1->Present(0, 0);
+        CHECK(g_ovl_fmt == DXGI_FORMAT_R10G10B10A2_UNORM && g_ovl_frames == f0 + 4, "menu DX12: after a format change it builds again and draws");
+        g_ovl_script = &key; sc1->Present(0, 0);
+        g_ovl_script = nullptr;
+        CHECK(!g_ovl.open && g_ovl_frames == f0 + 4, "menu DX12: the key closes it");
+        t12_wait(t);
+        CHECK(t.dev->GetDeviceRemovedReason() == S_OK, "menu DX12: the device is fine after all of it");
+        sc1->Release();
+    }
+    if (fac) fac->Release();
+    inst = saved;
+    mgui::shutdown();
+    DestroyWindow(wnd);
+    t.cl->Release(); t.al->Release(); t.f->Release(); t.q->Release(); t.dev->Release(); CloseHandle(t.ev);
+}
+
 int wmain(int argc, wchar_t** argv) {
     // ff7r_test.exe [game exe]: without the game, the stand-in image and the pure logic only
     const bool real = argc >= 2 && wcscmp(argv[1], L"--overlay") != 0;
@@ -2795,6 +2929,7 @@ int wmain(int argc, wchar_t** argv) {
         g_prof = &PROFILES[0];
         MH_Initialize();
         ovl_graphics_tests();
+        ovl_dx12_tests();
         logln("OVERLAY TEST RESULT: %d failure(s)", g_fail);
         printf("%d failure(s)\n", g_fail);
         return g_fail ? 1 : 0;

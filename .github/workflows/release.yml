@@ -22,10 +22,10 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - name: Install MinGW-w64, Wine, Xvfb, ImageMagick
+      - name: Install MinGW-w64, Wine, Xvfb, ImageMagick, Vulkan on the CPU (DX12 menu tests)
         run: |
           sudo apt-get update -q
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends mingw-w64 wine64 xvfb imagemagick
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends mingw-w64 wine64 xvfb imagemagick libvulkan1 mesa-vulkan-drivers
       - name: Version and tag
         run: |
           V=$(grep -o 'define APP_VERSION L"[0-9.]*"' src/configurator/ff7r_configurator.cpp | grep -o '[0-9][0-9.]*')

@@ -15,7 +15,7 @@
 # it as an image (no game code runs) and checks every signature, fallback and patch. tests/configurator_tests.sh drives
 # Materia.exe (--apply, --mod-install, --restore-vanilla, --uninstall...) through scenario checks in a fake game folder.
 # tests/golden_tests.sh checks the golden paths against exact results in tests/golden/.
-# tests/overlay_tests.sh draws Materia's own in-game menu on a Direct3D 11 device (Wine on Xvfb) and runs its swap chain path.
+# tests/overlay_tests.sh draws Materia's own in-game menu on Direct3D 11 and 12 devices (Wine on Xvfb) and runs its swap chain paths.
 # tests/ui_tests.sh drives the real window from tests/ui/materia_ui_test.exe on Xvfb at 100% and 300% (needs Xvfb and
 # ImageMagick; UI_SHOTS=<dir> keeps screenshots).
 set -euo pipefail
@@ -33,10 +33,12 @@ $CC -O2 -c "$SRC/minhook/hde/hde64.c" -o "$OUT/obj/hde64.o"
 MH=("$OUT/obj/buffer.o" "$OUT/obj/hook.o" "$OUT/obj/trampoline.o" "$OUT/obj/hde64.o")
 
 # Materia's own in-game menu (experimental): Dear ImGui 1.92.5 (MIT, third_party/imgui, unmodified) under the namespace
-# MGui (-DImGui=MGui) so it never meets ReShade's ImGui wrappers in the loader; its DX11 backend gets D3DCompile from
-# materia_gui.cpp (loaded on first use, never at start) and no gamepad or shell code.
+# MGui (-DImGui=MGui) so it never meets ReShade's ImGui wrappers in the loader; its DX11 and DX12 backends get D3DCompile
+# (loaded on first use, never at start) and the DX12 one CreateDXGIFactory1 (the system's dxgi.dll) from materia_gui.cpp,
+# and no gamepad or shell code. WIDL_EXPLICIT_AGGREGATE_RETURNS: MinGW's d3d12.h then calls methods that return a struct
+# (GetCPUDescriptorHandleForHeapStart, GetDesc) the way Windows' d3d12.dll returns it.
 TP="$SRC/../third_party/imgui"
-IMF=(-O2 -DNDEBUG -fno-exceptions -fno-rtti -w -DImGui=MGui -DIMGUI_IMPL_WIN32_DISABLE_GAMEPAD -DIMGUI_DISABLE_DEMO_WINDOWS
+IMF=(-O2 -DNDEBUG -fno-exceptions -fno-rtti -w -DWIDL_EXPLICIT_AGGREGATE_RETURNS -DImGui=MGui -DIMGUI_IMPL_WIN32_DISABLE_GAMEPAD -DIMGUI_DISABLE_DEMO_WINDOWS
      -DIMGUI_DISABLE_DEBUG_TOOLS -DIMGUI_DISABLE_DEFAULT_SHELL_FUNCTIONS -I"$SRC/reshade" -I"$TP" -I"$TP/backends")
 sed -n '/^struct imgui_function_table_19250/,/^};/p' "$SRC/reshade/reshade_overlay.hpp" | sed 's/imgui_function_table_19250/mgui_function_table/' > "$OUT/obj/mgui_table.h"
 rm -f "$OUT"/obj/ig_*.o "$OUT/obj/materia_gui.o"
@@ -44,16 +46,17 @@ PIDS=()
 for f in imgui imgui_draw imgui_tables imgui_widgets; do $CXX "${IMF[@]}" -c "$TP/$f.cpp" -o "$OUT/obj/ig_$f.o" & PIDS+=($!); done
 $CXX "${IMF[@]}" -c "$TP/backends/imgui_impl_win32.cpp" -o "$OUT/obj/ig_win32.o" & PIDS+=($!)
 $CXX "${IMF[@]}" -DD3DCompile=Materia_D3DCompile -c "$TP/backends/imgui_impl_dx11.cpp" -o "$OUT/obj/ig_dx11.o" & PIDS+=($!)
-$CXX -O2 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -fno-exceptions -fno-rtti -DImGui=MGui -I"$SRC/reshade" -I"$TP" -I"$TP/backends" -I"$OUT/obj" \
+$CXX "${IMF[@]}" -DD3DCompile=Materia_D3DCompile -DCreateDXGIFactory1=Materia_CreateDXGIFactory1 -c "$TP/backends/imgui_impl_dx12.cpp" -o "$OUT/obj/ig_dx12.o" & PIDS+=($!)
+$CXX -O2 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -fno-exceptions -fno-rtti -DWIDL_EXPLICIT_AGGREGATE_RETURNS -DImGui=MGui -I"$SRC/reshade" -I"$TP" -I"$TP/backends" -I"$OUT/obj" \
     -c "$SRC/materia_gui.cpp" -o "$OUT/obj/materia_gui.o" & PIDS+=($!)
 for p in "${PIDS[@]}"; do wait "$p"; done        # set -e does not see a failed background job: check each
 GUI=("$OUT"/obj/ig_*.o "$OUT/obj/materia_gui.o")
 
 # FF7R Loader: version.dll proxy that forwards the 17 real exports and loads the features into the game
-$CXX -O2 -Wall -Wextra -Wno-unused-parameter -shared -s -static -static-libgcc -static-libstdc++ -I"$OUT/obj" \
+$CXX -O2 -Wall -Wextra -Wno-unused-parameter -DWIDL_EXPLICIT_AGGREGATE_RETURNS -shared -s -static -static-libgcc -static-libstdc++ -I"$OUT/obj" \
     -o "$OUT/version.dll" "$SRC/ff7r_loader.cpp" "${MH[@]}" "${GUI[@]}" "$SRC/version.def" -luser32 -lgdi32 -ldxguid
 # Offline test harness: ff7r_test.exe [path to ff7remake_.exe]  ->  ff7r_loader_test.log next to it
-$CXX -O2 -Wall -Wextra -Wno-unused-parameter -DFF7R_TEST -municode -static -static-libgcc -static-libstdc++ -I"$OUT/obj" \
+$CXX -O2 -Wall -Wextra -Wno-unused-parameter -DWIDL_EXPLICIT_AGGREGATE_RETURNS -DFF7R_TEST -municode -static -static-libgcc -static-libstdc++ -I"$OUT/obj" \
     -o "$OUT/ff7r_test.exe" "$SRC/ff7r_loader.cpp" "${MH[@]}" "${GUI[@]}" -luser32 -lgdi32 -ldxguid
 
 # Materia (settings and mod manager)

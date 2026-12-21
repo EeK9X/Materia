@@ -3966,10 +3966,6 @@ static void mode_notes(wstr& notes) {
     { int o = opt_index(L"LumaDx12");
       if (g_stack == ST_DX11 && o >= 0 && g_sel[o] == 1)
           say(notes, luma_dx12() ? L"Luma runs on DX12 (experimental)." : L"Luma on DX12 needs Luma 3.x (Nexus 1974), so the game stays on DX11."); }
-    { int o = opt_index(L"OwnMenu");                                     // the own menu draws on DX11 only (for now)
-      if (g_stack == ST_DX11 && o >= 0 && g_sel[o] == 1 && luma_dx12())
-          say(notes, L"Materia's in-game menu doesn't work on DX12 yet, so End won't open it while Luma runs on DX12. "
-                     L"Set Luma renderer (Performance) to DX11, or use Materia's tab in ReShade (Home)."); }
     if (g_stack == ST_DX12 && !mod_installed(async, st) && !mod_installed(mod_index(L"AsyncPSO"), st) && !scs_recorder())
         say(notes, L"Async Shader Compile isn't installed, so DX12 may stutter. Add it on the Mods tab.");
     if (g_stack == ST_DX11 && mod_installed(d5, st) && !is_file(g_game + L"nvngx_dlssnr.dll"))
