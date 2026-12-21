@@ -98,6 +98,12 @@ check "T5 dxgi now Luma's" '[ "$(cat $G/dxgi.dll)" = LUMADXGI -a "$(owned dxgi.d
 printf 'lumaini' > $G/ReShade.ini
 run --apply --stack DX12
 check "T5 settings swap" '[ "$(cat $G/ReShade.ini)" = renoini ] && head -1 $G/materia/reshade/DX11/ReShade.ini | grep -q "^lumaini"'
+printf '[renodx-preset1]\r\nFXBloom=50\r\nToneMapType=3\r\n\r\n[renodx-preset2]\r\nFXVignette=50\r\n' > $G/ReShade.ini
+run --apply --stack DX12 --set Bloom=1 --set Vignette=1
+rx(){ tr -d '\r' < $G/ReShade.ini | grep -c "^$1\$"; }
+check "T5 Materia's Bloom and Vignette win over RenoDX's, in every preset" '[ $RC -eq 0 -a "$(rx FXBloom=0)" = 2 -a "$(rx FXVignette=0)" = 2 -a "$(rx ToneMapType=3)" = 1 ]'
+run --apply --stack DX12 --set Bloom=0 --set Vignette=0
+check "T5 Game default: RenoDX's own default again, its other settings kept" '[ $RC -eq 0 ] && ! grep -q "^FXBloom\|^FXVignette" $G/ReShade.ini && [ "$(rx ToneMapType=3)" = 1 ]'
 printf '[GENERAL]\r\nX=1\r\n[INPUT]\r\nKeyScreenshot=0,0,0,0\r\n[SCREENSHOT]\r\nSavePath=.\\shots\r\n' > $G/ReShade.ini
 run --apply --stack DX11
 check "T5 the player's ReShade keys follow to the other mode, its own settings stay" 'tr -d "\r" < $G/ReShade.ini | grep -qx "KeyScreenshot=0,0,0,0" && tr -d "\r" < $G/ReShade.ini | grep -qx "SavePath=.\\\\shots" && head -1 $G/ReShade.ini | grep -q "^lumaini" && ! grep -q "^X=1" $G/ReShade.ini'
@@ -891,11 +897,15 @@ check "T38 its own dxgi.dll and Luma\\Bin files in place" '[ $RC -eq 0 -a "$(cat
 check "T38 listed as Luma's, no ReShade profile" '[ "$(gowned dxgi.dll)" = Luma ] && ! tr -d "\r" < $GX/materia/installed.txt | grep -q "^R"'
 mx --apply --stack DX11
 check "T38 Apply writes no ReShade.ini for it, mode DX11" '[ $RC -eq 0 -a ! -e "$GX/ReShade.ini" -a "$(gmode)" = DX11 ]'
+printf '[Luma.SuperResolution]\r\nProvider = "Auto"\r\nDlssPreset = "L"\r\n\r\n[Game.PostProcessing]\r\nFXBloom = 50\r\nFXRCAS = 33\r\n' > "$GX/Luma.toml"   # as Luma writes it
 mx --apply --stack DX11 --set Bloom=1 --set Vignette=1 --set MotionBlur=2 --set DLSSPreset=3
-check "T38 Luma's own settings win: Bloom and Vignette are not written, others still are" '[ $RC -eq 0 ] && grep -q "r.MotionBlurQuality 0" $GX/ff7_cvars_dx11.txt && ! grep -q "r.BloomQuality" $GX/ff7_cvars_dx11.txt && ! grep -q "ShowFlag.Vignette" $GX/ff7_cvars_dx11.txt && [ ! -e "$GX/ReShade.ini" ]'
-check "T38 and it says so" 'grep -q "Luma 3.x handles bloom and vignette" $T/cli.log'
+lt(){ tr -d '\r' < "$GX/Luma.toml" | grep -c "^$1\$"; }
+check "T38 Materia's settings win over Luma 3.x: cvars written, Luma.toml set, its other keys kept" '[ $RC -eq 0 ] && grep -q "r.BloomQuality 0" $GX/ff7_cvars_dx11.txt && grep -q "ShowFlag.Vignette 0" $GX/ff7_cvars_dx11.txt && [ "$(lt "FXBloom = 0")" = 1 -a "$(lt "FXVignette = 0")" = 1 -a "$(lt "DlssPreset = \"M\"")" = 1 -a "$(lt "FXRCAS = 33")" = 1 -a "$(lt "Provider = \"Auto\"")" = 1 -a ! -e "$GX/ReShade.ini" ]'
+mx --apply --stack DX11 --set Bloom=0 --set Vignette=0 --set DLSSPreset=0
+check "T38 Game default and DLL default: Luma's own defaults again" '[ $RC -eq 0 ] && ! grep -q "FXBloom\|FXVignette\|DlssPreset" "$GX/Luma.toml" && [ "$(lt "FXRCAS = 33")" = 1 ]'
+rm -f "$GX/Luma.toml"
 mx --apply --stack DX12 --set Bloom=1 --set Vignette=1
-check "T38 Luma not in use (DX12 mode): Materia's Bloom and Vignette are written again" '[ $RC -eq 0 ] && grep -q "r.BloomQuality 0" $GX/ff7_cvars_dx11.txt && grep -q "ShowFlag.Vignette 0" $GX/ff7_cvars_dx11.txt'
+check "T38 DX12 mode: Materia's Bloom and Vignette written there too" '[ $RC -eq 0 ] && grep -q "r.BloomQuality 0" $GX/ff7_cvars_dx11.txt && grep -q "ShowFlag.Vignette 0" $GX/ff7_cvars_dx11.txt'
 mx --apply --stack DX11 --set Bloom=0 --set Vignette=0 --set MotionBlur=0 --set DLSSPreset=1
 printf RSDXGI > "$MX/Mods/ReShade/dxgi.dll"
 mx --mod-install ReShade --allow-unverified --stack DX11

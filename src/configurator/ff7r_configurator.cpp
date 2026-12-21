@@ -145,7 +145,6 @@ static wstr  g_game, g_docs_cfg, g_ini, g_root, g_self_dir;   // folders end wit
 static int   g_sel[64];
 static int   g_stack = ST_DX11;
 static bool luma_dx12();                                                   // Luma 3.x on DX12 (opt-in)
-static bool luma3_active();                                                // Luma 3.x installed and in use (DX11 mode)
 static bool  g_cli = false;
 static bool  g_denied = false;          // a write failed with access denied
 static wstr  g_cli_log, g_custom_cli, g_scale_cli, g_startup_note;
@@ -757,11 +756,7 @@ static int extra_changes() {
     if ((picks(L"Upscale", "{SCALE}") || picks(L"ResScale", "{SCALE}")) && render_scale() != u.scale) ++n;
     return n;
 }
-// Settings Luma 3.x has its own slider or menu entry for: while Luma 3.x is in use, Luma's win and these are off here.
-static bool luma_owned(int i) { return !wcscmp(OPTS[i].key, L"Bloom") || !wcscmp(OPTS[i].key, L"Vignette") || !wcscmp(OPTS[i].key, L"DLSSPreset"); }
-static bool applies(int i, int mode) {
-    return (OPTS[i].modes & mode) && !((mode & M_DX11) && luma_owned(i) && luma3_active());
-}
+static bool applies(int i, int mode) { return (OPTS[i].modes & mode) != 0; }
 static str expand(int i, int c, int mode, wstr* err) {
     str s = OPTS[i].ch[c].lines;
     if (s.find("{MODE}") != str::npos) {
@@ -1865,6 +1860,7 @@ static std::vector<wstr> loader_state_files() {
 static bool sync_mods(int stack, bool vanilla, bool undo_all, wstr& err, wstr& notes);
 static void mode_notes(wstr& notes);
 static void luma_settings(wstr& notes);
+static void renodx_settings(wstr& notes);
 static bool apply_all(wstr& summary) {
     wstr err, notes;
     g_denied = false;
@@ -1874,6 +1870,7 @@ static bool apply_all(wstr& summary) {
     { str tmp; for (int m : { M_DX11, M_DX12, M_OFF }) if (!collect(T_RUN, m, tmp, err, false)) { summary = err; return false; } }
     if (!sync_mods(g_stack, false, false, err, notes)) { summary = err; return false; }
     luma_settings(notes);
+    renodx_settings(notes);
     ini_set(L"Configurator", L"Vanilla", L"0");
     mode_notes(notes);
     if (!write_loader_ini(err)) { summary = err; return false; }
@@ -2288,9 +2285,7 @@ static void refresh_enabled() {
 // The help line at the bottom of each Settings page: the pointed-at setting, or the page's own note.
 static int g_help_shown = -2;
 static const wchar_t* page_note(int p) {
-    if ((p == P_IMAGE || p == P_DISPLAY) && luma3_active())
-        return L"Luma 3.x is on: it has its own settings (Insert key in game) and they win. Bloom, Vignette and DLSS model are off here; sharpness and grain are Luma's too.";
-    if (p == P_IMAGE) return L"With Luma, use its own sliders (Home key in game) for sharpness, grain and bloom.";
+    if (p == P_IMAGE) return L"Bloom and Vignette also set Luma's and RenoDX's, and Materia's choice wins at each Apply. Sharpness and grain stay in their menus.";
     if (p == P_PERF) return L"Stutter: compile shaders with SCSKiller (Tools) before playing. In DX12, Async Shader Compile catches the rest. "
                             L"Don't run SCSKiller's recorder with Async: both use d3d12.dll.";
     return L"Point at a setting to see what it does. Grayed out: not used in this graphics mode.";
@@ -2301,8 +2296,7 @@ static void show_help(int i) {
         if (!g_help_pg[p]) continue;
         if (i < 0 || OPTS[i].page != p) { SetWindowTextW(g_help_pg[p], page_note(p)); continue; }
         wstr t = wstr(OPTS[i].label) + L": " + OPTS[i].help;
-        if (luma_owned(i) && luma3_active()) t += L" Off while Luma 3.x is on: use its own menu (Insert key in game).";
-        else if (OPTS[i].modes != M_ALL) {
+        if (OPTS[i].modes != M_ALL) {
             static const wchar_t* names[ST_COUNT] = { L"DX11 + Luma", L"DX12 + Async", L"DX12 no mods", L"game default" };
             t += L" Used in: ";
             bool first = true;
@@ -3930,18 +3924,46 @@ static bool sync_mods(int stack, bool vanilla, bool undo_all, wstr& err, wstr& n
 }
 
 static bool mod_ready(int m) { return m >= 0 && scan_mod(m).state == SC_READY; }
+// Materia's Bloom and Vignette win over Luma's and RenoDX's own sliders (EeK's rule): Off writes 0, Game default takes
+// the key out, so the mod's own default applies. A change made in their menus lasts until the next Apply.
+static const char* fx_value(const wchar_t* key) { int o = opt_index(key); return o >= 0 && g_sel[o] == 1 ? "0" : nullptr; }
+// Luma 3.x: Luma.toml beside the game ([Game.PostProcessing] FXBloom, FXVignette; [Luma.SuperResolution] DlssPreset = "L").
+// Luma writes the file on its first run; until then the game's own settings (cvars) carry Materia's choice.
+static void luma_toml(wstr& notes) {
+    wstr f = g_game + L"Luma.toml"; str t;
+    if (!is_file(f) || !read_file(f, t)) return;
+    int pr = dlss_preset();
+    str letter = pr >= 1 && pr <= 26 ? "\"" + str(1, (char)('A' + pr - 1)) + "\"" : str();
+    bool ch = ini_text_put(t, "Game.PostProcessing", "FXBloom", fx_value(L"Bloom"), " = ");
+    ch = ini_text_put(t, "Game.PostProcessing", "FXVignette", fx_value(L"Vignette"), " = ") || ch;
+    ch = ini_text_put(t, "Luma.SuperResolution", "DlssPreset", letter.empty() ? nullptr : letter.c_str(), " = ") || ch;
+    if (ch && !write_file(f, t)) say(notes, L"Couldn't update Luma.toml, so Luma keeps its own bloom, vignette and DLSS model.");
+}
+// RenoDX: its sliders are in the DX12 ReShade.ini, in each [renodx-preset<n>] section.
+static void renodx_settings(wstr& notes) {
+    if (!mod_on(mod_index(L"RenoDX"))) return;
+    State st = read_state();
+    wstr ini = ieq(st.profile, STACKS[ST_DX12].id) ? g_game + L"ReShade.ini" : state_dir() + L"reshade\\DX12\\ReShade.ini";
+    str d;
+    if (!is_file(ini) || !read_file(ini, d)) return;                 // made by ReShade on the first DX12 run
+    if (d.size() >= 2 && (unsigned char)d[0] == 0xFF && (unsigned char)d[1] == 0xFE) return;
+    std::vector<str> secs;
+    for (size_t p = d.find("[renodx-preset"); p != str::npos; p = d.find("[renodx-preset", p + 1)) {
+        size_t e = d.find(']', p);
+        if ((p == 0 || d[p - 1] == '\n') && e != str::npos) secs.push_back(d.substr(p + 1, e - p - 1));
+    }
+    if (secs.empty()) secs.push_back("renodx-preset1");
+    bool ch = false;
+    for (const str& sec : secs)
+        ch = ini_text_set(d, sec.c_str(), { { "FXBloom", fx_value(L"Bloom") }, { "FXVignette", fx_value(L"Vignette") } }) || ch;
+    if (ch && !write_file(ini, d)) say(notes, L"Couldn't update ReShade.ini for RenoDX, so it keeps its own bloom and vignette.");
+}
 // Luma keeps its settings in ReShade.ini [Luma]: DLSSRenderPreset (the DLSS model) and FXVignette (0-100, default 50).
 // The DX11 ReShade settings are in the game folder while DX11 is in use, else in materia\reshade\DX11.
 static void luma_settings(wstr& notes) {
     State st = read_state();
     if (!mod_on(mod_index(L"Luma"))) return;
-    if (luma_standalone(scan_mod(mod_index(L"Luma")))) {                 // 3.x: Luma.toml and its own menu, no ReShade.ini
-        bool set = false;                                                // a Luma-owned setting Materia would have changed
-        for (int i = 0; i < OPT_COUNT; ++i) if (luma_owned(i) && g_sel[i] != 0 && wcscmp(OPTS[i].key, L"DLSSPreset")) set = true;
-        if (set && luma3_active())
-            say(notes, L"Luma 3.x handles bloom and vignette, so Materia leaves them alone. Change them in Luma's menu (Insert in game).");
-        return;
-    }
+    if (luma_standalone(scan_mod(mod_index(L"Luma")))) { luma_toml(notes); return; }   // 3.x: Luma.toml, no ReShade.ini
     wstr ini = ieq(st.profile, STACKS[ST_DX11].id) ? g_game + L"ReShade.ini" : state_dir() + L"reshade\\DX11\\ReShade.ini";
     if (!ieq(st.profile, STACKS[ST_DX11].id) && !is_file(ini)) return;
     str d;

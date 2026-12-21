@@ -50,7 +50,7 @@ static const Opt OPTS[] = {
         { L"Ultra Performance (33%)", "r.DynamicRes.OperationMode 2\nr.DynamicRes.PausingDenied 1\nr.DynamicRes.MinScreenPercentage 33\nr.DynamicRes.MaxScreenPercentage 33\nr.DynamicRes.CPUBoundScreenPercentage 33\nr.ScreenPercentage 100\n" },
         { L"Custom (box below)", "{SCALE}" } } },
     { L"DLSSPreset", P_DISPLAY, L"DLSS model (Luma)",
-      L"Auto: K, M at Performance, L at Ultra Performance. L and M need DLSS 310.5+. Newer letters need a newer DLL (Mods\\DLSS).",
+      L"Also sets Luma's. Auto: K, M at Performance, L at Ultra Performance. L and M need DLSS 310.5+; newer letters need a newer DLL (Mods\\DLSS).",
       T_MOD, M_DX11, { 0, 1 }, {
         { L"DLL default", "preset 0" },
         { L"Auto (for the render scale)", "preset auto" },
@@ -169,7 +169,7 @@ static const Opt OPTS[] = {
         { L"Game default", "" },
         { L"Off", "r.SceneColorFringeQuality 0\nr.SceneColorFringe.Max 0\n" } } },
     { L"Vignette", P_IMAGE, L"Vignette",
-      L"Darker screen corners. Off removes it completely, Luma's too.",
+      L"Darker screen corners. Off removes it completely. Also sets Luma's and RenoDX's slider.",
       T_RUN, M_ALL, { 0, 0 }, {
         { L"Game default", "" },
         { L"Off", "ShowFlag.Vignette 0\n" } } },
@@ -189,7 +189,7 @@ static const Opt OPTS[] = {
         { L"Game default", "" },
         { L"Off", "r.LensFlareQuality 0\n" } } },
     { L"Bloom", P_IMAGE, L"Bloom",
-      L"Glow around bright areas. With Luma, use its Bloom slider.",
+      L"Glow around bright areas. Also sets Luma's and RenoDX's bloom slider.",
       T_RUN, M_ALL, { 0, 0 }, {
         { L"Game default", "" },
         { L"Off", "r.BloomQuality 0\n" } } },

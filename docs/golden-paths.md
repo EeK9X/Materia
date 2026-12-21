@@ -15,7 +15,7 @@ What "works" means for Materia, one test per line. Started with 4.17.0; older be
 - With Luma 3.x, Streamline and DLSS-NR installed earlier come out on Apply, even when their folders are empty; their rows say so first (T45)
 - Luma 3.1's own build shows on its row, never "Newer" (T43, needs local fixtures from the Nexus zip)
 - Your ReShade keys and screenshot settings follow you from one graphics mode to the next (T5)
-- Luma 3.x in the game: bloom, vignette and DLSS model only in Luma's menu, not Materia's in-game tab (loader test)
+- Materia's Bloom, Vignette and DLSS model win over Luma 3.x and RenoDX: Apply writes them into Luma.toml and every RenoDX preset, Game default restores the mod's own default, their other settings stay (T38, T5); the in-game tab shows them with Luma 3.x (loader test)
 - Add download over a mod's earlier download asks first: No keeps it, Yes keeps only the new one (UI "Add download over an earlier one asks first")
 - Mods list: column dividers always show; double-clicking one fits the column to its text (UI "column dividers are drawn", "double-click on a divider fits the column")
 - DLSS 5 set up on an NVIDIA driver older than 616.64, or with Streamline older than 2.14: Apply says what to update (T7b)
