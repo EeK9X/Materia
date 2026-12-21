@@ -11,14 +11,14 @@ WINE="${WINE:-wine64}"
 Xvfb -displayfd 3 -screen 0 1920x1080x24 3>"$B/menu-display" >/dev/null 2>&1 & XP=$!       # a free display number
 for _ in $(seq 50); do [ -s "$B/menu-display" ] && break; sleep 0.1; done; disp=:$(cat "$B/menu-display")
 export DISPLAY=$disp
-rm -f "$B/ff7r_loader_test.log" "$B/menu-sdr.ppm"
+O=$B/menutest; rm -rf "$O"; mkdir -p "$O"; cp "$B/ff7r_test.exe" "$O/"      # its own log: golden_tests.sh reads the build's at the same time
 echo "== Menu drawing tests (Direct3D 11 and 12 under Wine)"
-( cd "$B" && timeout 300 "$WINE" ff7r_test.exe --overlay >/dev/null 2>&1 )
+( cd "$O" && timeout 300 "$WINE" ff7r_test.exe --overlay >/dev/null 2>&1 )
 kill $XP 2>/dev/null; wait $XP 2>/dev/null
-F=$(grep -c ' FAIL ' "$B/ff7r_loader_test.log" 2>/dev/null); P=$(grep -c ' PASS ' "$B/ff7r_loader_test.log" 2>/dev/null)
-grep -q 'OVERLAY TEST RESULT' "$B/ff7r_loader_test.log" 2>/dev/null || F=$((F + 1))
-grep 'NOT RUN' "$B/ff7r_loader_test.log" 2>/dev/null && F=$((F + 1))
-grep ' FAIL ' "$B/ff7r_loader_test.log" 2>/dev/null
-[ -n "$SHOTS" ] && [ -f "$B/menu-sdr.ppm" ] && mkdir -p "$SHOTS" && convert "$B/menu-sdr.ppm" "$SHOTS/menu-sdr.png"
+F=$(grep -c ' FAIL ' "$O/ff7r_loader_test.log" 2>/dev/null); P=$(grep -c ' PASS ' "$O/ff7r_loader_test.log" 2>/dev/null)
+grep -q 'OVERLAY TEST RESULT' "$O/ff7r_loader_test.log" 2>/dev/null || F=$((F + 1))
+grep 'NOT RUN' "$O/ff7r_loader_test.log" 2>/dev/null && F=$((F + 1))
+grep ' FAIL ' "$O/ff7r_loader_test.log" 2>/dev/null
+[ -n "$SHOTS" ] && [ -f "$O/menu-sdr.ppm" ] && mkdir -p "$SHOTS" && convert "$O/menu-sdr.ppm" "$SHOTS/menu-sdr.png"
 echo "MENU TESTS: $P passed, $F failed"
 exit $F
