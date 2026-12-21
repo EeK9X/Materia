@@ -13,3 +13,4 @@ What "works" means for Materia, one test per line. Started with 4.17.0; older be
 - Every mod has its folder in the Mods folder, also in a picked one (T17)
 - Mods list: each column name starts where its cells' text starts (UI "column names line up with their cells")
 - With Luma 3.x, Streamline and DLSS-NR installed earlier come out on Apply, even when their folders are empty; their rows say so first (T45)
+- Materia's own in-game menu works in DX12 too: drawn on the game's queue in SDR, scRGB and HDR10, Present and Present1, survives a resize and an HDR format change (overlay tests "menu DX12"); the option reaches the loader in DX12 (T44)

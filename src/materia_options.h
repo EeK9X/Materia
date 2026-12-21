@@ -397,13 +397,13 @@ static const Opt OPTS[] = {
         { L"Exact matches only", "Advanced.Fallbacks=0\n" },
         { L"Backup patterns (experimental)", "Advanced.Fallbacks=1\n" } } },
     { L"OwnMenu", P_FIXES, L"Materia menu in game (experimental)",
-      L"Experimental. Opens Materia's settings in game with a key, no ReShade needed. DX11 mode only.",
-      T_LOADER, M_DX11, { 0, 0 }, {
+      L"Experimental. Opens Materia's settings in game with a key, no ReShade needed.",
+      T_LOADER, M_ALL, { 0, 0 }, {
         { L"Off", "Features.OwnMenu=0\n" },
         { L"On (experimental)", "Features.OwnMenu=1\n" } } },
     { L"OwnMenuKey", P_FIXES, L"Menu key",
       L"Opens and closes Materia's menu in game. Luma uses Insert, ReShade uses Home.",
-      T_LOADER, M_DX11, { 0, 0 }, {
+      T_LOADER, M_ALL, { 0, 0 }, {
         { L"End", "Features.OwnMenuKey=End\n" },
         { L"Delete", "Features.OwnMenuKey=Delete\n" },
         { L"Page Down", "Features.OwnMenuKey=PageDown\n" },

@@ -989,13 +989,13 @@ if [ -f "$B/fixtures/luma-github.addon" -a -f "$B/fixtures/luma-github-dxgi.dll"
     check "T43 GitHub Luma: Luma 3.1 on Nexus is newer" 'grep -q "^Luma: Newer: Luma 3.1 on Nexus" $T/cli.log'
 else echo "NOT RUN T43 needs fixtures/luma-github.addon and luma-github-dxgi.dll (Luma GitHub 2026-11-16, not shipped)"; fi
 
-echo "== T44 Materia's own in-game menu: off by default, DX11 only, its key reaches the loader"
+echo "== T44 Materia's own in-game menu: off by default, DX11 and DX12, its key reaches the loader"
 run --apply --preset recommended --stack DX11
 check "T44 off by default, key End" '[ $RC -eq 0 -a "$(iniget Features OwnMenu)" = 0 -a "$(iniget Features OwnMenuKey)" = End -a "$(iniget Configurator OwnMenu)" = Off ]'
 run --apply --stack DX11 --set OwnMenu=1 --set OwnMenuKey=2
 check "T44 On with Page Down" '[ $RC -eq 0 -a "$(iniget Features OwnMenu)" = 1 -a "$(iniget Features OwnMenuKey)" = PageDown -a "$(iniget Configurator OwnMenu)" = "On (experimental)" ]'
 run --apply --stack DX12 --set OwnMenu=1 --set OwnMenuKey=2
-check "T44 not in DX12: the loader gets the default" '[ $RC -eq 0 -a "$(iniget Features OwnMenu)" = 0 -a "$(iniget Features OwnMenuKey)" = End ]'
+check "T44 DX12 too: the loader gets the menu and its key" '[ $RC -eq 0 -a "$(iniget Features OwnMenu)" = 1 -a "$(iniget Features OwnMenuKey)" = PageDown ]'
 run --apply --preset recommended --stack DX11
 
 echo "== T45 Streamline and DLSS-NR installed before Luma 3.x, their folders emptied since: Luma 3.x takes them out"

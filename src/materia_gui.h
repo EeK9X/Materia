@@ -1,11 +1,13 @@
-// materia_gui.h -- Materia's own in-game menu: a Dear ImGui overlay on the game's DX11 swap chain (experimental).
+// materia_gui.h -- Materia's own in-game menu: a Dear ImGui overlay on the game's DX11 or DX12 swap chain (experimental).
 //
 // materia_gui.cpp is built together with Dear ImGui (third_party/imgui) under the namespace MGui (-DImGui=MGui), so it
 // never meets ReShade's ImGui wrappers in the loader. The loader hands in the contents of the window (the same draw
-// code the ReShade window uses, called through function_table()) and the game's device; nothing here hooks anything.
+// code the ReShade window uses, called through function_table()) and the game's device or command queue; nothing here
+// hooks anything.
 #pragma once
 #include <windows.h>
 #include <d3d11.h>
+#include <d3d12.h>
 
 namespace mgui {
 
@@ -25,13 +27,19 @@ struct Content {
 const void* function_table();
 
 bool init(HWND window, ID3D11Device* dev, ID3D11DeviceContext* ctx);   // false: nothing is left behind
-void shutdown();
+// DX12: the queue the swap chain presents from (the menu's work goes there, before Present) and the format of the view
+// render12() draws through.
+bool init12(HWND window, ID3D12CommandQueue* queue, DXGI_FORMAT view_format);
+void shutdown();                                  // DX12: waits for the menu's own work on the GPU first
 bool ready();
+bool is12();                                      // the DX12 renderer is up
 // Text height in pixels, the output's color mode and the white level for it (nits). Cheap when nothing changed.
 void configure(float text_px, ColorMode mode, float paper_white_nits);
 // One frame up to the draw lists. back_* is the swap chain size, client_* the window's. False: closed by its [x].
 bool frame(int client_w, int client_h, int back_w, int back_h, const Content& c);
 void render(ID3D11RenderTargetView* rtv);         // draws the last frame()
+// DX12: draws the last frame() into a back buffer in the PRESENT state and leaves it there. False: not drawn.
+bool render12(ID3D12Resource* back_buffer);
 LRESULT wndproc(HWND h, UINT m, WPARAM w, LPARAM l);   // feed the mouse and keyboard; 0 = not ours
 
 // Headless (tests): a context without a renderer. frame_headless() runs the same window and returns the number of

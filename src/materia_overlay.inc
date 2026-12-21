@@ -1,4 +1,4 @@
-// materia_overlay.inc -- Materia's own in-game menu (experimental, off by default, DX11 only; part of ff7r_loader.cpp)
+// materia_overlay.inc -- Materia's own in-game menu (experimental, off by default, DX11 and DX12; part of ff7r_loader.cpp)
 //
 //   The ReShade window (materia_window.inc) only exists when ReShade's overlay does. This menu does not need ReShade or
 //   Luma: it draws the same pages with its own Dear ImGui (materia_gui.cpp) on the game's swap chain, opened with a key
@@ -8,13 +8,15 @@
 //     1. A DXGI factory of the system's own dxgi.dll (never a proxy in the game folder, and no device or swap chain of
 //        ours) gets its CreateSwapChain / CreateSwapChainForHwnd hooked. Whoever creates the game's swap chain (the game,
 //        ReShade, Luma) ends up there.
+//        A DX12 swap chain is made with the command queue it presents from: the hook keeps that queue on the swap chain
+//        (SetPrivateDataInterface; released with it), and the menu's DX12 work goes to that queue.
 //     2. Once the first swap chain exists, its Present / Present1 are hooked. The hook runs after ReShade's or Luma's own
 //        drawing (they wrap the swap chain and call the system's Present last), so it lands on the finished image.
 //     3. Each Present: the key is polled. While the menu is open, a frame is drawn on the back buffer (converted for
 //        scRGB or HDR10 output), and mouse and keyboard go to the menu instead of the game.
 //   The menu steps aside for ReShade's overlay (it closes, and the key does nothing while that is open) and for Luma's own
 //   overlay (Insert; the loader cannot see it, so it counts Insert presses while Luma is installed).
-//   Nothing is hooked or loaded unless OwnMenu=1 and the graphics mode is DX11.
+//   Nothing is hooked or loaded unless OwnMenu=1.
 
 // ---- decisions (pure; the tests drive them) ----
 struct OvlState { bool open, luma_open; };
@@ -69,7 +71,10 @@ static OvlState g_ovl = { false, false };
 static bool     g_ovl_key_prev = false, g_ovl_ins_prev = false;
 static HWND     g_ovl_wnd = nullptr;
 static WNDPROC  g_ovl_orig_proc = nullptr;
-static ID3D11Device* g_ovl_dev = nullptr;                          // the device the menu was built on (no reference held)
+static void*    g_ovl_dev = nullptr;                               // the DX11 device or DX12 queue the menu was built on (no reference held)
+static DXGI_FORMAT g_ovl_fmt = DXGI_FORMAT_UNKNOWN;                // DX12: the view format its pipeline was built for
+// The DX12 swap chain's command queue, kept on the swap chain by the creation hook ({5d3a6c0e-...}: Materia's own id).
+static const GUID OVL_QUEUE_ID = { 0x5d3a6c0e, 0x8f41, 0x4b7a, { 0x9e, 0x52, 0x1c, 0x6d, 0x30, 0xa7, 0x4f, 0x18 } };
 static int      g_ovl_pct = 100;
 static bool     g_ovl_hdr = false;                                 // the output is in HDR (checked with the text size, once a second)
 static ULONGLONG g_ovl_pct_tick = 0;
@@ -150,9 +155,19 @@ static void ovl_close() {
     g_ovl.open = false;
     logln("menu: closed");
 }
-static void ovl_draw(IDXGISwapChain* sc, HWND hwnd, const DXGI_SWAP_CHAIN_DESC& sd) {
-    ID3D11Device* dev = nullptr;
-    if (FAILED(sc->GetDevice(__uuidof(ID3D11Device), (void**)&dev)) || !dev) { ovl_close(); return; }   // not a DX11 swap chain
+// What both renderers share: the window's size, the text size and HDR (checked once a second), the queued input, and one
+// Dear ImGui frame. False: nothing to draw (the window is too small, or the menu was closed with its [x]).
+static bool ovl_build_frame(IDXGISwapChain* sc, HWND hwnd, UINT bw, UINT bh, DXGI_FORMAT bf) {
+    RECT cr; if (!GetClientRect(hwnd, &cr) || cr.right < 64 || cr.bottom < 64) return false;
+    ULONGLONG now = GetTickCount64();
+    if (!g_ovl_pct_tick || now - g_ovl_pct_tick > 1000) { g_ovl_pct = ini_int(L"Configurator", L"TextSize", 100); g_ovl_hdr = ovl_output_hdr(sc); g_ovl_pct_tick = now; }
+    mgui::configure(ovl_text_px(g_ovl_pct, cr.bottom), ovl_pick_mode(bf, g_ovl_hdr), OVL_PAPER_WHITE);
+    ovl_drain();
+    if (!mgui::frame(cr.right, cr.bottom, (int)bw, (int)bh, OVL_CONTENT)) { ovl_close(); return false; }   // its [x]
+    return true;
+}
+static void ovl_start_failed() { logln("menu: could not start Dear ImGui; menu off"); ovl_close(); g_cfg.OwnMenu = 0; }
+static void ovl_draw11(IDXGISwapChain* sc, HWND hwnd, ID3D11Device* dev) {
     ID3D11DeviceContext* ctx = nullptr;
     dev->GetImmediateContext(&ctx);
     ID3D11Texture2D* tex = nullptr;
@@ -160,30 +175,53 @@ static void ovl_draw(IDXGISwapChain* sc, HWND hwnd, const DXGI_SWAP_CHAIN_DESC& 
     do {
         if (!ctx || FAILED(sc->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&tex)) || !tex) break;
         D3D11_TEXTURE2D_DESC td; tex->GetDesc(&td);
-        if (mgui::ready() && g_ovl_dev != dev) { mgui::shutdown(); }       // another device: build again
+        if (mgui::ready() && (g_ovl_dev != dev || mgui::is12())) mgui::shutdown();   // another device: build again
         if (!mgui::ready()) {
-            if (!mgui::init(hwnd, dev, ctx)) { logln("menu: could not start Dear ImGui; menu off"); ovl_close(); g_cfg.OwnMenu = 0; break; }
+            if (!mgui::init(hwnd, dev, ctx)) { ovl_start_failed(); break; }
             g_ovl_dev = dev;
-            logln("menu: ready (%ux%u, back buffer format %d)", td.Width, td.Height, (int)td.Format);
+            logln("menu: ready on DX11 (%ux%u, back buffer format %d)", td.Width, td.Height, (int)td.Format);
         }
-        RECT cr; if (!GetClientRect(hwnd, &cr) || cr.right < 64 || cr.bottom < 64) break;
-        ULONGLONG now = GetTickCount64();
-        if (!g_ovl_pct_tick || now - g_ovl_pct_tick > 1000) { g_ovl_pct = ini_int(L"Configurator", L"TextSize", 100); g_ovl_hdr = ovl_output_hdr(sc); g_ovl_pct_tick = now; }
-        DXGI_FORMAT bf = td.Format;
-        mgui::configure(ovl_text_px(g_ovl_pct, cr.bottom), ovl_pick_mode(bf, g_ovl_hdr), OVL_PAPER_WHITE);
         D3D11_RENDER_TARGET_VIEW_DESC rd = {};
-        rd.Format = ovl_view_format(bf);
+        rd.Format = ovl_view_format(td.Format);
         rd.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
         if (FAILED(dev->CreateRenderTargetView(tex, &rd, &rtv)) || !rtv) break;
-        ovl_drain();
-        if (!mgui::frame(cr.right, cr.bottom, (int)td.Width, (int)td.Height, OVL_CONTENT)) { ovl_close(); break; }   // its [x]
+        if (!ovl_build_frame(sc, hwnd, td.Width, td.Height, td.Format)) break;
         mgui::render(rtv);
         InterlockedIncrement(&g_ovl_frames);
     } while (0);
     if (rtv) rtv->Release();
     if (tex) tex->Release();
     if (ctx) ctx->Release();
-    dev->Release();
+}
+static void ovl_draw12(IDXGISwapChain* sc, HWND hwnd, ID3D12CommandQueue* q) {
+    IDXGISwapChain3* sc3 = nullptr;
+    ID3D12Resource* bb = nullptr;
+    do {
+        if (FAILED(sc->QueryInterface(__uuidof(IDXGISwapChain3), (void**)&sc3)) || !sc3) break;
+        if (FAILED(sc3->GetBuffer(sc3->GetCurrentBackBufferIndex(), __uuidof(ID3D12Resource), (void**)&bb)) || !bb) break;
+        D3D12_RESOURCE_DESC rd = bb->GetDesc();
+        DXGI_FORMAT vf = ovl_view_format(rd.Format);
+        // another queue, or a new format (HDR switched): the pipeline is built for one target format, so build again
+        if (mgui::ready() && (g_ovl_dev != q || g_ovl_fmt != vf || !mgui::is12())) mgui::shutdown();
+        if (!mgui::ready()) {
+            if (!mgui::init12(hwnd, q, vf)) { ovl_start_failed(); break; }
+            g_ovl_dev = q; g_ovl_fmt = vf;
+            logln("menu: ready on DX12 (%llux%u, back buffer format %d)", (unsigned long long)rd.Width, rd.Height, (int)rd.Format);
+        }
+        if (!ovl_build_frame(sc, hwnd, (UINT)rd.Width, rd.Height, rd.Format)) break;
+        if (mgui::render12(bb)) InterlockedIncrement(&g_ovl_frames);
+    } while (0);
+    if (bb) bb->Release();
+    if (sc3) sc3->Release();
+}
+static void ovl_draw(IDXGISwapChain* sc, HWND hwnd) {
+    ID3D11Device* dev = nullptr;
+    if (SUCCEEDED(sc->GetDevice(__uuidof(ID3D11Device), (void**)&dev)) && dev) { ovl_draw11(sc, hwnd, dev); dev->Release(); return; }
+    ID3D12CommandQueue* q = nullptr;
+    UINT n = sizeof(q);
+    if (SUCCEEDED(sc->GetPrivateData(OVL_QUEUE_ID, &n, &q)) && q) { ovl_draw12(sc, hwnd, q); q->Release(); return; }
+    logln("menu: a swap chain the menu cannot draw on (no DX11 device, no DX12 queue known)");
+    ovl_close();
 }
 static void ovl_frame(IDXGISwapChain* sc) {
     DXGI_SWAP_CHAIN_DESC sd;
@@ -213,7 +251,7 @@ static void ovl_frame(IDXGISwapChain* sc) {
     const imgui_function_table*& inst = imgui_function_table_instance();
     const imgui_function_table* saved = inst;
     inst = (const imgui_function_table*)mgui::function_table();
-    ovl_draw(sc, hwnd, sd);
+    ovl_draw(sc, hwnd);
     inst = saved;
 }
 
@@ -222,8 +260,13 @@ typedef HRESULT (STDMETHODCALLTYPE *PresentFn)(IDXGISwapChain*, UINT, UINT);
 typedef HRESULT (STDMETHODCALLTYPE *Present1Fn)(IDXGISwapChain1*, UINT, const DXGI_PRESENT_PARAMETERS*, UINT);
 typedef HRESULT (STDMETHODCALLTYPE *CreateSwapChainFn)(IDXGIFactory*, IUnknown*, DXGI_SWAP_CHAIN_DESC*, IDXGISwapChain**);
 typedef HRESULT (STDMETHODCALLTYPE *CreateSwapChainHwndFn)(IDXGIFactory2*, IUnknown*, HWND, const DXGI_SWAP_CHAIN_DESC1*, const DXGI_SWAP_CHAIN_FULLSCREEN_DESC*, IDXGIOutput*, IDXGISwapChain1**);
-static PresentFn             o_Present = nullptr;
-static Present1Fn            o_Present1 = nullptr;
+// Present and Present1 of each kind of swap chain met (DX11 and DX12 ones can be different code): a detour of its own each.
+static const int OVL_KINDS = 4;
+static PresentFn             o_Present[OVL_KINDS];
+static Present1Fn            o_Present1[OVL_KINDS];
+static void*                 g_ovl_present_at[OVL_KINDS];
+static void*                 g_ovl_present1_at[OVL_KINDS];
+static SRWLOCK               g_ovl_hook_lock = SRWLOCK_INIT;
 static CreateSwapChainFn     o_CreateSwapChain = nullptr;
 static CreateSwapChainHwndFn o_CreateSwapChainHwnd = nullptr;
 
@@ -233,10 +276,12 @@ static void ovl_present_hook(IDXGISwapChain* sc, UINT flags) {
     ovl_frame(sc);
     InterlockedExchange(&g_ovl_busy, 0);
 }
-static HRESULT STDMETHODCALLTYPE hk_Present(IDXGISwapChain* sc, UINT si, UINT fl) { ovl_present_hook(sc, fl); return o_Present(sc, si, fl); }
-static HRESULT STDMETHODCALLTYPE hk_Present1(IDXGISwapChain1* sc, UINT si, const DXGI_PRESENT_PARAMETERS* pp, UINT fl) {
-    ovl_present_hook(sc, fl); return o_Present1(sc, si, pp, fl);
+template <int N> static HRESULT STDMETHODCALLTYPE hk_Present(IDXGISwapChain* sc, UINT si, UINT fl) { ovl_present_hook(sc, fl); return o_Present[N](sc, si, fl); }
+template <int N> static HRESULT STDMETHODCALLTYPE hk_Present1(IDXGISwapChain1* sc, UINT si, const DXGI_PRESENT_PARAMETERS* pp, UINT fl) {
+    ovl_present_hook(sc, fl); return o_Present1[N](sc, si, pp, fl);
 }
+static void* const HK_PRESENT[OVL_KINDS] = { (void*)hk_Present<0>, (void*)hk_Present<1>, (void*)hk_Present<2>, (void*)hk_Present<3> };
+static void* const HK_PRESENT1[OVL_KINDS] = { (void*)hk_Present1<0>, (void*)hk_Present1<1>, (void*)hk_Present1<2>, (void*)hk_Present1<3> };
 // A hook on a code address, enabled at once. Another swap chain of the same implementation shares the code.
 static bool ovl_hook_fn(void* target, void* detour, void** orig, const char* what) {
     MH_STATUS st = MH_CreateHook(target, detour, orig);
@@ -244,31 +289,49 @@ static bool ovl_hook_fn(void* target, void* detour, void** orig, const char* wha
     if (st != MH_OK || MH_EnableHook(target) != MH_OK) { logln("menu: hook %s failed (%d)", what, (int)st); return false; }
     return true;
 }
+// A DX12 swap chain's "device" is its command queue: keep it on the swap chain for the menu (it is released with it).
+static void ovl_keep_queue(IUnknown* dev, IUnknown* sc) {
+    ID3D12CommandQueue* q = nullptr;
+    IDXGIObject* o = nullptr;
+    if (!dev || !sc || FAILED(dev->QueryInterface(__uuidof(ID3D12CommandQueue), (void**)&q)) || !q) return;
+    if (SUCCEEDED(sc->QueryInterface(__uuidof(IDXGIObject), (void**)&o)) && o) {
+        if (SUCCEEDED(o->SetPrivateDataInterface(OVL_QUEUE_ID, q))) logln("menu: DX12 swap chain; its command queue noted");
+        o->Release();
+    }
+    q->Release();
+}
+// Hooks one vtable slot unless that code is hooked already. 1: hooked now, 0: already, -1: failed or no slot left.
+static int ovl_hook_slot(void* target, void* const* detours, void** at, void** origs, const char* what) {
+    int i = 0;
+    for (; i < OVL_KINDS && at[i]; ++i) if (at[i] == target) return 0;
+    if (i == OVL_KINDS) { logln("menu: more kinds of swap chain than expected; %s not hooked", what); return -1; }
+    if (!ovl_hook_fn(target, detours[i], &origs[i], what)) return -1;
+    at[i] = target;
+    return 1;
+}
 static void ovl_hook_swapchain(IUnknown* any) {
-    if (!any || g_ovl_hooked) return;
-    g_ovl_hooked = true;
     IDXGISwapChain* sc = nullptr;
-    if (FAILED(any->QueryInterface(__uuidof(IDXGISwapChain), (void**)&sc)) || !sc) { g_ovl_hooked = false; return; }
-    void** vt = *(void***)sc;
-    bool ok = ovl_hook_fn(vt[8], (void*)hk_Present, (void**)&o_Present, "Present");
+    if (!any || FAILED(any->QueryInterface(__uuidof(IDXGISwapChain), (void**)&sc)) || !sc) return;
+    AcquireSRWLockExclusive(&g_ovl_hook_lock);
+    int a = ovl_hook_slot((*(void***)sc)[8], HK_PRESENT, g_ovl_present_at, (void**)o_Present, "Present"), b = 0;
     IDXGISwapChain1* sc1 = nullptr;
     if (SUCCEEDED(sc->QueryInterface(__uuidof(IDXGISwapChain1), (void**)&sc1)) && sc1) {
-        void** vt1 = *(void***)sc1;
-        ok = ovl_hook_fn(vt1[22], (void*)hk_Present1, (void**)&o_Present1, "Present1") && ok;
+        b = ovl_hook_slot((*(void***)sc1)[22], HK_PRESENT1, g_ovl_present1_at, (void**)o_Present1, "Present1");
         sc1->Release();
     }
+    if (a > 0 || b > 0) { g_ovl_hooked = true; logln("menu: swap chain found; Present hooked%s", a < 0 || b < 0 ? " (with errors)" : ""); }
+    ReleaseSRWLockExclusive(&g_ovl_hook_lock);
     sc->Release();
-    logln("menu: swap chain found; Present hooked%s", ok ? "" : " (with errors)");
 }
 static HRESULT STDMETHODCALLTYPE hk_CreateSwapChain(IDXGIFactory* f, IUnknown* dev, DXGI_SWAP_CHAIN_DESC* d, IDXGISwapChain** out) {
     HRESULT hr = o_CreateSwapChain(f, dev, d, out);
-    if (SUCCEEDED(hr) && out && *out) ovl_hook_swapchain(*out);
+    if (SUCCEEDED(hr) && out && *out) { ovl_keep_queue(dev, *out); ovl_hook_swapchain(*out); }
     return hr;
 }
 static HRESULT STDMETHODCALLTYPE hk_CreateSwapChainHwnd(IDXGIFactory2* f, IUnknown* dev, HWND w, const DXGI_SWAP_CHAIN_DESC1* d,
                                                         const DXGI_SWAP_CHAIN_FULLSCREEN_DESC* fs, IDXGIOutput* o, IDXGISwapChain1** out) {
     HRESULT hr = o_CreateSwapChainHwnd(f, dev, w, d, fs, o, out);
-    if (SUCCEEDED(hr) && out && *out) ovl_hook_swapchain(*out);
+    if (SUCCEEDED(hr) && out && *out) { ovl_keep_queue(dev, *out); ovl_hook_swapchain(*out); }
     return hr;
 }
 
