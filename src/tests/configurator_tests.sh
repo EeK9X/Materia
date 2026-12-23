@@ -661,10 +661,38 @@ latest $U 9.9.9 Materia-9.9.9-portable.zip $(sha256sum $U/Materia-9.9.9-portable
 run --install-update --update-base $B1
 check "T26 unsafe zip refused" '[ $RC -ne 0 ] && grep -q "unsafe file name" $T/cli.log && [ ! -e $T/evil.txt -a ! -e $M/../evil.txt ] && cmp -s $M/Materia.exe $T/Materia-cur.exe'
 cp $T/Materia-9.9.9-good.zip $U/Materia-9.9.9-portable.zip
+# GitHub's hourly limit: the API side says 403 or 429, so the plain address gives the file and the API is asked once
+latest $U 9.9.9 Materia-9.9.9-portable.zip $SHA
+asked() { grep -c "^$1" $U/requests.log; }
+: > $U/requests.log; run --check-update --update-base $B1
+check "T26 API works: the plain address isn't asked" '[ $RC -eq 0 ] && [ $(asked /latest.json) -eq 1 -a $(asked /plain/) -eq 0 ]'
+for code in 403 429; do
+    echo $code > $U/limited; : > $U/requests.log
+    run --check-update --update-base $B1
+    check "T26 API limited ($code): found at the plain address, API asked once" '[ $RC -eq 0 ] && grep -q "^update: available 9.9.9" $T/cli.log && [ $(asked /latest.json) -eq 1 -a $(asked /plain/latest.json) -eq 1 ]'
+done
+for plain in 429 0; do                                  # 0: the plain address gives no answer
+    echo $plain > $U/limited-plain
+    run --check-update --update-base $B1
+    check "T26 API limited, plain address too ($plain): says so" '[ $RC -ne 0 ] && grep -q "GitHub is limiting requests" $T/cli.log'
+done
+rm -f $U/limited-plain
+latest $U 9.9.9 Materia-9.9.9-portable.zip 0000000000000000000000000000000000000000000000000000000000000000
+run --install-update --update-base $B1
+check "T26 API limited: a zip with a bad checksum is refused" '[ $RC -ne 0 ] && grep -q "match its checksum" $T/cli.log && cmp -s $M/Materia.exe $T/Materia-cur.exe'
+latest $U 9.9.9 Materia-9.9.9-portable.zip $SHA; rm $U/Materia-9.9.9-portable.zip
+for api in limited working; do
+    [ $api = working ] && rm -f $U/limited
+    run --install-update --update-base $B1
+    check "T26 zip replaced by a newer publish (API $api): check again in 5 minutes" '[ $RC -ne 0 ] && grep -q "again in 5 minutes" $T/cli.log && cmp -s $M/Materia.exe $T/Materia-cur.exe && [ ! -e $M/Materia.old.exe -a ! -e $M/Data/update ]'
+done
+cp $T/Materia-9.9.9-good.zip $U/Materia-9.9.9-portable.zip
+echo 403 > $U/limited; : > $U/requests.log             # the install below runs at the limit, from the plain address
 INI_BEFORE=$(md5sum < $M/Data/Materia.ini); printf keep > $MD/Luma/keep.txt
 latest $U 9.9.9 Materia-9.9.9-portable.zip $SHA
 run --install-update --update-base $B1
 check "T26 install started the new copy" '[ $RC -eq 0 ] && grep -q "^install-update: OK, started 9.9.9" $T/cli.log'
+check "T26 API limited: check and zip came from the plain address" '[ $(asked /plain/latest.json) -eq 1 -a $(asked /plain/Materia-9.9.9-portable.zip) -eq 1 -a $(asked /cdn/) -eq 0 ]'
 for i in $(seq 1 60); do [ ! -e $M/Materia.old.exe ] && grep -q "^updated:" $M/materia_cli.log 2>/dev/null && break; sleep 1; done
 tr -d '\r' < $M/materia_cli.log > $T/cli.log
 check "T26 new version in place, old one gone" 'cmp -s $M/Materia.exe $T/Materia-next.exe && [ ! -e $M/Materia.old.exe -a ! -e $M/Data/update ]'
@@ -1102,6 +1130,9 @@ mv $UP/latest.json $UP/away.json; sed -i "s/^LastCheck=.*/LastCheck=1000\r/" "$M
 check "T56 an error from GitHub counts as asked, and the version found stays" 'grep -q "^auto-check: error" $T/cli.log && [ "$(last)" -gt 1000 -a "$(newest)" = 9.9.9 ]'
 sed 's/9\.9\.9/4.0.0/g' $UP/away.json > $UP/latest.json; sed -i "s/^LastCheck=.*/LastCheck=1000\r/" "$MX/Data/Materia.ini"; auto
 check "T56 up to date: nothing left to announce" 'grep -q "^auto-check: up to date" $T/cli.log && [ -z "$(newest)" ]'
+mv $UP/away.json $UP/latest.json; echo 403 > $UP/limited; : > $UP/requests.log
+sed -i "s/^LastCheck=.*/LastCheck=1000\r/" "$MX/Data/Materia.ini"; auto
+check "T56 at GitHub's hourly limit: found at the plain address, each asked once" 'grep -q "^auto-check: available 9.9.9" $T/cli.log && [ "$(cat $UP/requests.log)" = "$(printf "/latest.json\n/plain/latest.json")" -a "$(newest)" = 9.9.9 ]'
 check "T56 nothing downloaded" '[ ! -e "$MX/Data/update" ]'
 kill $S3 2>/dev/null; wait $S3 2>/dev/null
 

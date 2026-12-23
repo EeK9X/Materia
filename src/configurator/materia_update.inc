@@ -5,7 +5,9 @@
 // About, being offline shows nothing, and it never downloads anything.
 // Channel: the `builds` branch of APP_REPO holds latest.json {"version","notes","zip","sha256"} and the newest
 // Materia-<version>-portable.zip. Both are read through the GitHub contents API (raw media type, no sign-in: the
-// repo is public); redirects to GitHub's CDN are followed, never from https to http.
+// repo is public); redirects to GitHub's CDN are followed, never from https to http. The API allows 60 requests an hour
+// per internet address; once it says that limit is reached, the same file comes from raw.githubusercontent.com, which
+// can be about 5 minutes behind.
 //
 // Install: download into Data\update\, verify SHA-256, unpack into Data\update\new\, back up settings to
 // Data\settings.pre-update.*, rename Materia.exe to Materia.old.exe (and keep each other replaced file in
@@ -20,7 +22,7 @@
 
 #define WM_APP_UPDATE (WM_APP + 30)
 
-static wstr g_update_base;          // --update-base <url> (tests): files are read from <url><file> instead of GitHub
+static wstr g_update_base;          // --update-base <url> (tests): <url><file> stands in for the API, <url>plain/<file> for the plain address
 static bool g_upd_busy = false;     // a check or download is running
 
 static wstr data_dir()   { return g_self_dir + L"Data\\"; }
@@ -181,17 +183,32 @@ static wstr channel_url(const wstr& file) {
     if (!g_update_base.empty()) return g_update_base + file;
     return L"https://api.github.com/repos/" APP_REPO L"/contents/" + file + L"?ref=builds";
 }
+static wstr plain_url(const wstr& file) {
+    if (!g_update_base.empty()) return g_update_base + L"plain/" + file;
+    return L"https://raw.githubusercontent.com/" APP_REPO L"/builds/" + file;
+}
+static bool github_limited(DWORD status) { return status == 403 || status == 429; }
+static const wchar_t* const LIMITED_TEXT = L"GitHub is limiting requests. Try again in an hour.";
+// A file on the builds branch. The API comes first because it always has the newest file; the plain address is asked only
+// at the API's limit. When that gives no answer either, the limit is the reason to show. A check and a download each read
+// one file, so neither asks the API again after it said no.
+static HttpResult get_builds_file(const wstr& file, size_t limit, bool quick = false) {
+    HttpResult api = http_get(channel_url(file), limit, quick);
+    if (api.net != NET_OK || !github_limited(api.status)) return api;
+    HttpResult plain = http_get(plain_url(file), limit, quick);
+    return plain.net == NET_OK ? plain : api;
+}
 
 // ---------------------------------------------------------------- check
 enum { UPD_ERROR, UPD_CURRENT, UPD_NEWER };
 struct UpdInfo { int result = UPD_ERROR; bool answered = false; wstr version, notes, zip, err; str sha; };
 static UpdInfo update_check(bool quick = false) {
     UpdInfo u;
-    HttpResult h = http_get(channel_url(L"latest.json"), 1 << 20, quick);
+    HttpResult h = get_builds_file(L"latest.json", 1 << 20, quick);
     if (h.net != NET_OK) { u.err = L"No connection to GitHub. Check your internet connection."; return u; }
     u.answered = true;
     if (h.status == 404) { u.err = L"No update is published yet."; return u; }
-    if (h.status == 403 || h.status == 429) { u.err = L"GitHub is limiting requests. Try again in an hour."; return u; }
+    if (github_limited(h.status)) { u.err = LIMITED_TEXT; return u; }
     if (h.status != 200) { u.err = fmt(L"GitHub answered %lu. Try again later.", h.status); return u; }
     u.version = json_string(h.body, "version"); u.notes = json_string(h.body, "notes"); u.zip = json_string(h.body, "zip");
     u.sha = narrow(json_string(h.body, "sha256"));
@@ -392,9 +409,11 @@ static bool keep_user_path(const wstr& rel) {
 struct Staged { wstr new_dir; std::vector<wstr> files; wstr version; };
 // Worker part: download, verify, unpack, back up settings. Nothing in Materia's folder changes yet.
 static bool update_download(const UpdInfo& u, Staged& st, wstr& err) {
-    HttpResult h = http_get(channel_url(u.zip), 200u << 20);
+    HttpResult h = get_builds_file(u.zip, 200u << 20);
     if (h.net != NET_OK) { err = L"The download failed. Check your internet connection."; return false; }
-    if (h.status == 404) { err = L"This release has no portable zip."; return false; }
+    // Each publish replaces the zip, so a missing one means the offer was already out of date.
+    if (h.status == 404) { err = L"A newer version has just replaced this one. Check for updates again in 5 minutes."; return false; }
+    if (github_limited(h.status)) { err = LIMITED_TEXT; return false; }
     if (h.status != 200) { err = fmt(L"The download failed (GitHub answered %lu).", h.status); return false; }
     if (sha256_hex(h.body) != u.sha) { err = L"The download doesn't match its checksum. Nothing was changed."; return false; }
     delete_tree(update_dir().substr(0, update_dir().size() - 1));

@@ -46,3 +46,5 @@ What "works" means for Materia, one test per line. Started with 4.17.0; older be
 - NVIDIA downloads under any folder name in Mods are all read, also in a Mods folder picked later (T59)
 - Luma on DX12: disabling Luma puts the game back on DX11, enabling it on DX12 (T60)
 - A Luma.toml left behind doesn't count as Luma for the in-game menu's keys (loader test "Luma.toml left behind")
+- At GitHub's hourly limit (403 or 429), the update check, the download and the check at startup get the same file from raw.githubusercontent.com, asking the API once; a wrong checksum is still refused (T26, T56)
+- A new version merged into main is released by itself, once, and only with its own notes in tools/notes.txt (`tools/release-due-test.sh`)

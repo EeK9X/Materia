@@ -1,0 +1,8 @@
+- Works with Luma 3.x, also on DX12 (experimental)
+- Install… takes a mod's download, or drop it on the window
+- Quick setup turns on the mods your graphics mode needs
+- DLSS and Streamline files share one row, NVIDIA files
+- Bloom, Vignette and DLSS model win over Luma and RenoDX
+- In-game menu (experimental): turn it on in Settings > Fixes
+- Checks for updates once a day at startup; turn it off in About
+- No longer supported: Luma before 3.x, OptiScaler, the DLSS 5 add-on, ReShade Async PSO and FOV Plus. Apply takes them out of the game.
