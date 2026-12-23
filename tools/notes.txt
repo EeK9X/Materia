@@ -1,0 +1,1 @@
+Updates keep working when GitHub limits requests, for example behind a VPN or a shared office address.
