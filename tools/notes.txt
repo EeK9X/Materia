@@ -1,1 +1,1 @@
-Fixes blurry names of grayed-out settings. New Refresh button on the Mods tab.
+Updates keep working when GitHub limits requests, for example behind a VPN or a shared office address.
