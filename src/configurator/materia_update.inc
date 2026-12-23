@@ -510,7 +510,8 @@ static void clean_update_leftovers() {
 struct UpdMsg { int kind; UpdInfo info; Staged st; bool ok; wstr err; };       // kind 0 check done, 1 download done, 2 check at startup done
 // ---- check at startup. Materia.ini [Update]: AutoCheck=0 when off, LastCheck = Unix time of the last answer (an error from
 // GitHub is one too), Newest = the newer version it named.
-static const UINT_PTR TIMER_AUTO_CHECK = 1;
+static const UINT_PTR TIMER_AUTO_CHECK = 1, TIMER_HELD = 2;
+static std::vector<UpdMsg*> g_upd_held;                                    // results that came while files were moving
 static bool auto_check_on() { return shared_get(L"Update", L"AutoCheck") != L"0"; }
 static void set_auto_check(bool on) { shared_put(L"Update", L"AutoCheck", on ? nullptr : L"0"); }
 static unsigned long long unix_now() {

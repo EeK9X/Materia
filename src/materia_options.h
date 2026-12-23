@@ -11,9 +11,9 @@ enum Page { P_SETUP, P_DISPLAY, P_IMAGE, P_QUALITY, P_PERF, P_FIXES, P_TOOLS, P_
                                                                L"Tools", L"Mods", L"Options", L"About" };
 
 enum Tgt { T_RUN, T_START, T_LOADER, T_GAME, T_MOD };   // CVar payload files, Engine.ini, ff7r_loader.ini, game options file, mod settings
-enum Stack { ST_DX11, ST_DX12, ST_DX12N, ST_OFF, ST_COUNT };
-enum { M_DX11 = 1, M_DX12 = 2, M_DX12N = 4, M_OFF = 8, M_ALL = 15,
-       M_NOLUMA = M_DX12 | M_DX12N | M_OFF, M_D3D12 = M_DX12 | M_DX12N };
+enum Stack { ST_DX11, ST_DX12, ST_DX12N, ST_OFF, ST_LUMA12, ST_COUNT };
+enum { M_DX11 = 1, M_DX12 = 2, M_DX12N = 4, M_OFF = 8, M_LUMA12 = 16, M_ALL = 31,
+       M_LUMA = M_DX11 | M_LUMA12, M_NOLUMA = M_DX12 | M_DX12N | M_OFF, M_D3D12 = M_DX12 | M_DX12N | M_LUMA12 };
 enum { PR_VANILLA, PR_RECOMMENDED, PR_COUNT };
 
 struct Choice { const wchar_t* label; const char* lines; };
@@ -40,8 +40,8 @@ static const Opt OPTS[] = {
     // CPUBoundScreenPercentage stops the CPU-bound path from jumping back to 100%. r.ScreenPercentage multiplies with
     // the dynamic fraction and the game writes it itself ("r.ScreenPercentage %s"), so it is pinned to 100.
     { L"Upscale", P_DISPLAY, L"DLSS render scale (Luma)",
-      L"Render resolution for DLSS (DX11 + Luma). DLAA = native. Custom: 33 to 67%, or 100. Luma's DLSS can't use 68-99%.",
-      T_RUN, M_DX11, { 0, 2 }, {
+      L"Render resolution for Luma's DLSS. DLAA = native. Custom: 33 to 67%, or 100. Luma's DLSS can't use 68-99%.",
+      T_RUN, M_LUMA, { 0, 2 }, {
         { L"Game default (dynamic)", "" },
         { L"DLAA (100%)", "r.DynamicRes.OperationMode 0\nr.DynamicRes.MinScreenPercentage 100\nr.DynamicRes.MaxScreenPercentage 100\nr.ScreenPercentage 100\n" },
         { L"Quality (67%)", "r.DynamicRes.OperationMode 2\nr.DynamicRes.PausingDenied 1\nr.DynamicRes.MinScreenPercentage 67\nr.DynamicRes.MaxScreenPercentage 67\nr.DynamicRes.CPUBoundScreenPercentage 67\nr.ScreenPercentage 100\n" },
@@ -51,7 +51,7 @@ static const Opt OPTS[] = {
         { L"Custom (box below)", "{SCALE}" } } },
     { L"DLSSPreset", P_DISPLAY, L"DLSS model (Luma)",
       L"Also sets Luma's. Auto: K, M at Performance, L at Ultra Performance. L and M need DLSS 310.5+; newer letters need newer NVIDIA files.",
-      T_MOD, M_DX11, { 0, 1 }, {
+      T_MOD, M_LUMA, { 0, 1 }, {
         { L"DLL default", "preset 0" },
         { L"Auto (for the render scale)", "preset auto" },
         { L"K (Transformer)", "preset 11" },
@@ -329,12 +329,6 @@ static const Opt OPTS[] = {
         { L"Keep running (game default)", "" },
         { L"Pause rendering", "t.IdleWhenNotForeground 1\n" } } },
 
-    { L"LumaDx12", P_PERF, L"Luma renderer (experimental)",
-      L"DX11 is the tested path. DX12 needs Luma 3.x (Nexus 1974) and has not beaten RenoDX DLAA in speed yet.",
-      T_MOD, M_DX11, { 0, 0 }, {
-        { L"DX11", "dx 11" },
-        { L"DX12 (Luma 3.x)", "dx 12" } } },
-
     // ---------------- Fixes (loader features)
     { L"DevConsole", P_FIXES, L"Developer console (~ key)",
       L"Unreal's console (~ key), e.g. stat fps.",
@@ -408,13 +402,14 @@ static_assert(sizeof(OPTS) / sizeof(OPTS[0]) <= 64, "raise the per-option arrays
 static inline int nchoices(int i) { int n = 0; while (n < 9 && OPTS[i].ch[n].label) ++n; return n; }
 static inline int opt_index(const wchar_t* key) { for (int i = 0; i < OPT_COUNT; ++i) if (wcscmp(OPTS[i].key, key) == 0) return i; return -1; }
 
+// folder: whose ReShade settings the mode uses (the two Luma modes share them).
 struct StackDef { const wchar_t* id; const wchar_t* label; const wchar_t* desc; const wchar_t* folder; const wchar_t* mode; };
 [[maybe_unused]] static const StackDef STACKS[ST_COUNT] = {
     { L"DX11", L"DX11 + Luma",
       L"DLSS, FSR or XeSS upscaling, frame gen and HDR.",
       L"DX11", L"DX11" },
     { L"DX12", L"DX12 + Async Shader Compile",
-      L"Fewer stutters. HDR, DLAA, frame gen and DLSS 5 via RenoDX.",
+      L"Fewer stutters. HDR, DLAA and DLSS 5 via RenoDX.",
       L"DX12", L"DX12" },
     { L"DX12N", L"DX12, no mods",
       L"Plain DX12 with Materia's settings.",
@@ -422,6 +417,9 @@ struct StackDef { const wchar_t* id; const wchar_t* label; const wchar_t* desc; 
     { L"OFF", L"Game default",
       L"The loader leaves the renderer alone.",
       nullptr, L"Off" },
+    { L"LumaDX12", L"DX12 + Luma (experimental)",
+      L"The same Luma in DX12. DX11 is better tested.",
+      L"DX11", L"DX12" },
 };
-[[maybe_unused]] static const int STACK_MASK[ST_COUNT] = { M_DX11, M_DX12, M_DX12N, M_OFF };
+[[maybe_unused]] static const int STACK_MASK[ST_COUNT] = { M_DX11, M_DX12, M_DX12N, M_OFF, M_LUMA12 };
 

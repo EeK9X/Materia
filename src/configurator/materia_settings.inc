@@ -295,7 +295,9 @@ static bool uninstall_ui(HWND h) {
         p.cache_back = td_message_box(h, L"Move the GPU shader cache back to its default place? This can take a few minutes.", APP_TITLE, MB_YESNO | MB_ICONQUESTION) == IDYES;
     if (h) set_status(L"Uninstalling...");
     wstr summary;
-    if (!full_uninstall(p, summary)) { if (h) set_status(L"Not finished: " + summary); td_message_box(h, (L"Not finished: " + summary).c_str(), APP_TITLE, MB_ICONWARNING); return false; }
+    bool ok = false;
+    off_ui(L"Uninstalling\x2026", [&] { ok = full_uninstall(p, summary); });
+    if (!ok) { if (h) set_status(L"Not finished: " + summary); td_message_box(h, (L"Not finished: " + summary).c_str(), APP_TITLE, MB_ICONWARNING); return false; }
     td_message_box(h, summary.c_str(), APP_TITLE, MB_ICONINFORMATION);
     delete_self_later();
     return true;

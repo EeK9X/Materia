@@ -71,6 +71,7 @@
 #include <cwctype>
 #include <initializer_list>
 #include <cstdlib>
+#include <functional>
 
 #ifndef APP_VERSION                                // one place for the version (tests build a newer one with -D)
 #define APP_VERSION L"4.17.0"
@@ -145,7 +146,7 @@ static void paint_scroll_thumb(HWND pg, HDC dc);
 static wstr  g_game, g_docs_cfg, g_ini, g_root, g_self_dir;   // folders end with '\'
 static int   g_sel[64];
 static int   g_stack = ST_DX11;
-static bool luma_dx12();                                                   // Luma 3.x on DX12 (opt-in)
+static bool luma_mode(int stack) { return (STACK_MASK[stack] & M_LUMA) != 0; }   // DX11 or DX12 with Luma
 static bool  g_cli = false;
 static bool  g_denied = false;          // a write failed with access denied
 static wstr  g_cli_log, g_custom_cli, g_scale_cli, g_startup_note;
@@ -179,7 +180,6 @@ static std::vector<Lay> g_lay;
 static bool g_laying = false;                // recording while build_ui runs
 static int  g_ah = H_FIX, g_av = V_FIX;      // rules for controls made now
 static SIZE g_page_base;                     // page client size in DU at the design size
-static int  g_mods_col_base[5];              // DU
 static int  g_mods_col_user[5];              // DU: a width the user set (drag or double-click on a divider), 0 = automatic
 static bool g_mods_col_setting = false;      // relayout is setting the widths (not the user)
 static int  g_scroll = 0;                    // DU the shown page is scrolled down
@@ -335,6 +335,12 @@ static wstr note_points(const wstr& notes) {                             // for 
 }
 static void cli_log(const wstr& line) { if (g_cli) { wstr l; for (wchar_t c : line) if (c != NOTE_QUIET) l += c; g_cli_log += l + L"\r\n"; } }
 static void set_status(const wstr& s) { wstr f = flat(s); if (g_status) SetWindowTextW(g_status, f.c_str()); cli_log(L"status: " + f); }
+
+// Runs 'work' on a thread of its own and returns when it is done, so the window never freezes: past 60 ms the footer
+// says what is going on, with a moving bar, and clicks and keys wait. 'work' never touches a window. Command
+// line, or no window yet: runs it here.
+static bool g_busy = false;
+static void off_ui(const wstr& what, const std::function<void()>& work, bool keep_input = false);
 
 // ---------------------------------------------------------------- environment detection
 static wstr known_folder(REFKNOWNFOLDERID id) {
@@ -808,7 +814,7 @@ static str expand(int i, int c, int mode, wstr* err) {
             return "";
         }
         if (sc > 67 && sc < 100 && !wcscmp(OPTS[i].key, L"Upscale")) {      // Luma sizes DLSS for at most 67% below 100%
-            if (g_stack == ST_DX11) {
+            if (luma_mode(g_stack)) {
                 if (err) *err = L"With Luma, the DLSS render scale must be 33 to 67%, or 100 (DLAA).";
                 return "";
             }
@@ -841,7 +847,7 @@ static bool collect(int tgt, int mode, str& out, wstr& err, bool comments) {
 }
 // Fixed render scale in percent of the selected mode (100 = native or the game's dynamic default).
 static int scale_of(int stack) {
-    int o = opt_index(stack == ST_DX11 ? L"Upscale" : L"ResScale");
+    int o = opt_index(luma_mode(stack) ? L"Upscale" : L"ResScale");
     if (o < 0) return 100;
     str l = expand(o, g_sel[o], STACK_MASK[stack], nullptr);
     size_t p = l.find("MinScreenPercentage ");
@@ -1082,7 +1088,7 @@ static bool write_loader_ini(wstr& err) {
             }
         }
     }
-    ini_set(L"Stack", L"Mode", luma_dx12() ? L"DX12" : STACKS[g_stack].mode);
+    ini_set(L"Stack", L"Mode", STACKS[g_stack].mode);
     ini_set(L"Configurator", L"Version", APP_VERSION);
     ini_set(L"Configurator", L"Stack", STACKS[g_stack].id);
     ini_set(L"Configurator", L"Preset", preset_id(g_base));
@@ -1194,6 +1200,8 @@ static void set_palette(bool dark) {
     for (HBRUSH* b : { &g_br_page, &g_br_surface, &g_br_field }) if (*b) DeleteObject(*b);
     g_br_page = CreateSolidBrush(page); g_br_surface = CreateSolidBrush(surface); g_br_field = CreateSolidBrush(field);
 }
+static void fill_rect(HDC dc, const RECT& r, COLORREF c) { HBRUSH b = CreateSolidBrush(c); FillRect(dc, &r, b); DeleteObject(b); }   // any color
+// The kept brush of a background: page, card or field.
 static HBRUSH brush_for(COLORREF c) { return c == col::surface ? g_br_surface : c == col::field ? g_br_field : g_br_page; }
 
 static DWORD win_build() {
@@ -1245,7 +1253,7 @@ static void dark_title_bar(HWND h, bool dark) {
 }
 // Text inset of the mods list's column names and cells (DU): one value, so names and cells line up.
 static const int LIST_PAD = 10;
-// The mods list's column names: the list's own palette, muted, with a divider under them.
+static int to_du(int px) { return (px * 96 + g_dpi - 1) / g_dpi; }          // rounded up: the same width after a resize
 // The width that shows every text of column c whole: the widest cell or the column name, plus the cells' inset.
 static int list_fit_width(HWND lv, int c) {
     HDC dc = GetDC(lv);
@@ -1260,11 +1268,12 @@ static int list_fit_width(HWND lv, int c) {
     ReleaseDC(lv, dc);
     return w + 2 * S(LIST_PAD);
 }
+// The mods list's column names: the list's own palette, muted, with a divider under them.
 static LRESULT CALLBACK list_header_proc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
     if (m == WM_NOTIFY && ((NMHDR*)l)->hwndFrom == ListView_GetHeader(h) && h == g_mods_list) {
         NMHEADERW* nh = (NMHEADERW*)l;
         if (nh->hdr.code == HDN_DIVIDERDBLCLICKW && nh->iItem >= 0 && nh->iItem < 5) {   // fit the column to its texts
-            int du = (list_fit_width(h, nh->iItem) * 96 + g_dpi - 1) / g_dpi;   // in DU, rounded up: the same width after a resize
+            int du = to_du(list_fit_width(h, nh->iItem));
             g_mods_col_user[nh->iItem] = du;
             g_mods_col_setting = true; ListView_SetColumnWidth(h, nh->iItem, S(du)); g_mods_col_setting = false;
             return TRUE;
@@ -1288,12 +1297,12 @@ static LRESULT CALLBACK list_header_proc(HWND h, UINT m, WPARAM w, LPARAM l, UIN
             DrawTextW(cd->hdc, t, -1, &r, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
             SelectObject(cd->hdc, of);
             RECT d = { cd->rc.right - 1, cd->rc.top + (cd->rc.bottom - cd->rc.top) / 4, cd->rc.right, cd->rc.bottom - (cd->rc.bottom - cd->rc.top) / 4 };
-            HBRUSH b = CreateSolidBrush(col::border); FillRect(cd->hdc, &d, b); DeleteObject(b);   // the divider: where to drag
+            fill_rect(cd->hdc, d, col::border);   // the divider: where to drag
             return CDRF_SKIPDEFAULT;
         }
         if (cd->dwDrawStage == CDDS_POSTPAINT) {
             RECT r; GetClientRect(cd->hdr.hwndFrom, &r); r.top = r.bottom - 1;
-            HBRUSH b = CreateSolidBrush(col::divider); FillRect(cd->hdc, &r, b); DeleteObject(b);
+            fill_rect(cd->hdc, r, col::divider);
         }
         return CDRF_DODEFAULT;
     }
@@ -1602,6 +1611,12 @@ static void draw_status(const DRAWITEMSTRUCT* di) {
     if (h < rc.bottom - rc.top) r.top += (rc.bottom - rc.top - h) / 2;
     DrawTextW(buf.dc, text, -1, &r, DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS | DT_EDITCONTROL);
     SelectObject(buf.dc, of);
+    if (g_busy) {                                                         // a bar that keeps moving while work runs
+        RECT bar = { rc.left, rc.bottom - S(3), rc.left + S(240), rc.bottom };
+        int w = bar.right - bar.left, seg = w / 3, x = (int)(GetTickCount64() / 4 % 400) * (w + seg) / 400 - seg;
+        RECT on = { std::max(bar.left, bar.left + x), bar.top, std::min(bar.right, bar.left + x + seg), bar.bottom };
+        fill_rect(buf.dc, bar, col::divider); fill_rect(buf.dc, on, col::accent);
+    }
 }
 static void draw_button(const DRAWITEMSTRUCT* di) {
     HWND b = di->hwndItem;
@@ -1688,7 +1703,8 @@ static void draw_button(const DRAWITEMSTRUCT* di) {
     draw_text(dc, text, t, g_font, ink, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_END_ELLIPSIS);
 }
 static void radio_step(HWND b, int dir);
-static void draw_item(const DRAWITEMSTRUCT* di) { if (di->CtlType == ODT_STATIC) draw_status(di); else draw_button(di); }
+static void draw_combo_row(const DRAWITEMSTRUCT* di);
+static void draw_item(const DRAWITEMSTRUCT* di) { if (di->CtlType == ODT_STATIC) draw_status(di); else if (di->CtlType == ODT_COMBOBOX) draw_combo_row(di); else draw_button(di); }
 static LRESULT CALLBACK btn_subclass(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
     switch (m) {
     case WM_MOUSEMOVE:
@@ -1708,7 +1724,34 @@ static LRESULT CALLBACK btn_subclass(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PT
     return DefSubclassProc(h, m, w, l);
 }
 
-// ---- dropdowns: Materia draws the closed field (text, "(preset)" muted, chevron); Windows opens the list.
+// ---- dropdowns: Materia draws the closed field (text, "(preset)" muted, chevron) and the open list's rows; Windows does the rest.
+static const DWORD COMBO_STYLE = CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_TABSTOP | WS_VSCROLL;
+static const wchar_t PRESET_MARK[] = L"  (preset)";
+// "Text  (preset)" from 'x' on: the mark muted, left out where there's no room for it.
+static void draw_choice(HDC dc, const wchar_t* text, RECT r, HFONT f, bool dis) {
+    wstr s = text, mark = PRESET_MARK;
+    bool pre = s.size() > mark.size() && s.compare(s.size() - mark.size(), mark.size(), mark) == 0;
+    if (pre) s.resize(s.size() - mark.size());
+    draw_text(dc, s.c_str(), r, f, dis ? col::disabled : col::text, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+    if (!pre) return;
+    r.left += text_width(f, s.c_str()) + S(6);
+    if (r.right - r.left > S(40)) draw_text(dc, L"(preset)", r, f, dis ? col::disabled : col::muted, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+}
+// One row of the open list, its text inset like the closed field's (Windows starts it at the very edge).
+static void draw_combo_row(const DRAWITEMSTRUCT* di) {
+    if (di->itemState & ODS_COMBOBOXEDIT) return;                          // the closed field: combo_subclass paints it
+    bool sel = (di->itemState & ODS_SELECTED) != 0;
+    fill_rect(di->hDC, di->rcItem, sel ? col::selected : col::field);
+    wchar_t t[256] = L"";
+    if ((int)di->itemID < 0 || SendMessageW(di->hwndItem, CB_GETLBTEXTLEN, di->itemID, 0) >= 255) return;
+    SendMessageW(di->hwndItem, CB_GETLBTEXT, di->itemID, (LPARAM)t);
+    if ((int)di->itemID == (int)SendMessageW(di->hwndItem, CB_GETCURSEL, 0, 0)) {   // the current choice: an accent bar
+        RECT bar = { di->rcItem.left + S(3), di->rcItem.top + S(7), di->rcItem.left + S(6), di->rcItem.bottom - S(7) };
+        fill_rect(di->hDC, bar, col::accent);
+    }
+    RECT r = di->rcItem; r.left += S(12); r.right -= S(10);
+    draw_choice(di->hDC, t, r, (HFONT)SendMessageW(di->hwndItem, WM_GETFONT, 0, 0), false);
+}
 static LRESULT CALLBACK combo_subclass(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
     switch (m) {
     case WM_ERASEBKGND: return 1;
@@ -1732,17 +1775,8 @@ static LRESULT CALLBACK combo_subclass(HWND h, UINT m, WPARAM w, LPARAM l, UINT_
                 g.line(cx - s, cy - s / 2, cx, cy + s / 2, dis ? col::disabled : col::muted, SF(1.5f));
                 g.line(cx, cy + s / 2, cx + s, cy - s / 2, dis ? col::disabled : col::muted, SF(1.5f));
             }
-            RECT tr = { c.left + S(10), c.top, c.right - S(34), c.bottom };
-            wstr s = t, mark = L"  (preset)";
-            bool pre = s.size() > mark.size() && s.compare(s.size() - mark.size(), mark.size(), mark) == 0;
-            if (pre) s.resize(s.size() - mark.size());
-            HFONT f = (HFONT)SendMessageW(h, WM_GETFONT, 0, 0);
-            draw_text(b.dc, s.c_str(), tr, f, dis ? col::disabled : col::text, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
-            if (pre) {
-                int sw = text_width(f, s.c_str());
-                RECT pr = { tr.left + sw + S(6), tr.top, tr.right, tr.bottom };
-                if (pr.right - pr.left > S(40)) draw_text(b.dc, L"(preset)", pr, f, dis ? col::disabled : col::muted, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
-            }
+            RECT tr = { c.left + S(12), c.top, c.right - S(34), c.bottom };
+            draw_choice(b.dc, t, tr, (HFONT)SendMessageW(h, WM_GETFONT, 0, 0), dis);
         }
         EndPaint(h, &ps);
         return 0;
@@ -1765,6 +1799,13 @@ static LRESULT CALLBACK combo_subclass(HWND h, UINT m, WPARAM w, LPARAM l, UINT_
     return DefSubclassProc(h, m, w, l);
 }
 // The render scale slider: a rounded track, accent up to the thumb, a round thumb.
+// A slider's round thumb: 20 px, a little larger under the pointer.
+static void draw_thumb(Gfx& g, float x, float y, bool hot, bool dis) {
+    float r = SF(hot ? 10.5f : 10);
+    g.circle(x, y, r, dis ? col::divider : col::border);
+    g.circle(x, y, r - hair(1), col::surface);
+    g.circle(x, y, SF(hot ? 6.5f : 6), dis ? col::disabled : hot ? col::accent_hot : col::accent);
+}
 static LRESULT slider_draw(NMCUSTOMDRAW* cd) {
     if (cd->dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
     if (cd->dwDrawStage != CDDS_ITEMPREPAINT) return CDRF_DODEFAULT;
@@ -1772,20 +1813,19 @@ static LRESULT slider_draw(NMCUSTOMDRAW* cd) {
     bool dis = !IsWindowEnabled(h);
     if (cd->dwItemSpec == TBCD_TICS) return CDRF_SKIPDEFAULT;
     RECT th; SendMessageW(h, TBM_GETTHUMBRECT, 0, (LPARAM)&th);
-    float mid = (th.left + th.right) / 2.0f;
+    RECT c; GetClientRect(h, &c);
+    float mid = (th.left + th.right) / 2.0f, cy = c.bottom / 2.0f;          // centered in its row (Windows puts its own higher)
     Gfx g(cd->hdc);
     if (cd->dwItemSpec == TBCD_CHANNEL) {
-        RECT c; GetClientRect(h, &c); FillRect(cd->hdc, &c, brush_for(bg_behind(h)));
-        RECT ch = cd->rc; float cy = (ch.top + ch.bottom) / 2.0f, w = SF(4);
+        FillRect(cd->hdc, &c, brush_for(bg_behind(h)));
+        RECT ch = cd->rc; float w = SF(4);
         g.line(ch.left + w, cy, ch.right - w, cy, dis ? col::divider : col::border, w);
         if (!dis) g.line(ch.left + w, cy, mid, cy, col::accent, w);
         return CDRF_SKIPDEFAULT;
     }
     if (cd->dwItemSpec == TBCD_THUMB) {
-        float cy = (th.top + th.bottom) / 2.0f, r = SF(8);
-        g.circle(mid, cy, r, dis ? col::disabled : col::on_accent);
-        g.ring(mid, cy, r, dis ? col::divider : col::accent, SF(2));
-        if (GetFocus() == h && keyboard_cues(h)) g.ring(mid, cy, r + SF(3), col::accent, SF(1.5f));
+        draw_thumb(g, mid, cy, false, dis);
+        if (GetFocus() == h && keyboard_cues(h)) g.ring(mid, cy, SF(13), col::accent, SF(1.5f));
         return CDRF_SKIPDEFAULT;
     }
     return CDRF_DODEFAULT;
@@ -1843,11 +1883,8 @@ static std::vector<wstr> loader_state_files() {
 static bool sync_mods(int stack, bool vanilla, bool undo_all, wstr& err, wstr& notes);
 static void mode_notes(wstr& notes);
 static void luma_settings(wstr& notes);
+static void drop_own_luma_toml();
 static void renodx_settings(wstr& notes);
-static bool write_dx12_file(wstr& err, wstr& notes) {                    // Luma 3.x on DX12: it carries the DX11 + Luma settings
-    bool ld = luma_dx12();
-    return write_cvar_file(L"ff7_cvars_dx12.txt", ld ? M_DX11 : M_DX12, ld ? L"Luma on DX12 (experimental)" : L"the DX12 modes", err, notes);
-}
 static bool apply_all(wstr& summary) {
     wstr err, notes;
     g_denied = false;
@@ -1862,7 +1899,8 @@ static bool apply_all(wstr& summary) {
     mode_notes(notes);
     if (!write_loader_ini(err)) { summary = err; return false; }
     if (!write_cvar_file(L"ff7_cvars_dx11.txt", M_DX11, L"the DX11 + Luma mode", err, notes)) { summary = err; return false; }
-    if (!write_dx12_file(err, notes)) { summary = err; return false; }
+    bool ld = g_stack == ST_LUMA12;                                      // the loader has one settings file for DX12
+    if (!write_cvar_file(L"ff7_cvars_dx12.txt", ld ? M_LUMA12 : M_DX12, ld ? L"the DX12 + Luma mode" : L"the DX12 modes", err, notes)) { summary = err; return false; }
     if (!write_cvar_file(L"ff7_cvars.txt", M_OFF, L"the game-default mode", err, notes)) { summary = err; return false; }
     ensure_user_file();
     if (!write_engine_ini(err, notes)) { summary = err; return false; }
@@ -2152,7 +2190,7 @@ static bool has_flag(const wstr& opts, std::initializer_list<const wchar_t*> fla
         if (iswspace(o[p - 1]) && iswspace(o[p + wcslen(f)])) return true;
     return false;
 }
-static const wchar_t* mode_flag() { return luma_dx12() ? L"-dx12" : g_stack == ST_DX11 ? L"-dx11" : (g_stack == ST_DX12 || g_stack == ST_DX12N) ? L"-dx12" : L""; }
+static const wchar_t* mode_flag() { return g_stack == ST_DX11 ? L"-dx11" : g_stack == ST_OFF ? L"" : L"-dx12"; }
 // A renderer flag in Steam's launch options that fights the chosen mode when the loader doesn't run ("" = fine).
 static wstr steam_option_conflict() {
     if (g_sys.store != L"Steam" || !*mode_flag()) return L"";
@@ -2178,7 +2216,7 @@ static bool loader_proven(wstr& why) {
 }
 // Flag for the store URL. DX12 modes need none: without the loader the game starts in DX12 anyway.
 static const wchar_t* launch_flag(wstr& why) {
-    if (g_stack != ST_DX11 || luma_dx12()) { why = L"not needed for this mode"; return L""; }
+    if (g_stack != ST_DX11) { why = L"not needed for this mode"; return L""; }
     if (!steam_option_conflict().empty()) { why = L"Steam's launch options conflict"; return L"-dx11"; }
     if (g_sys.store == L"Steam" && has_flag(steam_launch_options(), { L"-dx11", L"-d3d11" })) { why = L"already in Steam's launch options"; return L""; }
     return loader_proven(why) ? L"" : L"-dx11";
@@ -2193,7 +2231,7 @@ static wstr log_report() {
     static const char* keys[] = { "FF7R Loader v", "stack:", "mods:", "cpu:", "DevConsole ..", "ConsoleBlocksInput ..", "LooseFiles (",
                                   "KeepIniResolution ..", "MaxFPSIniPriority ..", "ExclusiveFullscreen ..", "console manager", "cvars:",
                                   "FOV ....", "WARNING", "note:", "FATAL", "MISMATCH", "[miss]", "exit-guard", "KeepIniResolution: ", "dev console:",
-                                  "SAFE MODE", "patch guard", "summary:", nullptr };
+                                  "SAFE MODE", "patch guard", "summary:", "window:", "menu:", nullptr };
     int shown = 0;
     for (size_t pos = 0; pos < raw.size() && shown < 80;) {
         size_t e = raw.find('\n', pos); if (e == str::npos) e = raw.size();
@@ -2275,13 +2313,14 @@ static void refresh_enabled() {
     }
     int r = opt_index(L"Resolution");
     if (g_custom_res && r >= 0) EnableWindow(g_custom_res, g_sel[r] == nchoices(r) - 1);
-    int o = opt_index(g_stack == ST_DX11 ? L"Upscale" : L"ResScale");
+    int o = opt_index(luma_mode(g_stack) ? L"Upscale" : L"ResScale");
     bool custom = o >= 0 && applies(o, mask) && g_sel[o] == nchoices(o) - 1;
     if (g_scale_edit) EnableWindow(g_scale_edit, custom);
     if (g_scale_bar) EnableWindow(g_scale_bar, custom);
 }
 // The help line at the bottom of each Settings page: the pointed-at setting, or the page's own note.
 static int g_help_shown = -2;
+static const wchar_t* const STACK_SHORT[ST_COUNT] = { L"DX11 + Luma", L"DX12 + Async", L"DX12, no mods", L"Game default", L"DX12 + Luma" };
 static const wchar_t* page_note(int p) {
     if (p == P_IMAGE) return L"Bloom and Vignette also set Luma's and RenoDX's, and Materia's choice wins at each Apply. Sharpness and grain stay in their menus.";
     if (p == P_PERF) return L"Stutter: compile shaders with SCSKiller (Tools) before playing. In DX12, Async Shader Compile catches the rest. "
@@ -2295,10 +2334,9 @@ static void show_help(int i) {
         if (i < 0 || OPTS[i].page != p) { SetWindowTextW(g_help_pg[p], page_note(p)); continue; }
         wstr t = wstr(OPTS[i].label) + L": " + OPTS[i].help;
         if (OPTS[i].modes != M_ALL) {
-            static const wchar_t* names[ST_COUNT] = { L"DX11 + Luma", L"DX12 + Async", L"DX12 no mods", L"game default" };
             t += L" Used in: ";
             bool first = true;
-            for (int s = 0; s < ST_COUNT; ++s) if (OPTS[i].modes & STACK_MASK[s]) { t += (first ? L"" : L", ") + wstr(names[s]); first = false; }
+            for (int s = 0; s < ST_COUNT; ++s) if (OPTS[i].modes & STACK_MASK[s]) { t += (first ? L"" : L", ") + wstr(STACK_SHORT[s]); first = false; }
             t += L".";
         }
         SetWindowTextW(g_help_pg[p], t.c_str());
@@ -2462,7 +2500,7 @@ static void build_option_page(int page) {
         g_reset[i] = mk_btn(pg, L"Reset", BK_RESET, x + LW + 6, y + 6, 28, 28, ID_RESET0 + i);
         add_tip(g_reset[i], L"Back to the preset's value.");
         ShowWindow(g_reset[i], SW_HIDE);
-        HWND c = mk(pg, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL, x + CX, y + 4, CBW, 320, ID_COMBO0 + i);
+        HWND c = mk(pg, WC_COMBOBOXW, L"", COMBO_STYLE, x + CX, y + 4, CBW, 320, ID_COMBO0 + i);
         for (int k2 = 0; k2 < nchoices(i); ++k2) SendMessageW(c, CB_ADDSTRING, 0, (LPARAM)OPTS[i].ch[k2].label);
         g_combo[i] = c;                                                  // pointing at it shows its help line below
         if (page == P_DISPLAY && wcscmp(OPTS[i].key, L"Resolution") == 0) {
@@ -2492,7 +2530,7 @@ static void build_option_page(int page) {
                 place(x, y);
                 mk(pg, L"STATIC", rows_l[r], SS_LEFT | SS_CENTERIMAGE | SS_NOPREFIX, x, y + 4, LW, 32, 0);
                 for (int k2 = r * 2; k2 < r * 2 + 2; ++k2) {
-                    HWND kc = mk(pg, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL, x + CX + (k2 % 2) * 99, y + 4, 91, 320, ID_KEY0 + k2);
+                    HWND kc = mk(pg, WC_COMBOBOXW, L"", COMBO_STYLE, x + CX + (k2 % 2) * 99, y + 4, 91, 320, ID_KEY0 + k2);
                     fill_key_combo(kc, fov_key(k2));
                     add_tip(kc, tips[k2]);
                     g_key[k2] = kc;
@@ -2581,35 +2619,35 @@ static void refresh_defaults() {
 }
 static void update_preset_desc() { refresh_defaults(); }
 // Setup: the graphics mode and the preset on top, then the mods' state and this PC.
-static const int MODE_ORDER[ST_COUNT] = { ST_DX11, ST_DX12, ST_DX12N, ST_OFF };   // graphics modes, best first
+static const int MODE_ORDER[ST_COUNT] = { ST_DX11, ST_LUMA12, ST_DX12, ST_DX12N, ST_OFF };   // graphics modes, best first
 static void build_setup_page() {
     HWND pg = g_pages[P_SETUP];
     g_ah = H_PROP; g_av = V_FIX;
-    deco(pg, DECO_CARD, 24, 16, 452, 300, L"Graphics mode");
+    deco(pg, DECO_CARD, 24, 16, 452, 324, L"Graphics mode");
     for (int k = 0; k < ST_COUNT; ++k) {
         int s = MODE_ORDER[k];
-        g_radio[s] = mk_btn(pg, STACKS[s].label, BK_ROW, 32, 56 + k * 62, 436, 58, ID_RADIO0 + s);
+        g_radio[s] = mk_btn(pg, STACKS[s].label, BK_ROW, 32, 54 + k * 56, 436, 54, ID_RADIO0 + s);
         if (k == 0) SetWindowLongW(g_radio[s], GWL_STYLE, GetWindowLongW(g_radio[s], GWL_STYLE) | WS_GROUP);
     }
-    deco(pg, DECO_CARD, 492, 16, 444, 300, L"Preset");
-    g_preset = mk(pg, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL, 508, 56, 412, 300, ID_PRESET);
+    deco(pg, DECO_CARD, 492, 16, 444, 324, L"Preset");
+    g_preset = mk(pg, WC_COMBOBOXW, L"", COMBO_STYLE, 508, 56, 412, 300, ID_PRESET);
     add_tip(g_preset, L"Any change makes it Custom. Save as preset keeps your settings under a name.");
     g_preset_desc = mk_text(pg, L"", 508, 132, 412, 120);
     g_preset_state = mk_text(pg, L"", 508, 98, 412, 24, TONE_GOOD, g_bold, SS_LEFT | SS_CENTERIMAGE | SS_ENDELLIPSIS);
-    g_save_link = mk_btn(pg, L"Save as preset\x2026", BK_NORMAL, 508, 268, 148, 32, ID_SAVE_PRESET);
-    g_reset_all = mk_btn(pg, L"Reset all", BK_NORMAL, 664, 268, 104, 32, ID_RESET_ALL);   // when changed
-    g_ren_link = mk_btn(pg, L"Rename\x2026", BK_NORMAL, 664, 268, 104, 32, ID_REN_PRESET);   // a saved preset, unchanged
-    g_del_link = mk_btn(pg, L"Delete\x2026", BK_DANGER, 776, 268, 104, 32, ID_DEL_PRESET);
+    g_save_link = mk_btn(pg, L"Save as preset\x2026", BK_NORMAL, 508, 292, 148, 32, ID_SAVE_PRESET);
+    g_reset_all = mk_btn(pg, L"Reset all", BK_NORMAL, 664, 292, 104, 32, ID_RESET_ALL);   // when changed
+    g_ren_link = mk_btn(pg, L"Rename\x2026", BK_NORMAL, 664, 292, 104, 32, ID_REN_PRESET);   // a saved preset, unchanged
+    g_del_link = mk_btn(pg, L"Delete\x2026", BK_DANGER, 776, 292, 104, 32, ID_DEL_PRESET);
     ShowWindow(g_del_link, SW_HIDE); ShowWindow(g_ren_link, SW_HIDE);
     add_tip(g_save_link, L"Saves every setting, the graphics mode and the custom boxes under a name.");
     add_tip(g_reset_all, L"Puts every setting back to this preset.");
     add_tip(g_del_link, L"Deletes this saved preset. Your settings stay.");
-    deco(pg, DECO_CARD, 24, 332, 452, 168, L"Mods");
-    g_mod_summary = mk_text(pg, L"", 40, 368, 420, 24, TONE_GOOD, g_bold, SS_LEFT | SS_CENTERIMAGE | SS_ENDELLIPSIS);
-    mk_text(pg, L"Each mod: Download, Install\x2026, Enable. Or use Quick setup on the Mods tab.", 40, 396, 420, 44, TONE_DIM);
-    mk_btn(pg, L"Manage mods", BK_NORMAL, 40, 452, 148, 32, ID_MANAGE_MODS);
-    deco(pg, DECO_CARD, 492, 332, 444, 168, L"This PC");
-    g_sys_text = mk_text(pg, L"", 508, 372, 412, 116);
+    deco(pg, DECO_CARD, 24, 356, 452, 144, L"Mods");
+    g_mod_summary = mk_text(pg, L"", 40, 396, 420, 24, TONE_GOOD, g_bold, SS_LEFT | SS_CENTERIMAGE | SS_ENDELLIPSIS);
+    mk_text(pg, L"Quick setup on the Mods tab sets up what this mode needs.", 40, 422, 420, 24, TONE_DIM);
+    mk_btn(pg, L"Manage mods", BK_NORMAL, 40, 456, 148, 32, ID_MANAGE_MODS);
+    deco(pg, DECO_CARD, 492, 356, 444, 144, L"This PC");
+    g_sys_text = mk_text(pg, L"", 508, 396, 412, 96);
     g_ah = H_FIX; g_av = V_FIX;
 }
 // ---------------------------------------------------------------- SCSKiller (separate app, GPL; driven through its CLI)
@@ -2918,7 +2956,7 @@ struct ModDef {
 // FOV setting), ReShade Async PSO. DLSS updates, NVIDIA Streamline and DLSS-NR became the one NVIDIA files row.
 static const ModDef MODS[] = {
     { L"Loader", L"FF7R Loader", L"xinput1_3.dll, part of Materia", M_ALL, K_STATUS, G_MAIN, nullptr, nullptr, nullptr, nullptr },
-    { L"Luma", L"Luma", L"DLSS, FSR or XeSS, frame gen, HDR (DX11)", M_DX11, K_FILES, G_MAIN,
+    { L"Luma", L"Luma", L"DLSS, FSR or XeSS, frame gen, HDR", M_LUMA, K_FILES, G_MAIN,
       L"https://www.nexusmods.com/finalfantasy7remake/mods/1974?tab=files", L"the main file (Luma 3.x zip)",
       L"dxgi.dll;dxcompiler.dll", L"dxgi.dll;Luma\\*" },
     { L"RenoDX", L"RenoDX", L"HDR; Discord build adds DLAA, FG, DLSS 5 (DX12)", M_DX12, K_FILES, G_MAIN,
@@ -2927,10 +2965,10 @@ static const ModDef MODS[] = {
     { L"Async", L"Async Shader Compile", L"Fewer stutters (DX12)", M_DX12, K_FILES, G_MAIN,
       L"https://www.nexusmods.com/finalfantasy7remake/mods/2130?tab=files", L"the main file (zip)",
       L"d3d12.dll", L"d3d12.dll;d3d12*.ini;*AsyncShader*" },
-    { L"ReShade", L"ReShade", L"Loads RenoDX; optional beside Luma", M_DX11 | M_DX12, K_FILES, G_SHARED,
+    { L"ReShade", L"ReShade", L"Loads RenoDX; optional beside Luma", M_LUMA | M_DX12, K_FILES, G_SHARED,
       L"https://reshade.me/#download", L"the setup \"with full add-on support\" (don't run it)",
       L"ReShade64.dll|dxgi.dll", L"ReShade64.dll;dxgi.dll" },
-    { L"NVIDIA", L"NVIDIA files", L"DLSS, Streamline, DLSS 5: newest of each", M_DX11 | M_DX12, K_FILES, G_SHARED,
+    { L"NVIDIA", L"NVIDIA files", L"DLSS, Streamline, DLSS 5: newest of each", M_LUMA | M_DX12, K_FILES, G_SHARED,
       L"https://github.com/NVIDIA-RTX/Streamline/releases",
       L"the Streamline SDK zip; newer DLSS from NVIDIA's DLSS SDK or DLSSX; DLSS 5 (nvngx_dlssnr.dll) from RHI, the patched one for RTX 20-40",
       L"nvngx_dlss.dll|nvngx_dlssg.dll|nvngx_dlssnr.dll|sl.interposer.dll", L"sl.*.dll;sl.*.json;nvngx_dlss.dll;nvngx_dlssg.dll;nvngx_dlssnr.dll" },
@@ -3200,6 +3238,15 @@ static bool sha256_file(const wstr& p, str& hex) {
     if (size >= HASH_KEEP) g_hash_new = true;
     return true;
 }
+// After a copy or a move (file or folder): what was checked at 'from' counts at 'to', so big files aren't read again.
+// Size and time are compared as always, so a file that changed since is still read.
+static void carry_checks(const wstr& from, const wstr& to) {
+    wstr a = lower(from), b = lower(to);
+    std::vector<std::pair<wstr, HashEntry>> add;
+    for (auto it = g_hash_cache.lower_bound(a); it != g_hash_cache.end() && it->first.compare(0, a.size(), a) == 0; ++it)
+        if (it->first.size() == a.size() || a.back() == L'\\' || it->first[a.size()] == L'\\') add.push_back({ b + it->first.substr(a.size()), it->second });
+    for (const auto& e : add) { g_hash_cache[e.first] = e.second; if (e.second.size >= HASH_KEEP) g_hash_new = true; }
+}
 // File version from the VERSIONINFO resource (0 = none), as 16-bit parts major.minor.build.revision. The file is
 // mapped as data only: no code of it runs (Materia.exe sits next to the loader's version.dll, so no version.lib).
 static std::map<wstr, std::pair<unsigned long long, unsigned long long>> g_ver_cache;   // path -> write time, version
@@ -3317,17 +3364,20 @@ static bool dev_path(const wstr& r) {
 // emptied after a question to the user (time passed) and by trust_files (a trusted file reads differently).
 static std::map<int, ModScan>* g_scans = nullptr;
 struct ScanOnce { std::map<int, ModScan> kept; ScanOnce() { g_scans = &kept; } ~ScanOnce() { g_scans = nullptr; } };
-static ModScan scan_mod_now(int m);
+static ModScan scan_dir(int m, const wstr& dir, bool library);
+static ModScan scan_mod_now(int m) { return scan_dir(m, mod_dir(m), true); }
 static ModScan scan_mod(int m) {
     if (!g_scans) return scan_mod_now(m);
     auto it = g_scans->find(m);
     if (it == g_scans->end()) it = g_scans->emplace(m, scan_mod_now(m)).first;
     return it->second;
 }
-static ModScan scan_mod_now(int m) {
+// Parts of a download the game has no use for: neither installed nor reported.
+static const wchar_t* const NOT_NEEDED = L"Luma\\Licenses\\*";
+// What 'dir' holds of mod m. library: the other NVIDIA downloads in the Mods folder and the DLSS folder count too.
+static ModScan scan_dir(int m, const wstr& dir, bool library) {
     ModScan s;
     const ModDef& d = MODS[m];
-    wstr dir = mod_dir(m);
     if (d.kind == K_STATUS || !is_dir(dir)) return s;
     // Start where the mod's files start: skip single wrapper folders and a copy of the game's End\Binaries\Win64 layout.
     wstr root = dir;
@@ -3354,7 +3404,7 @@ static ModScan scan_mod_now(int m) {
     }
     std::vector<wstr> srcs;                             // every file, as a full path
     for (const wstr& r : all) srcs.push_back(root + r);
-    if (flat_mod(d)) {                                  // other NVIDIA downloads in the Mods folder and the DLSS folder add theirs
+    if (library && flat_mod(d)) {                       // other NVIDIA downloads in the Mods folder and the DLSS folder add theirs
         detect_library();
         std::vector<wstr> dirs = g_nvidia_found; if (!g_dlss_cfg.empty()) dirs.push_back(g_dlss_cfg);
         for (const wstr& x : dirs) {
@@ -3373,6 +3423,7 @@ static ModScan scan_mod_now(int m) {
     for (const wstr& src : srcs) {
         wstr r = rel_to(root, src), name = file_part(r);
         bool flat = flat_mod(d);
+        if (wild_any(NOT_NEEDED, packed(r))) continue;
         if (flat && unused_ngx(name)) continue;                                  // Ray Reconstruction etc.: the game has no use for them
         if (matches(name, BINARY_EXT) && lfs_pointer(src)) { s.unknown.push_back(r + L" (Git LFS placeholder, not the file)"); continue; }
         if (flat && (dev_path(r) || !wild_any(d.files, name))) {                  // SDK: headers, docs, debug builds
@@ -3511,7 +3562,7 @@ static int find_backed(const State& st, const wstr& dest) { for (size_t i = 0; i
 static bool copy_file(const wstr& src, const wstr& dst) {
     if (!mkdirs(parent_of(dst))) return false;
     SetFileAttributesW(dst.c_str(), FILE_ATTRIBUTE_NORMAL);
-    if (CopyFileW(src.c_str(), dst.c_str(), FALSE)) return true;
+    if (CopyFileW(src.c_str(), dst.c_str(), FALSE)) { carry_checks(src, dst); return true; }
     note_error(); return false;
 }
 static bool test_stop(const wchar_t* at) {                              // tests: MATERIA_TEST_STOP names a point where the run ends, as a crash would
@@ -3520,7 +3571,7 @@ static bool test_stop(const wchar_t* at) {                              // tests
 }
 static bool move_file(const wstr& src, const wstr& dst) {
     if (!mkdirs(parent_of(dst))) return false;
-    if (move_any(src, dst)) return true;
+    if (move_any(src, dst)) { carry_checks(src, dst); return true; }
     note_error(); return false;
 }
 // Moves the game's file 'dest' (at 'p') into materia\\backup. It goes on record first, so a run that stops half way
@@ -3544,19 +3595,6 @@ struct Want {
 struct Held { int mod; wstr root; std::vector<wstr> files; };   // files: the unchecked ones, as paths under root
 static const wchar_t* const RESHADE_PROFILE[] = { L"ReShade.ini", L"ReShade.ini.bak", L"ReShadePreset.ini", L"ReShade.log", L"ReShade64.log", L"dxgi.log", nullptr };
 static bool active_in(int m, int stack) { return (MODS[m].modes & STACK_MASK[stack]) && MODS[m].kind == K_FILES; }
-// "Luma renderer: DX12" is on and Luma 3.x is installed (read from Materia's list of installed files, no folder scan):
-// the DX11 mode then starts the game in DX12.
-static bool luma3_active() {
-    int lm = mod_index(L"Luma");
-    if (g_stack != ST_DX11 || lm < 0 || !mod_on(lm)) return false;
-    State st = read_state();
-    int d = find_owned(st, L"G\\dxgi.dll");
-    return d >= 0 && ieq(st.files[d].mod, MODS[lm].id) && is_dir(g_game + L"Luma\\Bin\\");
-}
-static bool luma_dx12() {
-    int o = opt_index(L"LumaDx12");
-    return o >= 0 && g_sel[o] == 1 && luma3_active();
-}
 // The retired ReShade-based Luma, put in the game by an older Materia: its add-on is on the list.
 static bool old_luma_installed(const State& st) {
     for (const Owned& f : st.files) if (ieq(f.mod, L"Luma") && wild(L"G\\Luma*.addon*", f.dest.c_str())) return true;
@@ -3576,12 +3614,12 @@ static void decide_use(int stack, const ModScan* sc, const State& st, const bool
         if (why) why[m] = short_why;
         if (notes) say(*notes, note);
     };
-    // NVIDIA files: Luma 3.x loads DLSS from Luma\Bin (DX11), RenoDX loads Streamline, DLSS and DLSS 5 (DX12).
-    if (stack == ST_DX11 && !use[luma]) out(nv, L"Needs Luma", L"NVIDIA files aren't used: in DX11 only Luma loads them.");
-    if (stack == ST_DX12 && !use[reno]) out(nv, L"Needs RenoDX", L"NVIDIA files aren't used: in DX12 only RenoDX loads them.");
+    // NVIDIA files: Luma 3.x loads DLSS from Luma\Bin, RenoDX loads Streamline, DLSS and DLSS 5 (DX12).
+    if (luma_mode(stack) && !use[luma]) out(nv, L"Needs Luma", L"NVIDIA files aren't used: in this mode only Luma loads them.");
+    if (stack == ST_DX12 && !use[reno]) out(nv, L"Needs RenoDX", L"NVIDIA files aren't used: in this mode only RenoDX loads them.");
     int rs = mod_index(L"ReShade");                                  // ReShade: RenoDX's loader, or a ReShade64.dll beside Luma
-    if (stack == ST_DX11 && !use[luma]) out(rs, L"Needs Luma", L"ReShade isn't used: in DX11 it runs beside Luma.");
-    if (stack == ST_DX12 && !use[reno]) out(rs, L"Needs RenoDX", L"ReShade isn't used: in DX12 it loads RenoDX.");
+    if (luma_mode(stack) && !use[luma]) out(rs, L"Needs Luma", L"ReShade isn't used: in this mode it runs beside Luma.");
+    if (stack == ST_DX12 && !use[reno]) out(rs, L"Needs RenoDX", L"ReShade isn't used: in this mode it loads RenoDX.");
 }
 // A mod's files go into the game only when each one is audited, NVIDIA-signed or trusted by the user (Install asks).
 // A download that changed since then is "held": its wants are marked, Apply asks again, and until the user says yes
@@ -3800,6 +3838,7 @@ static bool sync_mods(int stack, bool vanilla, bool undo_all, wstr& err, wstr& n
         }
         if (wi < 0) prune_dirs(parent_of(p));
     }
+    drop_own_luma_toml();
     write_state(st);                                                     // saved as it goes: a stop half way loses nothing
     // An FF7R Loader version.dll that Materia does not track (FF7R Configurator 3.x) would run twice: remove it.
     for (const Want& x : w)
@@ -3840,7 +3879,7 @@ static bool sync_mods(int stack, bool vanilla, bool undo_all, wstr& err, wstr& n
     for (const Want& x : w)
         if ((ieq(x.dest, L"G\\dxgi.dll") && x.mod != lm) || ieq(x.dest, L"G\\ReShade64.dll")) reshade = true;
     if (kept_reshade) reshade = true;
-    sync_profile(st, reshade ? wstr(STACKS[stack].id) : wstr());
+    sync_profile(st, reshade && STACKS[stack].folder ? wstr(STACKS[stack].folder) : wstr());
     // Originals whose place is free go back: every one on Uninstall, otherwise those no mod needs any more (also after
     // a run that stopped half way). ReShade's own settings wait while a ReShade of Materia's is in the game.
     if (undo_all || !vanilla)
@@ -3865,21 +3904,35 @@ static bool sync_mods(int stack, bool vanilla, bool undo_all, wstr& err, wstr& n
     return failed == 0;
 }
 
+static wstr luma_dir() { return g_game + L"Luma\\"; }                      // its files, Luma.toml, Luma.log
 static bool mod_ready(int m) { return m >= 0 && scan_mod(m).state == SC_READY; }
 // Materia's Bloom and Vignette win over Luma's and RenoDX's own sliders (EeK's rule): Off writes 0, Game default takes
 // the key out, so the mod's own default applies. A change made in their menus lasts until the next Apply.
 static const char* fx_value(const wchar_t* key) { int o = opt_index(key); return o >= 0 && g_sel[o] == 1 ? "0" : nullptr; }
-// Luma 3.x: Luma.toml beside the game ([Game.PostProcessing] FXBloom, FXVignette; [Luma.SuperResolution] DlssPreset = "L").
-// Luma writes the file on its first run; until then the game's own settings (cvars) carry Materia's choice.
+// Luma 3.x: Luma\\Luma.toml ([Game.PostProcessing] FXBloom, FXVignette; [Luma.SuperResolution] DlssPreset = "L"). Before
+// Luma's first run there is none: Materia starts it, and Luma adds the rest of its settings.
+static bool put_luma_keys(str& t, const char* bloom, const char* vignette, const char* preset) {
+    bool ch = ini_text_put(t, "Game.PostProcessing", "FXBloom", bloom, " = ");
+    ch = ini_text_put(t, "Game.PostProcessing", "FXVignette", vignette, " = ") || ch;
+    return ini_text_put(t, "Luma.SuperResolution", "DlssPreset", preset, " = ") || ch;
+}
 static void luma_toml(wstr& notes) {
-    wstr f = g_game + L"Luma.toml"; str t;
-    if (!is_file(f) || !read_file(f, t)) return;
+    wstr f = luma_dir() + L"Luma.toml"; str t;
+    if (is_file(f) ? !read_file(f, t) : !is_dir(luma_dir() + L"Bin")) return;
     int pr = dlss_preset();
     str letter = pr >= 1 && pr <= 26 ? "\"" + str(1, (char)('A' + pr - 1)) + "\"" : str();
-    bool ch = ini_text_put(t, "Game.PostProcessing", "FXBloom", fx_value(L"Bloom"), " = ");
-    ch = ini_text_put(t, "Game.PostProcessing", "FXVignette", fx_value(L"Vignette"), " = ") || ch;
-    ch = ini_text_put(t, "Luma.SuperResolution", "DlssPreset", letter.empty() ? nullptr : letter.c_str(), " = ") || ch;
-    if (ch && !write_file(f, t)) say(notes, L"Couldn't update Luma.toml, so Luma keeps its own bloom, vignette and DLSS model.");
+    if (!put_luma_keys(t, fx_value(L"Bloom"), fx_value(L"Vignette"), letter.empty() ? nullptr : letter.c_str())) return;
+    if (t.find('=') == str::npos) { DeleteFileW(f.c_str()); return; }     // no settings left in it
+    if (!write_file(f, t))
+        say(notes, L"Couldn't update Luma\\Luma.toml, so Luma keeps its own bloom, vignette and DLSS model.");
+}
+// Luma is out and its Luma.toml holds nothing but Materia's keys: Luma never ran, so the file goes too. With Luma's own
+// settings in it, it waits for Luma's return.
+static void drop_own_luma_toml() {
+    wstr f = luma_dir() + L"Luma.toml"; str t;
+    if (is_dir(luma_dir() + L"Bin") || !is_file(f) || !read_file(f, t)) return;
+    put_luma_keys(t, nullptr, nullptr, nullptr);
+    if (t.find('=') == str::npos) { DeleteFileW(f.c_str()); RemoveDirectoryW(luma_dir().c_str()); }
 }
 // RenoDX: its sliders are in the DX12 ReShade.ini, in each [renodx-preset<n>] section.
 static void renodx_settings(wstr& notes) {
@@ -3900,26 +3953,24 @@ static void renodx_settings(wstr& notes) {
         ch = ini_text_set(d, sec.c_str(), { { "FXBloom", fx_value(L"Bloom") }, { "FXVignette", fx_value(L"Vignette") } }) || ch;
     if (ch && !write_file(ini, d)) say(notes, L"Couldn't update ReShade.ini for RenoDX, so it keeps its own bloom and vignette.");
 }
-// Luma 3.x's settings (Luma.toml), and the DLSS model's needs.
+// Luma 3.x's settings (Luma\\Luma.toml), and the DLSS model's needs.
 static void luma_settings(wstr& notes) {
     if (!mod_on(mod_index(L"Luma"))) return;
+    ini_set(L"Configurator", L"LumaUsed", L"1");                           // so that Uninstall takes its settings and log too
     luma_toml(notes);
     int pr = dlss_preset();
     wstr dll = g_game + L"Luma\\Bin\\DLSS\\nvngx_dlss.dll";
     unsigned long long sr = is_file(dll) ? file_version(dll) : 0;
-    if (g_stack == ST_DX11 && (pr == 12 || pr == 13) && sr && sr < (310ULL << 48 | 5ULL << 32))
+    if (luma_mode(g_stack) && (pr == 12 || pr == 13) && sr && sr < (310ULL << 48 | 5ULL << 32))
         say(notes, L"DLSS model " + preset_name(pr) + L" needs DLSS 310.5 or newer. Add a newer nvngx_dlss.dll to NVIDIA files (Mods tab).");
 }
 // What the selected mode still lacks, after a sync.
 static void mode_notes(wstr& notes) {
     State st = read_state();
     int luma = mod_index(L"Luma"), async = mod_index(L"Async"), reno = mod_index(L"RenoDX");
-    if (g_stack == ST_DX11 && !mod_installed(luma, st))
+    if (luma_mode(g_stack) && !mod_installed(luma, st))
         say(notes, scan_mod(luma).state == SC_OLD ? L"Mods\\Luma holds the old, ReShade-based Luma, which Materia no longer uses. Get Luma 3.x with Download on its row."
-                                                  : L"Luma isn't enabled, so DX11 + Luma has no DLSS or HDR yet. Set it up on the Mods tab.");
-    { int o = opt_index(L"LumaDx12");
-      if (g_stack == ST_DX11 && o >= 0 && g_sel[o] == 1)
-          say(notes, luma_dx12() ? L"Luma runs on DX12 (experimental)." : L"Luma on DX12 needs Luma enabled, so the game stays on DX11."); }
+                                                  : L"Luma isn't enabled, so this mode has no DLSS or HDR yet. Set it up on the Mods tab.");
     if (g_stack == ST_DX12 && !mod_installed(async, st) && !scs_recorder())
         say(notes, L"Async Shader Compile isn't enabled, so DX12 may stutter. Set it up on the Mods tab.");
     bool dlss5 = false;                                              // RenoDX with a DLSS 5 runtime: its needs
@@ -4007,7 +4058,8 @@ static bool restore_vanilla(wstr& msg) {
     int n = 0;
     bool scs = scs_recorder();
     for (const wstr& f : list_dir(g_game, L"*", true)) {
-        if (matches(f, APP_FILES) || ieq(f, L"materia") || ieq(f, L"Luma.toml")) continue;   // Luma's settings wait for Apply; nothing reads them
+        if (matches(f, APP_FILES) || ieq(f, L"materia")) continue;
+        if (ieq(f, L"Luma") && !is_dir(luma_dir() + L"Bin")) continue;       // only Luma's settings are left in it: they wait for Apply
         if (scs_file(f, scs)) continue;
         bool mod = matches(f, MOD_EXTRA) || matches(f, DX11_FILES) || matches(f, DX12_FILES) || matches(f, SHARED_FILES) ||
                    matches(f, NVIDIA_FILES) || (ieq(f, L"scripts") && !list_dir(g_game + f, L"*.asi", false).empty());
@@ -4029,10 +4081,13 @@ static bool uninstall_all(wstr& msg) {
     g_denied = false;
     wstr err, notes;
     int lm = mod_index(L"Luma");
-    bool luma = mod_on(lm) || mod_installed(lm, read_state());
+    bool luma = mod_on(lm) || mod_installed(lm, read_state()) || ini_get(L"Configurator", L"LumaUsed", L"0") == L"1";
     if (!sync_mods(g_stack, true, true, err, notes)) { msg = err; return false; }
     int n = 0; wstr failed;
-    if (luma) for (const wchar_t* f : { L"Luma.toml", L"Luma.log" }) remove_entry(g_game + f, n, failed);   // what the Luma it installed wrote
+    if (luma) {                                                            // what the Luma it installed wrote
+        for (const wchar_t* f : { L"Luma.toml", L"Luma.log", L"Cache", L"Dump" }) remove_entry(luma_dir() + f, n, failed);
+        RemoveDirectoryW(luma_dir().c_str());                              // unless something else is in it
+    }
     for (const wstr& f : list_dir(g_game, L"*", true))
         if (matches(f, APP_FILES)) remove_entry(g_game + f, n, failed);
     for (const wchar_t* sub : { L"installed.txt", L"installed.txt.tmp", L"materia.log", L"reshade", L"keep", L"gen" }) remove_entry(state_dir() + sub, n, failed);
@@ -4072,18 +4127,17 @@ static int mod_need(int m, int stack) {
     wstr id = MODS[m].id;
     if (id == L"Loader") return 2;
     if (stack == g_stack && !g_super[m].empty()) return 0;
-    if (id == L"Luma") return stack == ST_DX11 ? 2 : 0;
+    if (id == L"Luma") return luma_mode(stack) ? 2 : 0;
     if (id == L"Async") return stack == ST_DX12 ? 2 : 0;
     if (id == L"ReShade" && stack == ST_DX12 && mod_on(mod_index(L"RenoDX"))) return 2;   // RenoDX is a ReShade add-on
     if (MODS[m].kind == K_INSTALLER) return 1;
     return (MODS[m].modes & STACK_MASK[stack]) ? 1 : 0;
 }
-static const wchar_t* STACK_SHORT[ST_COUNT] = { L"DX11 + Luma", L"DX12 + Async", L"DX12, no mods", L"Game default" };
 static wstr modes_text(int m) {
     int md = MODS[m].modes;
     if (md == M_ALL) return L"every mode";
-    if (md == (M_DX11 | M_DX12)) return L"DX11 and DX12";
-    return md == M_DX11 ? L"DX11 + Luma" : L"DX12 + Async";
+    if (md == (M_LUMA | M_DX12)) return L"the modes with mods";
+    return md == M_LUMA ? L"a Luma mode" : L"DX12 + Async";
 }
 static wstr scan_problem(int m, const ModScan& s) {
     wstr f = mod_label(m);
@@ -4148,9 +4202,9 @@ static void update_mode_tags(const State& st) {
     int luma = mod_index(L"Luma"), async = mod_index(L"Async");
     for (int s = 0; s < ST_COUNT; ++s) {
         wstr need;
-        if (s == ST_DX11 && !mod_installed(luma, st)) need = L"Luma";
+        if (luma_mode(s) && !mod_installed(luma, st)) need = L"Luma";
         if (s == ST_DX12 && !mod_installed(async, st) && !scs_recorder()) need = L"Async";
-        bool has_mods = s == ST_DX11 || s == ST_DX12;
+        bool has_mods = s == ST_DX12 || luma_mode(s);
         g_mode_tag[s] = !has_mods || vanilla_mode() ? wstr() : need.empty() ? wstr(L"Ready") : L"Needs " + need;
         g_mode_tag_tone[s] = need.empty() ? TONE_GOOD : TONE_WARN;
         if (g_radio[s]) InvalidateRect(g_radio[s], nullptr, FALSE);
@@ -4158,9 +4212,42 @@ static void update_mode_tags(const State& st) {
 }
 // Mods list rows: a mod's index, or a group's heading (-1 - group).
 static int selected_mod();
-static void refresh_mod_list() {
-    for (int m = 0; m < MOD_COUNT; ++m) g_scan[m] = scan_mod(m);
+// Mods list columns (DU): Mod, Needed and Status show their texts whole, What it does and Download get the rest. A
+// width the user set (g_mods_col_user) stays.
+static void fit_mod_columns() {
+    if (!g_mods_list) return;
+    static int grown[5];                                              // a width once needed stays, so states changing don't move the columns
+    RECT lr; GetClientRect(g_mods_list, &lr);                         // (client: inside the scrollbar, so no sideways scrolling)
+    int need[5], w[5], left = MulDiv(lr.right, 96, g_dpi) - 4;
+    for (int i = 0; i < 5; ++i) {
+        need[i] = to_du(list_fit_width(g_mods_list, i));
+        if (i == 1 || i == 3) continue;
+        if (i == 2) need[i] = std::max(need[i], to_du(text_width(g_font, L"Not in this mode")) + 2 * LIST_PAD);
+        if (i == 4) need[i] = std::max(need[i], to_du(text_width(g_font, L"Needed for this mode")) + 2 * LIST_PAD);
+        need[i] = grown[i] = std::max(grown[i], std::min(need[i], i == 4 ? 230 : 210));
+    }
+    for (int i = 0; i < 5; ++i) if (g_mods_col_user[i]) w[i] = g_mods_col_user[i]; else if (i != 1 && i != 3) w[i] = need[i]; else w[i] = 0;
+    for (int i = 0; i < 5; ++i) left -= w[i];
+    if (!w[1] && !w[3]) {                                             // the two with long texts share what is left
+        int half = left / 2;
+        w[3] = need[3] <= half ? need[3] : need[1] <= half ? left - need[1] : half;
+        w[3] = std::max(140, w[3]); w[1] = std::max(140, left - w[3]);
+    } else for (int i : { 1, 3 }) if (!w[i]) w[i] = std::max(140, left);
+    g_mods_col_setting = true;
+    for (int i = 0; i < 5; ++i) if (ListView_GetColumnWidth(g_mods_list, i) != S(w[i])) ListView_SetColumnWidth(g_mods_list, i, S(w[i]));
+    g_mods_col_setting = false;
+}
+// Into g_scan. The window may paint from it meanwhile, so the new scans go in when all are done.
+static void scan_all_mods(bool keep_input = false) {
+    std::vector<ModScan> sc(MOD_COUNT);
+    off_ui(L"Checking your mods\x2026", [&] { for (int m = 0; m < MOD_COUNT; ++m) sc[m] = scan_mod(m); }, keep_input);
+    std::copy(sc.begin(), sc.end(), g_scan);
     update_super();
+}
+static bool g_scan_later = false;                                       // start: the window is laid out first
+static void refresh_mod_list() {
+    if (g_busy || g_scan_later) return;                                     // (whoever is busy refreshes when done)
+    scan_all_mods(true);
     State st = read_state();
     update_mode_tags(st);
     if (!g_mods_list) return;
@@ -4196,6 +4283,7 @@ static void refresh_mod_list() {
         }
     }
     if (selrow >= 0) ListView_SetItemState(g_mods_list, selrow, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+    fit_mod_columns();
     SendMessageW(g_mods_list, WM_SETREDRAW, TRUE, 0);
     InvalidateRect(g_mods_list, nullptr, TRUE);
     g_summary_tone = vanilla_mode() ? TONE_WARN : !miss_names.empty() ? TONE_BAD : TONE_GOOD;
@@ -4231,7 +4319,7 @@ static LRESULT mods_list_draw(NMLVCUSTOMDRAW* cd) {
         ListView_GetSubItemRect(lv, item, sub, LVIR_BOUNDS, &r);
         if (sub == 0) r.right = r.left + ListView_GetColumnWidth(lv, 0);   // subitem 0's bounds are the whole row
         if (m < 0) sel = false;                                            // a group heading: never drawn selected
-        HBRUSH bg = CreateSolidBrush(sel ? col::selected : col::field); FillRect(cd->nmcd.hdc, &r, bg); DeleteObject(bg);
+        fill_rect(cd->nmcd.hdc, r, sel ? col::selected : col::field);
         if (m < 0 && m >= -G_COUNT && sub == 0) {                          // its name: bold, muted
             r.left += S(LIST_PAD); r.right -= S(6);
             HGDIOBJ of = SelectObject(cd->nmcd.hdc, g_bold);
@@ -4312,17 +4400,23 @@ static void refresh_mod_buttons() {
 
 // ---- enable / disable one mod
 static bool apply_all(wstr& summary);
+static int task_dialog(HWND h, const wchar_t* main, const wstr& content, const TASKDIALOG_BUTTON* b, int nb, TASKDIALOG_COMMON_BUTTON_FLAGS common,
+                       PCWSTR icon = nullptr, int def = 0);
+// A question with two buttons that say what they do. Esc is 'no'.
+static bool ask_task(HWND owner, const wstr& head, const wstr& text, const wchar_t* yes, const wchar_t* no, bool yes_default) {
+    TASKDIALOG_BUTTON b[] = { { IDOK, yes }, { IDCANCEL, no } };
+    return task_dialog(owner, head.c_str(), text, b, 2, 0, nullptr, yes_default ? IDOK : IDCANCEL) == IDOK;
+}
 // Files that are not audited: the user decides (owner null = command line: --allow-unverified).
 static bool ask_unverified(HWND owner, const Held& h) {
     if (!owner) return g_allow_unverified;
-    wstr q = wstr(MODS[h.mod].name) + L": these files are not on Materia's audited list:\n\n" + list_text(h.files, 6) +
-             L"\n\nThey may be a newer build. Enable anyway? Materia then trusts these exact files.";
-    return td_message_box(owner, q.c_str(), APP_TITLE, MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES;
+    return ask_task(owner, L"Use this build of " + wstr(MODS[h.mod].name) + L"?", L"These files aren't on Materia's audited list, maybe because they're newer:\n" +
+                    list_text(h.files, 6) + L"\n\nIf you got them from the mod's own page, you can trust them.", L"Trust and use", L"Not now", false);
 }
 // Before Apply: downloads that changed since they were installed (or a ReShade borrowed from a mod never installed).
 static void review_held(HWND owner) {
     wstr notes; std::vector<Held> held;
-    wanted(g_stack, false, notes, nullptr, &held);
+    off_ui(L"Checking your mods\x2026", [&] { wanted(g_stack, false, notes, nullptr, &held); });
     for (const Held& h : held) {
         bool yes = ask_unverified(owner, h);
         if (g_scans) g_scans->clear();                                    // the question was open for a while: scan again
@@ -4337,24 +4431,19 @@ static bool move_all(const wstr& from, const wstr& to, wstr* failed = nullptr) {
 }
 // After files moved in the Mods folder: find the mods again.
 static void invalidate_scans() { g_found.clear(); if (g_scans) g_scans->clear(); }
-// Luma on DX12: the game's renderer and the DX12 settings file follow Luma in and out, as after an Apply.
-static bool follow_luma(bool was, wstr& err, wstr& notes) {
-    bool now = luma_dx12();
-    if (now == was) return true;
-    if (!ini_set(L"Stack", L"Mode", now ? L"DX12" : STACKS[g_stack].mode)) { err = L"Could not write " + g_ini + L"."; return false; }
-    return write_dx12_file(err, notes);
-}
 static bool mod_install(HWND owner, int m, wstr& msg) {
     const ModDef& d = MODS[m];
     if (d.kind == K_STATUS) { msg = L"FF7R Loader comes with Materia: Apply puts it in the game."; return false; }
-    ModScan s = scan_mod(m);
+    const wstr checking = L"Checking " + wstr(d.name) + L"\x2026";
+    ModScan s;
+    off_ui(checking, [&] { s = scan_mod(m); });
     if (s.state == SC_MISSING && !s.loose.empty()) {                    // its file is loose in the Mods folder: move it in
         wstr q = L"Move " + list_text(s.loose) + L" from the Mods folder into " + mod_label(m) + L"?";
         if (owner && td_message_box(owner, q.c_str(), APP_TITLE, MB_YESNO | MB_ICONQUESTION) != IDYES) { msg = scan_problem(m, s); return false; }
         for (const wstr& n : s.loose)
             if (!move_file(mods_dir() + n, s.root + n)) { msg = L"Could not move " + n + L" into " + mod_label(m) + L"."; return false; }
         if (g_scans) g_scans->clear();
-        s = scan_mod(m);
+        off_ui(checking, [&] { s = scan_mod(m); });
     }
     if (s.state == SC_WRONG) {                                          // another mod's download: to its own folder, if free
         int o = mod_index(s.other);
@@ -4385,13 +4474,16 @@ static bool mod_install(HWND owner, int m, wstr& msg) {
         }
         msg = L"Could not start " + exe; return false;
     }
-    bool ok, was = luma_dx12();
+    const bool update = !vanilla_mode() && (mod_on(m) || mod_installed(m, read_state()));   // it is in the game: new files for it
+    bool ok;
     set_mod_on(m, true);
     wstr err, notes;
-    if (vanilla_mode()) { ok = apply_all(notes); if (!ok) err = notes; notes.clear(); }
-    else ok = sync_mods(g_stack, false, false, err, notes) && follow_luma(was, err, notes);
+    off_ui(L"Putting " + wstr(d.name) + L" in the game\x2026", [&] {
+        if (vanilla_mode()) { ok = apply_all(notes); if (!ok) err = notes; notes.clear(); }
+        else ok = sync_mods(g_stack, false, false, err, notes);
+    });
     if (!ok) { msg = wstr(d.name) + L": " + err; return false; }
-    if (d.modes & STACK_MASK[g_stack]) { msg = wstr(d.name) + L" enabled."; mode_notes(notes); }
+    if (d.modes & STACK_MASK[g_stack]) { msg = wstr(d.name) + (update ? L": the game now has the new files." : L" enabled."); mode_notes(notes); }
     else msg = wstr(d.name) + L" is enabled. It goes in when you use " + modes_text(m) + L".";
     msg += notes;
     return true;
@@ -4400,25 +4492,50 @@ static bool mod_remove(int m, wstr& msg) {
     const ModDef& d = MODS[m];
     if (d.kind == K_INSTALLER) { open_path(L"ms-settings:appsfeatures"); msg = L"Uninstall SCSKiller in Windows Settings, Apps."; return true; }
     if (d.kind != K_FILES) return false;
-    bool was = luma_dx12();
     set_mod_on(m, false);
-    wstr err, notes;
-    if (!sync_mods(g_stack, vanilla_mode(), false, err, notes) || !follow_luma(was, err, notes)) { msg = wstr(d.name) + L": " + err; return false; }
+    wstr err, notes; bool ok;
+    off_ui(L"Taking " + wstr(d.name) + L" out of the game\x2026", [&] { ok = sync_mods(g_stack, vanilla_mode(), false, err, notes); });
+    if (!ok) { msg = wstr(d.name) + L": " + err; return false; }
     msg = wstr(d.name) + L" disabled." + notes;
     return true;
 }
 // ---- Install...: a downloaded archive (zip, 7z, rar; ReShade's setup is a zip inside an exe), a single mod file or
-// an unzipped folder goes into the Mods folder of the mod it holds. Archives are opened with Windows' own tar.exe: zip
-// on every Windows 10 and 11, 7z and rar on newer Windows 11. Only the newest download of a mod is kept: what was in its
-// folder before goes to the Recycle Bin (the app asks first). NVIDIA files are several downloads side by side, a folder
-// each in Mods\\NVIDIA: there only the copies a new download brings a same or newer version of go.
-static void pump() {                                                      // keeps the window painting during long steps
-    if (g_cli) return;
+// an unzipped folder goes into the Mods folder of the mod it holds, without the files the game has no use for. Archives
+// are opened with Windows' own tar.exe: zip on every Windows 10 and 11, 7z and rar on newer Windows 11. Only the newest
+// download of a mod is kept: what was in its folder before goes to the Recycle Bin (the app asks first, and says when
+// it is the same version). NVIDIA files are several downloads side by side, a folder each in Mods\\NVIDIA: there only
+// the copies a new download brings a same or newer version of go.
+// Keeps the window painting and moving. Clicks and keys are dropped, or with keep_input wait for their turn.
+static void pump(bool keep_input) {
     MSG msg;
-    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE | (keep_input ? PM_QS_PAINT | PM_QS_POSTMESSAGE | PM_QS_SENDMESSAGE : 0))) {
         if (msg.message == WM_QUIT) { PostQuitMessage((int)msg.wParam); return; }   // for the main loop
+        const UINT k = msg.message;                                        // (a button or key that comes up is let through: nothing stays pressed)
+        if (((k >= WM_KEYFIRST && k <= WM_KEYLAST) || (k > WM_MOUSEMOVE && k <= WM_MOUSELAST)) && k != WM_KEYUP && k != WM_LBUTTONUP) continue;
         TranslateMessage(&msg); DispatchMessageW(&msg);
     }
+}
+static DWORD WINAPI off_ui_thread(LPVOID p) {
+    bool com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE));   // the Recycle Bin wants it
+    (*(const std::function<void()>*)p)();
+    if (com) CoUninitialize();
+    return 0;
+}
+static void off_ui(const wstr& what, const std::function<void()>& work, bool keep_input) {
+    HANDLE t = g_cli || g_busy || !g_main ? nullptr : CreateThread(nullptr, 0, off_ui_thread, (LPVOID)&work, 0, nullptr);
+    if (!t) { work(); return; }
+    if (WaitForSingleObject(t, 60) != WAIT_OBJECT_0) {
+        g_busy = true;
+        if (!IsWindowVisible(g_main)) { ShowWindow(g_main, SW_SHOW); UpdateWindow(g_main); }   // a slow start: the window comes first
+        wchar_t before[512] = L""; GetWindowTextW(g_status, before, 512);
+        SetWindowTextW(g_status, what.c_str());
+        const DWORD wake = keep_input ? QS_PAINT | QS_POSTMESSAGE | QS_SENDMESSAGE | QS_TIMER : QS_ALLINPUT;
+        while (MsgWaitForMultipleObjects(1, &t, FALSE, 40, wake) != WAIT_OBJECT_0) { pump(keep_input); InvalidateRect(g_status, nullptr, FALSE); }
+        g_busy = false;
+        SetWindowTextW(g_status, before);
+        InvalidateRect(g_status, nullptr, FALSE);
+    }
+    CloseHandle(t);
 }
 static bool untar(const wstr& archive, const wstr& into) {
     wchar_t sys[MAX_PATH]; UINT n = GetSystemDirectoryW(sys, MAX_PATH);
@@ -4429,14 +4546,14 @@ static bool untar(const wstr& archive, const wstr& into) {
     STARTUPINFOW si = {}; si.cb = sizeof(si); PROCESS_INFORMATION pi = {};
     if (!CreateProcessW(tar.c_str(), &cmd[0], nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) return false;
     CloseHandle(pi.hThread);
-    while (MsgWaitForMultipleObjects(1, &pi.hProcess, FALSE, INFINITE, QS_ALLINPUT) != WAIT_OBJECT_0) pump();
+    WaitForSingleObject(pi.hProcess, INFINITE);
     DWORD code = 1; GetExitCodeProcess(pi.hProcess, &code); CloseHandle(pi.hProcess);
     return code == 0 && !list_dir(dir, L"*", true).empty();
 }
 static bool copy_tree(const wstr& from, const wstr& to) {
     std::vector<wstr> all; walk(from, L"", all, 0);
     mkdirs(to);
-    for (const wstr& r : all) { if (!copy_file(with_slash(from) + r, with_slash(to) + r)) return false; pump(); }
+    for (const wstr& r : all) if (!copy_file(with_slash(from) + r, with_slash(to) + r)) return false;
     return true;
 }
 // Sends a file or folder to the Recycle Bin. With a window, Windows asks first if it can only delete it for good.
@@ -4467,97 +4584,200 @@ static std::vector<wstr> superseded(const wstr& dir, const wstr& box) {
     }
     return out;
 }
-// Returns the mod it went to, -1 (msg says why) or -2: the user kept the download already there. With 'ask', a window,
-// it asks before replacing one; the command line replaces it.
-static int add_download(const wstr& path_in, wstr& msg, HWND ask = nullptr) {
-    wstr path = full_path(path_in);
-    while (path.size() > 3 && (path.back() == L'\\' || path.back() == L'/')) path.pop_back();
-    wstr name = file_part(path), stem = name, work = mods_dir() + L"_adding\\";
-    if (!exists(path)) { msg = L"Not found: " + path; return -1; }
+// What a download is beside the one already there.
+enum { DL_NONE, DL_SAME, DL_EQUAL, DL_NEWER, DL_OLDER, DL_UNKNOWN };       // NONE: nothing there; EQUAL: same version, other files
+static const wchar_t* const DL_NAMES[] = { L"new", L"same files", L"same version", L"newer", L"older", L"unknown version" };
+static wstr main_file(int m, const ModScan& s) {                           // the file that stands for the mod's version
+    for (const wstr& alt : split(split(MODS[m].main, L';')[0].c_str(), L'|'))
+        for (const ModItem& it : s.items) if (wild(alt.c_str(), file_part(it.src).c_str())) return it.src;
+    return L"";
+}
+// "3.1" (an audited build's name), "6.9.1" (the file's own version; 'full' with its last part), or empty.
+static wstr download_version(int m, const ModScan& s, bool full = false) {
+    if (!s.build.empty()) return s.build.substr(0, s.build.find(L','));
+    unsigned long long v = file_version(main_file(m, s));
+    return version_text(full ? v : v & ~0xFFFFULL);
+}
+static wstr file_date(const wstr& p) {
+    WIN32_FILE_ATTRIBUTE_DATA fa; SYSTEMTIME t; wchar_t b[64] = L"";
+    if (GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &fa) && FileTimeToSystemTime(&fa.ftLastWriteTime, &t))
+        GetDateFormatEx(L"en-US", 0, &t, L"MMM d, yyyy", b, 64, nullptr);
+    return b;
+}
+static int compare_downloads(int m, const ModScan& now, const ModScan& neu) {
+    if (now.state != SC_READY || neu.state != SC_READY) return DL_NONE;
+    bool same = flat_mod(MODS[m]) || now.items.size() == neu.items.size(), newer = false, older = false;
+    for (const ModItem& it : neu.items) {
+        const ModItem* o = nullptr; for (const ModItem& x : now.items) if (ieq(x.dest, it.dest)) o = &x;
+        unsigned long long a = o ? file_version(o->src) : 0, b = file_version(it.src);
+        str ha, hb;
+        if (!o || !sha256_file(o->src, ha) || !sha256_file(it.src, hb) || ha != hb) same = false;
+        if (!o || b > a) newer = true; else if (b < a) older = true;
+    }
+    if (same) return DL_SAME;
+    if (flat_mod(MODS[m])) return newer ? DL_NEWER : older ? DL_OLDER : DL_EQUAL;
+    if (const Newest* n = newer_build(MODS[m].id, now.build)) if (ieq(neu.build, n->build)) return DL_NEWER;
+    if (const Newest* n = newer_build(MODS[m].id, neu.build)) if (ieq(now.build, n->build)) return DL_OLDER;
+    unsigned long long a = file_version(main_file(m, now)), b = file_version(main_file(m, neu));
+    return !a || !b ? DL_UNKNOWN : b > a ? DL_NEWER : b < a ? DL_OLDER : DL_EQUAL;
+}
+// One download on its way in: open_download (unpack, recognize, compare), the question, then place_download.
+struct Download {
+    wstr path, name, stem, work, box, at, msg;                             // at: where a moved download sits meanwhile
+    int m = -1, verdict = DL_NONE;
+    bool dir = false, inside = false, moved = false;                       // inside: already in the Mods folder, so moved, not copied
+    ModScan now, neu;
+    std::vector<wstr> old, dropped;                                        // what it replaces, under dest; what stayed behind
+    wstr dest, to;
+    bool fail(const wstr& why) {
+        if (moved) {                                                       // the user's download goes back where it was, whole
+            for (const wstr& r : dropped) move_file(work + L"_old\\_extra\\" + r, box + r);
+            move_file(at, path);
+        }
+        if (exists(work)) delete_tree(work);
+        msg = why; return false;
+    }
+};
+static bool open_download(Download& a) {
+    while (a.path.size() > 3 && (a.path.back() == L'\\' || a.path.back() == L'/')) a.path.pop_back();
+    const wstr& path = a.path;
+    const wstr name = a.name = file_part(path);
+    a.stem = name; a.work = mods_dir() + L"_adding\\";
+    if (!exists(path)) { a.msg = L"Not found: " + path; return false; }
     if (ieq(with_slash(path), mods_dir()) || (ieq(with_slash(parent_of(path)), mods_dir()) && mod_index(name) >= 0)) {
-        msg = name + L" is already a Mods folder. Pick its download instead."; return -1;
+        a.msg = name + L" is already a Mods folder. Pick its download instead."; return false;
     }
-    bool inside = ieq(with_slash(parent_of(path)), mods_dir());              // already in the Mods folder: moved, not copied
-    bool dir = is_dir(path), moved = false;
-    if (!dir && stem.find_last_of(L'.') != wstr::npos) stem = stem.substr(0, stem.find_last_of(L'.'));
-    wstr box = work + stem + L"\\", at = dir ? work + stem : box + name;     // at: where a moved download sits meanwhile
-    if (exists(work) && !recycle(ask, work)) {                                 // a run that stopped half way left a download there
-        msg = L"Couldn't clear Mods\\_adding, left from an interrupted Install\x2026. Move or delete that folder, then try again."; return -1;
+    a.inside = ieq(with_slash(parent_of(path)), mods_dir());
+    a.dir = is_dir(path);
+    if (!a.dir && name.find_last_of(L'.') != wstr::npos) a.stem = name.substr(0, name.find_last_of(L'.'));
+    a.box = a.work + a.stem + L"\\"; a.at = a.dir ? a.work + a.stem : a.box + name;
+    if (exists(a.work) && !recycle(g_main, a.work)) {                          // a run that stopped half way left a download there
+        a.msg = L"Couldn't clear Mods\\_adding, left from an interrupted Install\x2026. Move or delete that folder, then try again."; return false;
     }
-    if (dir) {                                                                // looked at before anything is copied
+    if (a.dir) {                                                              // looked at before anything is copied
         wstr d = with_slash(path);
         for (const wstr& in : { mods_dir(), g_game, g_self_dir })
-            if (ieq(in.substr(0, d.size()), d)) { msg = name + L" holds more than one mod's download. Pick the mod's own folder."; return -1; }
-        if (detect_folder(d) < 0) { msg = name + L" isn't a mod Materia knows. Pick the folder you extracted the download to."; return -1; }
-        if (tree_size(d) > MAX_DOWNLOAD) { msg = name + L" is too big for one mod's download. Pick the mod's own folder."; return -1; }
+            if (ieq(in.substr(0, d.size()), d)) { a.msg = name + L" holds more than one mod's download. Pick the mod's own folder."; return false; }
+        if (detect_folder(d) < 0) { a.msg = name + L" isn't a mod Materia knows. Pick the folder you extracted the download to."; return false; }
+        if (tree_size(d) > MAX_DOWNLOAD) { a.msg = name + L" is too big for one mod's download. Pick the mod's own folder."; return false; }
     }
     bool ok;
-    if (dir) ok = inside ? (moved = move_file(path, at)) : copy_tree(path, box);
+    if (a.dir) ok = a.inside ? (a.moved = move_file(path, a.at)) : copy_tree(path, a.box);
     else {
-        ok = (matches(name, ARCHIVE_EXT) || wild(L"*.exe", name.c_str())) && untar(path, box);
+        ok = (matches(name, ARCHIVE_EXT) || wild(L"*.exe", name.c_str())) && untar(path, a.box);
         if (!ok && !matches(name, ARCHIVE_EXT)) {                            // a mod that is one file (an add-on, a setup)
-            if (exists(work)) delete_tree(work);
-            ok = inside ? (moved = move_file(path, at)) : copy_file(path, at);
+            if (exists(a.work)) delete_tree(a.work);
+            ok = a.inside ? (a.moved = move_file(path, a.at)) : copy_file(path, a.at);
         }
     }
-    auto fail = [&](const wstr& why) {
-        if (moved) move_file(at, path);                                      // the user's download goes back where it was
-        if (exists(work)) delete_tree(work);
-        msg = why; return -1;
-    };
-    if (!ok) return matches(name, ARCHIVE_EXT) ? fail(L"Windows couldn't open " + name + L". Extract it (7-Zip, or right-click it and Extract All), then add the folder.")
-                                              : fail(L"Could not copy " + name + L" into the Mods folder.");
-    int m = detect_folder(box);
+    if (!ok) return matches(name, ARCHIVE_EXT) ? a.fail(L"Windows couldn't open " + name + L". Extract it (7-Zip, or right-click it and Extract All), then add the folder.")
+                                              : a.fail(L"Could not copy " + name + L" into the Mods folder.");
+    const int m = a.m = detect_folder(a.box);
     if (m < 0 || MODS[m].kind == K_STATUS)
-        return fail(name + L" isn't a mod Materia knows. If it's an archive Windows can't open, extract it first and add the folder.");
-    wstr dest = mods_dir() + MODS[m].id + L"\\", to = dest, kept = work + L"_old\\";
-    std::vector<wstr> old = list_dir(dest, L"*", true);                       // what it replaces, under dest
-    if (flat_mod(MODS[m])) { old = superseded(dest, box); to = with_slash(unique_path(dest + stem)); }
-    if (!old.empty() && ask) {
-        wstr q = L"Mods\\" + wstr(MODS[m].id) + L" already has a " + MODS[m].name + L" download. Replace it with " + name +
-                 L"?\n\nThe old files go to the Recycle Bin.";
-        if (flat_mod(MODS[m])) q = L"Replace older NVIDIA files with " + name + L"?\n\nThese go to the Recycle Bin: " + list_text(old, 6) + L".";
-        int a = td_message_box(ask, q.c_str(), APP_TITLE, MB_YESNO | MB_ICONQUESTION);
-        EnableWindow(ask, FALSE);                                             // the dialog gave the window back: still busy
-        if (a != IDYES) { fail(L""); msg = L"Kept the download in Mods\\" + wstr(MODS[m].id) + L"."; return -2; }
+        return a.fail(name + L" isn't a mod Materia knows. If it's an archive Windows can't open, extract it first and add the folder.");
+    a.neu = scan_dir(m, a.box, false);
+    if (a.neu.state == SC_READY) {                                           // only the files the game uses go on
+        std::vector<wstr> all; walk(a.box, L"", all, 0);
+        for (const wstr& r : all) {
+            bool need = false; for (const ModItem& it : a.neu.items) need = need || ieq(it.src, a.box + r);
+            if (need) continue;
+            SetFileAttributesW((a.box + r).c_str(), FILE_ATTRIBUTE_NORMAL);
+            if (a.moved ? move_file(a.box + r, a.work + L"_old\\_extra\\" + r) : DeleteFileW((a.box + r).c_str()) != 0) a.dropped.push_back(r);
+        }
+        for (const wstr& n : list_dir(a.box, L"*", true)) if (is_dir(a.box + n)) remove_empty_tree(a.box + n);
     }
+    a.dest = mods_dir() + MODS[m].id + L"\\"; a.to = a.dest;
+    a.now = scan_mod_now(m);
+    a.verdict = compare_downloads(m, a.now, a.neu);
+    if (flat_mod(MODS[m])) { a.old = superseded(a.dest, a.box); a.to = with_slash(unique_path(a.dest + a.stem)); }
+    else {
+        a.old = list_dir(a.dest, L"*", true);
+        if (!a.old.empty() && a.verdict == DL_NONE) a.verdict = DL_UNKNOWN;   // something is there, whatever it is
+    }
+    return true;
+}
+// Replace what is there? Says whether this is the same version, a newer or an older one. No question when nothing is
+// there, or when NVIDIA files only add to each other.
+static bool ask_replace(HWND h, const Download& a) {
+    const int m = a.m; const wstr mod = MODS[m].name;
+    if (a.verdict == DL_NONE || (flat_mod(MODS[m]) && a.verdict == DL_NEWER && a.old.empty())) return true;
+    const wstr bin = a.old.empty() ? L"" : L" The old files go to the Recycle Bin.";
+    if (flat_mod(MODS[m])) switch (a.verdict) {
+        case DL_NEWER: return ask_task(h, L"Update NVIDIA files?", L"This download has: " + a.neu.build + L".\nIt replaces: " + list_text(a.old, 4) + L"." + bin, L"Update", L"Not now", true);
+        case DL_OLDER: return ask_task(h, L"You already have newer NVIDIA files", L"Nothing in " + a.name + L" is newer than what you have. Add it anyway?", L"Add anyway", L"Keep mine", false);
+        default: return ask_task(h, L"You already have these NVIDIA files", L"This download has the same versions: " + a.neu.build + L". Replace them anyway?", L"Replace anyway", L"Keep mine", false);
+    }
+    wstr was = download_version(m, a.now), is = download_version(m, a.neu);
+    if (was == is && a.verdict != DL_SAME && a.verdict != DL_EQUAL) { was = download_version(m, a.now, true); is = download_version(m, a.neu, true); }
+    const wstr mine = mod + (was.empty() ? L"" : L" " + was);
+    switch (a.verdict) {
+    case DL_SAME: return ask_task(h, L"You already have " + (was.empty() ? L"this " + mod + L" download" : mine), L"These are the same files. Replace them anyway?", L"Replace anyway", L"Keep mine", false);
+    case DL_EQUAL: return ask_task(h, L"You already have " + mine, L"This download is the same version, but some files are different. Replace yours anyway?" + bin, L"Replace anyway", L"Keep mine", false);
+    case DL_NEWER: return ask_task(h, L"Update " + mine + L" to " + is + L"?", L"This download is newer." + bin, L"Update", L"Not now", true);
+    case DL_OLDER: return ask_task(h, L"Replace " + mine + L" with the older " + is + L"?", L"Yours is newer." + bin, L"Use the older one", L"Keep mine", false);
+    }
+    wstr d1 = file_date(main_file(m, a.now)), d2 = file_date(main_file(m, a.neu)), when;
+    if (!d1.empty() && !d2.empty() && d1 != d2) when = L"Materia can't read its version. Its files are from " + d2 + L", yours are from " + d1 + L".";
+    else when = L"Materia can't tell which one is newer.";
+    return ask_task(h, L"Replace " + mine + L" with " + (is.empty() ? a.name : is) + L"?", when + bin, L"Replace", L"Keep mine", true);
+}
+static bool place_download(Download& a) {
+    const ModDef& d = MODS[a.m];
+    const wstr kept = a.work + L"_old\\";
     wstr bad; bool out = true;
-    for (const wstr& n : old) if (out && !move_file(dest + n, kept + n)) { bad = n; out = false; }
-    bool in = out && move_all(box, to, &bad);
+    for (const wstr& n : a.old) if (out && !move_file(a.dest + n, kept + n)) { bad = n; out = false; }
+    bool in = out && move_all(a.box, a.to, &bad);
     auto undo = [&]() {                                                     // the folder goes back as it was
-        if (out) move_all(to, box);
-        if (!ieq(to, dest)) RemoveDirectoryW(to.c_str());
-        for (const wstr& n : old) if (exists(kept + n)) move_file(kept + n, dest + n);
+        if (out) move_all(a.to, a.box);
+        if (!ieq(a.to, a.dest)) RemoveDirectoryW(a.to.c_str());
+        for (const wstr& n : a.old) if (exists(kept + n)) move_file(kept + n, a.dest + n);
     };
-    if (!in) { undo(); return fail(L"Could not move " + bad + L" in Mods\\" + MODS[m].id + L" (is a program using it?). Nothing changed there."); }
-    if (!old.empty() && !recycle(ask, kept)) {
-        undo(); return fail(L"Couldn't send the old files in Mods\\" + wstr(MODS[m].id) + L" to the Recycle Bin, so nothing changed there.");
+    if (!in) { undo(); return a.fail(L"Could not move " + bad + L" in Mods\\" + d.id + L" (is a program using it?). Nothing changed there."); }
+    if (exists(kept) && !recycle(g_main, kept)) {
+        undo(); return a.fail(L"Couldn't send the old files in Mods\\" + wstr(d.id) + L" to the Recycle Bin, so nothing changed there.");
     }
-    delete_tree(work);
+    delete_tree(a.work);
     invalidate_scans();
-    msg = wstr(MODS[m].name) + L" added to Mods\\" + MODS[m].id + L"." + (old.empty() ? L"" : L" The old files are in the Recycle Bin.");
-    mlog(L"add download: " + name + L" -> Mods\\" + MODS[m].id);
-    return m;
+    a.msg = wstr(d.name) + L" added to Mods\\" + d.id + L"." + (a.old.empty() ? L"" : L" The old files are in the Recycle Bin.");
+    mlog(L"add download: " + a.name + L" -> Mods\\" + d.id + L" (" + DL_NAMES[a.verdict] + L")" +
+         (a.dropped.empty() ? L"" : L", not needed: " + list_text(a.dropped, 40)));
+    return true;
+}
+// Returns the mod it went to, -1 (msg says why) or -2: the user kept what was there. With 'ask', a window, it asks
+// before replacing a download; the command line replaces it.
+static int add_download(const wstr& path, wstr& msg, HWND ask = nullptr) {
+    Download a; a.path = full_path(path);
+    bool ok = false;
+    off_ui(L"Opening " + file_part(a.path) + L"\x2026", [&] { ok = open_download(a); });
+    if (ok && ask && !ask_replace(ask, a)) {
+        off_ui(L"Tidying up\x2026", [&] { a.fail(L""); });
+        msg = wstr(MODS[a.m].name) + L": kept the one you had."; return -2;
+    }
+    if (ok) off_ui(L"Adding " + a.name + L" to the Mods folder\x2026", [&] { ok = place_download(a); });
+    msg = a.msg;
+    if (ok) cli_log(L"add compared: " + wstr(DL_NAMES[a.verdict]));
+    return ok ? a.m : -1;
 }
 static void select_mod_row(int m);
 static void ui_mod_result(bool ok, const wstr& msg);
-// Install..., from the button or files dropped on the window: each goes to its folder, then Enable if the user wants.
+// Install..., from the button or files dropped on the window: each goes to its folder. A mod in use is updated in the
+// game right away; for another one Materia asks.
 static void ui_add_downloads(HWND h, const std::vector<wstr>& paths) {
-    if (g_adding || paths.empty()) return;
+    if (g_adding || g_busy || paths.empty()) return;
     g_adding = true;
     for (const wstr& p : paths) {
-        set_status(L"Adding " + file_part(p) + L"\x2026");
-        EnableWindow(h, FALSE);                                           // the window paints meanwhile, but takes no clicks
         wstr msg; int m = add_download(p, msg, h);
-        EnableWindow(h, TRUE);
         refresh_info();
-        if (m == -2) { set_status(msg); continue; }
-        if (m < 0) { set_status(msg); td_message_box(h, msg.c_str(), APP_TITLE, MB_ICONWARNING); continue; }
-        select_mod_row(m);
         set_status(msg);
-        bool in = mod_on(m) || mod_installed(m, read_state());
-        if (td_message_box(h, (msg + (in ? L"\n\nPut the new files in the game now?" : L"\n\nEnable it now?")).c_str(), APP_TITLE,
-                           MB_YESNO | MB_ICONQUESTION) != IDYES) continue;
+        if (m == -2) continue;
+        if (m < 0) { td_message_box(h, msg.c_str(), APP_TITLE, MB_ICONWARNING); continue; }
+        select_mod_row(m);
+        const bool in = MODS[m].kind == K_FILES && !vanilla_mode() && (mod_on(m) || mod_installed(m, read_state())), setup = MODS[m].kind == K_INSTALLER;
+        if (!in && g_scan[m].state == SC_READY) {
+            wstr v = download_version(m, g_scan[m]), what = wstr(MODS[m].name) + (v.empty() || flat_mod(MODS[m]) ? L"" : L" " + v);
+            if (!ask_task(h, what + (flat_mod(MODS[m]) ? L" are ready" : L" is ready"), setup ? L"Run its setup now?" : L"Put it in the game now? You can also do it later with Enable.",
+                          setup ? L"Run setup" : L"Enable", L"Not now", true)) continue;
+        }
         ScanOnce once; wstr r; bool ok = mod_install(h, m, r);
         ui_mod_result(ok, r);
     }
@@ -4592,8 +4812,7 @@ static wstr mods_text() {
     wstr s = L"Mods folder: " + mods_dir() + L"\r\n";
     if (!g_dlss_cfg.empty()) s += L"DLSS folder: " + g_dlss_cfg + L"\r\n";
     if (vanilla_mode()) s += L"VANILLA: Restore vanilla is on; Apply puts the mods back.\r\n";
-    for (int m = 0; m < MOD_COUNT; ++m) g_scan[m] = scan_mod(m);
-    update_super();
+    scan_all_mods(true);
     for (int m = 0; m < MOD_COUNT; ++m) {
         int t1 = 0, t2 = 0;
         wstr f = files_text(m, t1), st_t = state_text(m, st, t2);
@@ -4632,8 +4851,7 @@ static std::vector<int> quick_missing() {
     return v;
 }
 static bool quick_setup(HWND owner, wstr& msg) {
-    for (int m = 0; m < MOD_COUNT; ++m) g_scan[m] = scan_mod(m);
-    update_super();
+    scan_all_mods();
     const State st = read_state();
     wstr done, fail; bool ok = true;
     for (int m = 0; m < MOD_COUNT; ++m) {
@@ -4644,8 +4862,7 @@ static bool quick_setup(HWND owner, wstr& msg) {
         if (mod_install(owner, m, one)) done += (done.empty() ? L"" : L", ") + wstr(MODS[m].name);
         else { ok = false; fail += one + L" "; }
     }
-    for (int m = 0; m < MOD_COUNT; ++m) g_scan[m] = scan_mod(m);
-    update_super();
+    scan_all_mods();
     std::vector<int> miss = quick_missing();
     wstr names;
     for (int m : miss) names += (names.empty() ? L"" : L", ") + wstr(MODS[m].name);
@@ -4812,15 +5029,12 @@ static LRESULT CALLBACK slider_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             auto stop_x = [&](int i) { return x0 + (x1 - x0) * i / (d->n - 1); };
             {
                 Gfx g(b.dc);
-                float th = SF(4);                                   // track 4 px, a dot 8 px at every stop, thumb 20 px (at 100% scale)
+                float th = SF(4);                                   // track 4 px, a plain line; thumb 20 px (at 100% scale)
                 RECT t = { x0, (LONG)(cy - th / 2), x1, (LONG)(cy + th / 2 + 0.5f) };
                 g.fill(t, th / 2, col::border);
                 RECT f = { x0, t.top, stop_x(shown), t.bottom }; if (f.right > f.left) g.fill(f, th / 2, col::accent_fill);
-                for (int i = 0; i < d->n; ++i) g.circle((float)stop_x(i), (float)cy, SF(4), i <= shown ? col::accent : col::muted);
                 float r = SF(hot ? 10.5f : 10), cx = (float)stop_x(shown);
-                g.circle(cx, (float)cy, r, col::border);
-                g.circle(cx, (float)cy, r - hair(1), col::surface);
-                g.circle(cx, (float)cy, SF(hot ? 6.5f : 6), hot ? col::accent_hot : col::accent);
+                draw_thumb(g, cx, (float)cy, hot, false);
                 if (focus) g.ring(cx, (float)cy, r + SF(5), col::accent, hair(2));
             }
             RECT lr = { x1 + S(16), c.top, c.right, c.bottom };
@@ -4856,17 +5070,16 @@ static void build_mods_page() {
     SendMessageW(g_mods_list, WM_SETFONT, (WPARAM)g_font, TRUE);
     g_lay.push_back({ g_mods_list, pg, { 25, 61, 935, 403 }, H_PROP, V_STRETCH, F_TEXT });
     ListView_SetExtendedListViewStyle(g_mods_list, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_INFOTIP);
-    struct C { const wchar_t* t; int w; } cols[] = { { L"Mod", 190 }, { L"What it does", 210 }, { L"Needed", 160 }, { L"Download", 176 }, { L"Status", 170 } };
+    const wchar_t* cols[] = { L"Mod", L"What it does", L"Needed", L"Download", L"Status" };   // fit_mod_columns gives them their widths
     for (int i = 0; i < 5; ++i) {
-        LVCOLUMNW c = {}; c.mask = LVCF_TEXT | LVCF_WIDTH; c.pszText = (LPWSTR)cols[i].t; c.cx = S(cols[i].w);
-        g_mods_col_base[i] = cols[i].w;
+        LVCOLUMNW c = {}; c.mask = LVCF_TEXT; c.pszText = (LPWSTR)cols[i];
         ListView_InsertColumn(g_mods_list, i, &c);
     }
     g_av = V_END;
     g_mod_help = mk_text(pg, L"Pick a mod to see where to get it.", 24, 412, 912, 44, TONE_DIM);
     // In the order a mod is set up: get it, hand it to Materia, put it in the game. Then the folder and Quick setup.
     struct B { const wchar_t* t; int id; int x, w; int kind; const wchar_t* tip; } bs[] = {
-        { L"Download \x2197", ID_MOD_PAGE, 24, 136, BK_NORMAL, L"Opens the mod's download page." },
+        { L"Download", ID_MOD_PAGE, 24, 136, BK_NORMAL, L"Opens the mod's download page." },
         { L"Install\x2026", ID_MOD_ADD, 168, 112, BK_NORMAL, L"Pick what you downloaded (zip, 7z, file). Materia puts it in the mod's folder. Or drop it on this window." },
         { L"Enable", ID_MOD_INSTALL, 288, 112, BK_NORMAL, L"Enable checks the mod's files and puts them in the game; Disable takes them out. Anything they replace comes back." },
         { L"Open folder", ID_MOD_FOLDER, 646, 130, BK_NORMAL, L"The mod's folder in the Mods folder." },
@@ -5068,8 +5281,6 @@ static void pick_mods_folder(HWND h) {
     refresh_info();
     set_status(L"Mods folder: " + mods_dir());
 }
-static int task_dialog(HWND h, const wchar_t* main, const wstr& content, const TASKDIALOG_BUTTON* b, int nb, TASKDIALOG_COMMON_BUTTON_FLAGS common,
-                       PCWSTR icon = nullptr, int def = 0);
 static void pick_dlss_folder(HWND h) {
     if (!g_dlss_cfg.empty()) {
         TASKDIALOG_BUTTON b[] = { { 320, L"Change\x2026" }, { 321, L"Stop using it" }, { IDCANCEL, L"Cancel" } };
@@ -5167,7 +5378,7 @@ static bool do_apply(bool launch) {
     {
         ScanOnce once;                                                    // ends before the result is shown
         if (!game_running()) review_held(g_main);                         // (running: Apply stops with "Close the game first.")
-        ok = apply_all(summary);
+        off_ui(L"Applying\x2026", [&] { ok = apply_all(summary); });
     }
     if (ok) mirror_settings();
     refresh_info();
@@ -5333,7 +5544,7 @@ static void size_combos() {
             wchar_t t[256] = L""; if (SendMessageW(l.h, CB_GETLBTEXTLEN, i, 0) < 255) SendMessageW(l.h, CB_GETLBTEXT, i, (LPARAM)t);
             int tw = text_width(g_font, t); if (tw > wmax) wmax = tw;
         }
-        SendMessageW(l.h, CB_SETDROPPEDWIDTH, wmax + S(40), 0);
+        SendMessageW(l.h, CB_SETDROPPEDWIDTH, wmax + S(48), 0);
     }
 }
 // The mods list's rows are 34 DU: a 1-pixel-wide image list sets the row height.
@@ -5393,21 +5604,7 @@ static void relayout() {
         }
         if (dw) EndDeferWindowPos(dw);
     }
-    if (g_mods_list) {                                            // extra width: What it does and Download, half each
-        RECT lr; GetClientRect(g_mods_list, &lr);                 // (client: inside the scrollbar, so no sideways scrolling
-        int sum = 0, takers = 0;                                  // when the columns fit; widths the user set stay)
-        for (int i = 0; i < 5; ++i) { sum += g_mods_col_user[i] ? g_mods_col_user[i] : g_mods_col_base[i]; if ((i == 1 || i == 3) && !g_mods_col_user[i]) ++takers; }
-        int extra = MulDiv(lr.right, 96, g_dpi) - sum - 4;
-        g_mods_col_setting = true;
-        for (int i = 0; i < 5; ++i) {
-            if (g_mods_col_user[i]) { ListView_SetColumnWidth(g_mods_list, i, S(g_mods_col_user[i])); continue; }
-            int w = S(g_mods_col_base[i]);
-            if (extra >= 0 && (i == 1 || i == 3)) w += S(extra / takers);
-            if (extra < 0 && i == 1) w = std::max(S(140), w + S(extra));   // short of room: What it does gives it up first
-            ListView_SetColumnWidth(g_mods_list, i, w);
-        }
-        g_mods_col_setting = false;
-    }
+    fit_mod_columns();
     RedrawWindow(g_main, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
 }
 // Scrolls the shown page (DU); false when it was already at that end.
@@ -5477,27 +5674,26 @@ static void refresh_copy_state() {
     wstr c = copy_dir();
     SetWindowTextW(g_copy_state, c.empty() ? L"No copy" : (L"Copy in " + short_path(c)).c_str());
 }
-// "Delete preset X?" with Delete and Cancel (Cancel is the default).
-static bool confirm_delete(HWND owner, const wstr& name) {
-    wstr q = L"Delete preset \x201C" + name + L"\x201D?";
-    TASKDIALOG_BUTTON b[] = { { IDOK, L"Delete" }, { IDCANCEL, L"Cancel" } };
-    TASKDIALOGCONFIG c = {}; c.cbSize = sizeof(c); c.hwndParent = owner; c.hInstance = g_inst;
-    c.pszWindowTitle = APP_TITLE; c.pszMainInstruction = q.c_str(); c.pszContent = L"Your current settings stay.";
-    c.pButtons = b; c.cButtons = 2; c.nDefaultButton = IDCANCEL; c.dwFlags = TDF_POSITION_RELATIVE_TO_WINDOW;
-    int r = 0;
-    td_task_dialog(&c, &r, nullptr, nullptr);
-    return r == IDOK;
-}
 static LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
     case WM_TIMER:
+        if (w == TIMER_HELD && !g_busy && !g_adding) {
+            KillTimer(h, w);
+            std::vector<UpdMsg*> held; held.swap(g_upd_held);
+            for (UpdMsg* u : held) PostMessageW(h, WM_APP_UPDATE, 0, (LPARAM)u);
+            return 0;
+        }
         if (w != TIMER_AUTO_CHECK) break;
+        if (g_busy) return 0;                                             // it comes round again
         KillTimer(h, w); auto_check();
         return 0;
-    case WM_APP_UPDATE: on_update_msg(h, (UpdMsg*)l); return 0;
+    case WM_APP_UPDATE:                       // while files are moving it waits: an update restarts Materia
+        if (g_busy || g_adding) { g_upd_held.push_back((UpdMsg*)l); SetTimer(h, TIMER_HELD, 250, nullptr); }
+        else on_update_msg(h, (UpdMsg*)l);
+        return 0;
     case WM_COPYDATA: {                       // paths sent by another program (the UI tests): Install…, as if dropped
         const COPYDATASTRUCT* cd = (const COPYDATASTRUCT*)l;
-        if (!cd || cd->dwData != COPY_ADD_DOWNLOADS || g_adding) return FALSE;
+        if (!cd || cd->dwData != COPY_ADD_DOWNLOADS || g_adding || g_busy) return FALSE;
         std::vector<wstr>* paths = new std::vector<wstr>;
         const wchar_t* p = (const wchar_t*)cd->lpData; size_t left = cd->cbData / sizeof(wchar_t);
         while (left && *p) { size_t n = wcsnlen(p, left); paths->push_back(wstr(p, n)); p += n; left -= n; if (left) { ++p; --left; } }
@@ -5538,6 +5734,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         }
         break;
     case WM_COMMAND: {
+        if (g_busy) return 0;
         int id = LOWORD(w), code = HIWORD(w);
         if (id >= ID_COMBO0 && id < ID_COMBO0 + OPT_COUNT) {
             int i = id - ID_COMBO0;
@@ -5609,7 +5806,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         case ID_DEL_PRESET:
             if (code == STN_CLICKED && is_user(g_base)) {
                 wstr name = preset_id(g_base);
-                if (!confirm_delete(h, name)) return 0;
+                if (!ask_task(h, L"Delete preset \x201C" + name + L"\x201D?", L"Your current settings stay.", L"Delete", L"Cancel", false)) return 0;
                 if (!delete_preset(g_base)) { td_message_box(h, (L"Could not write " + app_ini() + L".").c_str(), APP_TITLE, MB_ICONWARNING); return 0; }
                 for (int i = 0; i < OPT_COUNT; ++i) g_marked_base[i] = 0;
                 ini_set(L"Configurator", L"Preset", preset_id(g_base));
@@ -5633,7 +5830,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (code == EN_CHANGE) { refresh_defaults(); set_dirty(true); }
             return 0;
         case ID_SCALE_EDIT:
-            if (code == EN_SETFOCUS) show_help(opt_index(g_stack == ST_DX11 ? L"Upscale" : L"ResScale"));
+            if (code == EN_SETFOCUS) show_help(opt_index(luma_mode(g_stack) ? L"Upscale" : L"ResScale"));
             if (code == EN_CHANGE && !g_scale_sync) {
                 int sc = render_scale();
                 if (sc >= 33 && sc <= 100) SendMessageW(g_scale_bar, TBM_SETPOS, TRUE, sc);
@@ -5730,7 +5927,8 @@ static LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (td_message_box(h, L"Restore the game to vanilla?\n\nEvery mod and the loader come out of the game. Materia, your settings and the Mods folder stay. "
                                L"Apply puts everything back.", APP_TITLE, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) return 0;
             wstr msg;
-            bool ok = restore_vanilla(msg);
+            bool ok = false;
+            off_ui(L"Restoring vanilla\x2026", [&] { ok = restore_vanilla(msg); });
             ui_mod_result(ok, ok ? msg : L"Not finished: " + msg);
             if (g_report_edit) SetWindowTextW(g_report_edit, log_report().c_str());
             return 0;
@@ -5778,13 +5976,13 @@ static LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         break;
     case WM_THEMECHANGED: case WM_SYSCOLORCHANGE: apply_theme(true); break;
     case WM_ACTIVATE:
-        if (LOWORD(w) != WA_INACTIVE && g_nav && g_mods_list) {
+        if (LOWORD(w) != WA_INACTIVE && g_nav && g_mods_list && !g_busy) {
             refresh_info();
             if (shown_page() == P_TOOLS && g_report_edit) SetWindowTextW(g_report_edit, log_report().c_str());
         }
         break;
     case WM_CLOSE:
-        if (g_adding) return 0;                                           // Install... is moving files: close after it
+        if (g_adding || g_busy) return 0;                                 // moving files: close after it
         if (g_dirty) {
             int r = td_message_box(h, L"Save your changes before closing?", APP_TITLE, MB_YESNOCANCEL | MB_ICONQUESTION);
             if (r == IDCANCEL || (r == IDYES && !do_apply(false))) return 0;
@@ -5891,8 +6089,8 @@ static void build_ui(int initial_page) {
     g_virt = g_page_base;
     size_combos();
     size_list_rows();
+    g_scan_later = true;
     ui_from_state();
-    refresh_info();
     refresh_copy_state();
     set_dirty(false);
     apply_theme(true);
@@ -5905,6 +6103,8 @@ static void build_ui(int initial_page) {
                                                                        : L"First run: Recommended settings selected. Press Apply.");
     size_to_default(true);
     relayout();
+    g_scan_later = false;
+    refresh_info();                                                  // shows the window itself if this takes long (off_ui)
     ShowWindow(g_main, SW_SHOW);
     UpdateWindow(g_main);
     schedule_auto_check();

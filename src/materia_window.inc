@@ -56,7 +56,7 @@ static bool win_shows(int i) {
     return o.tgt == T_RUN && !key_in(SKIP_KEYS, o.key);
 }
 static bool win_live(int i) {
-    if (!wcscmp(OPTS[i].key, L"Vignette")) return g_win_mask != M_DX11;      // Luma 3.x reads its own from Luma.toml at start
+    if (!wcscmp(OPTS[i].key, L"Vignette")) return !(g_win_mask & M_LUMA);     // Luma 3.x reads its own from Luma.toml at start
     if (!wcscmp(OPTS[i].key, L"FOV")) return g_fov_hooked;
     return key_in(LIVE_KEYS, OPTS[i].key);
 }
@@ -468,9 +468,11 @@ static bool win_start() {
     InterlockedExchange(&g_win_started, 2);
     return g_wq_event != nullptr;
 }
-// ReShade's overlay is up while this event keeps coming (Materia's own menu steps aside, see materia_overlay.inc).
-static volatile ULONGLONG g_rs_overlay_tick = 0;
-static void on_rs_overlay(reshade::api::effect_runtime*) { g_rs_overlay_tick = GetTickCount64(); }
+// ReShade's window is open (Materia's own menu steps aside, see materia_overlay.inc). Not the reshade_overlay event: once
+// an add-on listens to that one, ReShade sends it on every frame, open or not.
+static volatile LONG g_rs_open = 0;
+static bool on_rs_open(reshade::api::effect_runtime*, bool open, reshade::api::input_source) { g_rs_open = open; return false; }
+static void on_rs_gone(reshade::api::effect_runtime*) { g_rs_open = 0; }   // its window can go without a close event (a new swap chain)
 
 static DWORD WINAPI win_thread(LPVOID) {
     HMODULE rs = nullptr;
@@ -484,7 +486,10 @@ static DWORD WINAPI win_thread(LPVOID) {
         logln("window: %ls refused the add-on (disabled in its Add-ons tab, or a ReShade older than 6.6); no Materia window", b ? b + 1 : path);
         return 0;
     }
-    if (g_cfg.OwnMenu) reshade::register_event<reshade::addon_event::reshade_overlay>(on_rs_overlay);
+    if (g_cfg.OwnMenu) {
+        reshade::register_event<reshade::addon_event::reshade_open_overlay>(on_rs_open);
+        reshade::register_event<reshade::addon_event::destroy_effect_runtime>(on_rs_gone);
+    }
     if (!g_cfg.InGameWindow) { logln("window: InGameWindow=0, no Materia window in %ls", b ? b + 1 : path); return 0; }
     if (!win_start()) { reshade::unregister_addon(g_self, rs); logln("window: no worker thread; no Materia window"); return 0; }
     reshade::register_overlay("Materia", win_draw);

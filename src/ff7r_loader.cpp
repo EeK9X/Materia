@@ -884,7 +884,7 @@ static void ini_str(const wchar_t* sec, const wchar_t* key, const wchar_t* def, 
 
 // Detected mod files in the game folder.
 struct ModScan {
-    bool d3d12, scskiller, scs_chain, dxgi, luma, renodx, dlss5, dlssnr, streamline, optiscaler, reshade_ini, ffviihook, ue4ss, asi_dsound, asi_winmm;
+    bool d3d12, scskiller, scs_chain, dxgi, luma, luma3, renodx, dlss5, dlssnr, streamline, optiscaler, reshade_ini, ffviihook, ue4ss, asi_dsound, asi_winmm;
     wchar_t luma_name[MAX_PATH], renodx_name[MAX_PATH];
 };
 static ModScan g_mods;
@@ -895,6 +895,9 @@ static void scan_mods() {
     g_mods.scs_chain = dir_has(L"d3d12.scskiller-next.dll");   // "Record alongside": the mod's d3d12.dll, renamed    // then d3d12.dll is SCSKiller's recorder, not Async Shader Compile
     g_mods.dxgi   = dir_has(L"dxgi.dll");
     g_mods.luma   = dir_match(L"Luma*.addon*", g_mods.luma_name, MAX_PATH);
+    wchar_t bin[MAX_PATH]; in_dir(bin, L"Luma\\Bin");
+    DWORD at = GetFileAttributesW(bin);
+    g_mods.luma3  = at != INVALID_FILE_ATTRIBUTES && (at & FILE_ATTRIBUTE_DIRECTORY);               // Luma 3.x: its dxgi.dll needs no add-on. Not Luma.toml: that stays when Luma leaves
     g_mods.renodx = dir_match(L"renodx-ff7*.addon*", g_mods.renodx_name, MAX_PATH);   // the game's HDR add-on only
     g_mods.dlss5  = dir_match(L"renodx-dlss5*.addon*", nullptr, 0);                    // DLSS 5 Neural Rendering add-on
     g_mods.dlssnr = dir_has(L"nvngx_dlssnr.dll");
@@ -973,6 +976,7 @@ static void load_config() {
     else if (_wcsicmp(mode, L"Off")  == 0) { g_stack = STACK_NONE; strcpy(g_stack_why, "Mode=Off; launch flags untouched"); }
     else if (g_mods.d3d12 && !g_mods.scskiller) { g_stack = STACK_DX12; strcpy(g_stack_why, "Auto: d3d12.dll (Async Shader Compile) present"); }
     else if (g_mods.luma)                  { g_stack = STACK_DX11; strcpy(g_stack_why, "Auto: Luma add-on present"); }
+    else if (g_mods.luma3)                 { g_stack = STACK_DX11; strcpy(g_stack_why, "Auto: Luma 3.x present"); }
 }
 
 // --- engine feature detours ---
@@ -1877,9 +1881,9 @@ static bool patch_iat(const char* dll, const char* fn, void* repl) {
 }
 static void report_mods() {
     logln("mods: %s%s%s%s%s%s%s%s%s",
-          g_mods.luma ? "Luma " : "", g_mods.dlss5 ? "DLSS5 " : "",
+          g_mods.luma3 ? dir_has(L"ReShade64.dll") ? "Luma 3.x with ReShade " : "Luma 3.x " : g_mods.luma ? "Luma " : "", g_mods.dlss5 ? "DLSS5 " : "",
           !g_mods.d3d12 ? "" : g_mods.scskiller ? "d3d12.dll(SCSKiller recorder) " : "d3d12.dll(AsyncShaderCompile) ",
-          g_mods.renodx ? "RenoDX " : "", (g_mods.dxgi && !g_mods.luma) ? "dxgi.dll(ReShade) " : "",
+          g_mods.renodx ? "RenoDX " : "", (g_mods.dxgi && !g_mods.luma && !g_mods.luma3) ? "dxgi.dll(ReShade) " : "",
           g_mods.asi_dsound ? "dsound.dll(ASI loader, e.g. FF7RemakeFix) " : "", g_mods.asi_winmm ? "winmm.dll(ASI loader) " : "",
           g_mods.ffviihook ? "xinput1_3.dll(FFVIIHook!) " : "", g_mods.ue4ss ? "UE4SS " : "");
     if (g_mods.luma && !g_mods.dxgi) logln("WARNING: Luma add-on found but no dxgi.dll (ReShade); Luma will not load");
@@ -1907,7 +1911,7 @@ static void apply_stack() {
     if (g_stack == STACK_DX11 && g_mods.d3d12)
         logln(g_mods.scskiller ? "note: SCSKiller's recorder (d3d12.dll) records DX12 sessions only; in DX11 it does nothing."
                                : "note: d3d12.dll (Async Shader Compile) has no effect in DX11.");
-    if (g_stack == STACK_DX11 && g_mods.renodx && !g_mods.luma)
+    if (g_stack == STACK_DX11 && g_mods.renodx && !g_mods.luma && !g_mods.luma3)
         logln("note: RenoDX in DX11 needs its \"Force HDR\" option; Luma is the usual DX11 HDR choice.");
 }
 
@@ -2550,7 +2554,7 @@ static const mgui::Content* ovl_test_content(int which) {      // one page per f
     return &c;
 }
 static void ovl_logic_tests() {
-    OvlState s = { false, false };
+    OvlState s = { false };
     OvlInput none = { false, false, false, false }, key = { true, false, false, false };
     CHECK(!ovl_step(s, none) && !s.open, "menu: closed until the key");
     CHECK(ovl_step(s, key) && s.open, "menu: the key opens it");
@@ -2563,11 +2567,9 @@ static void ovl_logic_tests() {
     CHECK(!ovl_step(s, rskey) && !s.open, "menu: the key does nothing while ReShade's overlay is open");
     CHECK(ovl_step(s, key) && s.open, "menu: opens again once ReShade's overlay is gone");
     OvlInput ins_no_luma = { false, true, false, false }, ins_luma = { false, true, false, true };
-    CHECK(ovl_step(s, ins_no_luma) && s.open && !s.luma_open, "menu: Insert means nothing without Luma");
-    CHECK(!ovl_step(s, ins_luma) && !s.open && s.luma_open, "menu: Luma's key (Insert) closes it");
-    CHECK(!ovl_step(s, key) && !s.open, "menu: the key does nothing while Luma's overlay is open");
-    CHECK(!ovl_step(s, ins_luma) && !s.luma_open && !s.open, "menu: Insert again hands the screen back");
-    CHECK(ovl_step(s, key) && s.open, "menu: and the key opens it");
+    CHECK(ovl_step(s, ins_no_luma) && s.open, "menu: Insert means nothing without Luma");
+    CHECK(!ovl_step(s, ins_luma) && !s.open, "menu: Luma's key (Insert) closes it");
+    CHECK(ovl_step(s, key) && s.open, "menu: and the key opens it, however often Insert was pressed");
     CHECK(ovl_swallow(WM_MOUSEMOVE) && ovl_swallow(WM_LBUTTONDOWN) && ovl_swallow(WM_MOUSEWHEEL) && ovl_swallow(WM_XBUTTONDOWN) &&
           ovl_swallow(WM_KEYDOWN) && ovl_swallow(WM_CHAR) && ovl_swallow(WM_INPUT) && ovl_swallow(WM_SETCURSOR),
           "menu: mouse, key presses and raw input are kept from the game");
@@ -2689,6 +2691,48 @@ static void ovl_check_shot(const Shot& sh, mgui::ColorMode m, const char* api) {
     for (UINT y = 100; y < 620; y += 4) for (UINT x = 330; x < 950; x += 4) { float c[3]; shot_rgb(sh, x, y, c); if (fabsf(c[0] - v[0]) + fabsf(c[1] - v[1]) + fabsf(c[2] - v[2]) > 0.08f) ++lit; }
     CHECK(lit > 300, "menu %s: text and controls are on the window (%d sample points differ from the background)", api, lit);
 }
+// ---- stand-ins for the mods the menu shares the screen with ----
+// ReShade, as far as an add-on sees it: this exe exports its functions and does with the events what ReShade 6.9.1 does
+// (seen with its real dll): reshade_overlay on every frame once someone listens, reshade_open_overlay when it opens or closes.
+static void (*g_test_rs_every_frame)(reshade::api::effect_runtime*) = nullptr;
+static void (*g_test_rs_gone)(reshade::api::effect_runtime*) = nullptr;
+static bool (*g_test_rs_open)(reshade::api::effect_runtime*, bool, reshade::api::input_source) = nullptr;
+extern "C" {
+__declspec(dllexport) bool ReShadeRegisterAddon(void*, uint32_t) { return true; }
+__declspec(dllexport) void ReShadeUnregisterAddon(void*) {}
+__declspec(dllexport) const void* ReShadeGetImGuiFunctionTable(uint32_t) { return mgui::function_table(); }
+__declspec(dllexport) void ReShadeRegisterOverlay(const char*, void (*)(reshade::api::effect_runtime*)) {}
+__declspec(dllexport) void ReShadeRegisterEvent(reshade::addon_event ev, void* cb) {
+    if (ev == reshade::addon_event::reshade_overlay) g_test_rs_every_frame = (void (*)(reshade::api::effect_runtime*))cb;
+    if (ev == reshade::addon_event::destroy_effect_runtime) g_test_rs_gone = (void (*)(reshade::api::effect_runtime*))cb;
+    if (ev == reshade::addon_event::reshade_open_overlay) g_test_rs_open = (bool (*)(reshade::api::effect_runtime*, bool, reshade::api::input_source))cb;
+}
+}
+static void test_rs_open(bool open) { if (g_test_rs_open) g_test_rs_open(nullptr, open, reshade::api::input_source::keyboard); }
+// A mod that hands out its own factory and swap chain (ReShade, Luma): objects of its own with the system's one behind them,
+// 19 fields in as Luma 3.1 has it. Its Present counts a frame and calls the system's; the menu must not draw on its buffer.
+struct StandIn { void** table; void* pad[18]; IUnknown* real; int presents, buffers; };
+static StandIn g_test_fac, g_test_sc;
+static HRESULT STDMETHODCALLTYPE si_qi(StandIn* s, REFIID, void** out) { *out = s; return S_OK; }
+static ULONG STDMETHODCALLTYPE si_ref(StandIn*) { return 2; }
+static HRESULT STDMETHODCALLTYPE si_none(StandIn*) { return E_NOTIMPL; }
+static HRESULT STDMETHODCALLTYPE si_buffer(StandIn* s) { ++s->buffers; return E_FAIL; }
+static HRESULT STDMETHODCALLTYPE si_desc(StandIn* s, DXGI_SWAP_CHAIN_DESC* d) { return ((IDXGISwapChain*)s->real)->GetDesc(d); }
+static HRESULT STDMETHODCALLTYPE si_present(StandIn* s, UINT a, UINT b) { ++s->presents; return ((IDXGISwapChain*)s->real)->Present(a, b); }
+static void* g_test_table[40];
+static void stand_in(StandIn& s, IUnknown* real) {
+    for (void*& f : g_test_table) f = (void*)si_none;
+    g_test_table[0] = (void*)si_qi; g_test_table[1] = g_test_table[2] = (void*)si_ref;
+    g_test_table[7] = g_test_table[9] = (void*)si_buffer; g_test_table[8] = (void*)si_present; g_test_table[12] = (void*)si_desc;    // a swap chain's
+    s = {}; s.table = g_test_table; s.real = real;
+    s.pad[0] = *(void**)real;                                         // a hooking mod keeps the system's method table too: not an object
+}
+static HRESULT (WINAPI *o_test_factory)(REFIID, void**) = nullptr;
+static HRESULT WINAPI hk_test_factory(REFIID iid, void** out) {
+    HRESULT hr = o_test_factory(iid, out);
+    if (SUCCEEDED(hr)) { stand_in(g_test_fac, (IUnknown*)*out); *out = &g_test_fac; }
+    return hr;
+}
 static void ovl_graphics_tests() {
     HMODULE d3d = LoadLibraryA("d3d11.dll");
     typedef HRESULT (WINAPI *CreateDevFn)(IDXGIAdapter*, D3D_DRIVER_TYPE, HMODULE, UINT, const D3D_FEATURE_LEVEL*, UINT, UINT, ID3D11Device**, D3D_FEATURE_LEVEL*, ID3D11DeviceContext**);
@@ -2738,9 +2782,23 @@ static void ovl_graphics_tests() {
     mgui::shutdown();
     CHECK(!mgui::ready(), "menu: Dear ImGui stops");
 
-    // The real path: a swap chain made while the factory hooks are in place, the key, ReShade's overlay.
+    // The real path: ReShade is there, another mod answers with its own DXGI factory, then a swap chain is made while the
+    // factory hooks are in place: the key, ReShade's overlay.
     g_cfg.OwnMenu = 1;
-    ovl_thread(nullptr);
+    {
+        HMODULE self = g_self;
+        g_self = GetModuleHandleW(L"kernel32.dll");                  // so that this exe is found as ReShade
+        win_thread(nullptr);
+        g_self = self;
+        inst = (const imgui_function_table*)mgui::function_table();
+        CHECK(g_test_rs_open != nullptr, "menu: it is told when ReShade's window opens and closes");
+        void* cf = (void*)GetProcAddress(GetModuleHandleW(L"dxgi.dll"), "CreateDXGIFactory1");
+        MH_CreateHook(cf, (void*)hk_test_factory, (void**)&o_test_factory); MH_EnableHook(cf);
+        ovl_thread(nullptr);
+        MH_DisableHook(cf);
+        CHECK(g_test_fac.table && o_CreateSwapChain && ovl_module_of(((void***)g_test_fac.real)[0][10]) == g_ovl_sys && !ovl_system_object(&g_test_sc, __uuidof(IDXGISwapChain)),
+              "menu: behind another mod's DXGI factory, the system's is found");
+    }
     DXGI_SWAP_CHAIN_DESC sd = {};
     sd.BufferDesc.Width = 1280; sd.BufferDesc.Height = 720; sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM; sd.SampleDesc.Count = 1;
     sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT; sd.BufferCount = 2; sd.OutputWindow = wnd; sd.Windowed = TRUE; sd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
@@ -2748,9 +2806,10 @@ static void ovl_graphics_tests() {
     bool made = cds && SUCCEEDED(cds(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &sd, &sc, &dev2, &fl, &ctx2)) && sc;
     CHECK(made, "menu: swap chain created");
     if (made) {
-        CHECK(g_ovl_hooked, "menu: the factory hook caught the game's swap chain and hooked Present");
-        OvlInput none = { false, false, false, false }, key = { true, false, false, false }, rs = { false, false, true, false };
+        CHECK(g_ovl_present_at[0] == (*(void***)sc)[8], "menu: the factory hook caught the game's swap chain and hooked Present");
+        OvlInput none = { false, false, false, false }, key = { true, false, false, false };
         g_ovl_script = &none;
+        if (g_test_rs_every_frame) g_test_rs_every_frame(nullptr);
         sc->Present(0, 0);
         CHECK(!g_ovl.open && g_ovl_frames == 0 && !mgui::ready(), "menu: a Present without the key draws nothing and loads nothing");
         g_ovl_script = &key;
@@ -2767,7 +2826,7 @@ static void ovl_graphics_tests() {
         SetCursorPos(300, 300);
         POINT p1; GetCursorPos(&p1);
         CHECK(p1.x == p0.x && p1.y == p0.y, "menu: the game cannot move the cursor while the menu is open");
-        g_ovl_script = &rs;
+        test_rs_open(true);
         sc->Present(0, 0);
         g_ovl_script = nullptr;
         CHECK(!g_ovl.open && g_ovl_open_flag == 0 && g_ovl_frames == 2, "menu: ReShade's overlay closes it and nothing is drawn");
@@ -2776,6 +2835,29 @@ static void ovl_graphics_tests() {
         CHECK(p1.x == 300 && p1.y == 300, "menu: closed, the cursor moves as the game asks");
         SendMessageW(wnd, WM_KEYDOWN, 'W', 0); SendMessageW(wnd, WM_MOUSEMOVE, 0, MAKELPARAM(10, 10));
         CHECK(g_test_keys == 1 && g_test_mice == 1, "menu: closed, keys and mouse reach the game again");
+        g_ovl_script = &key;
+        sc->Present(0, 0);
+        CHECK(!g_ovl.open, "menu: the key does nothing while ReShade's window is open");
+        if (g_test_rs_gone) g_test_rs_gone(nullptr);
+        CHECK(!g_rs_open, "menu: ReShade starting over counts as its window closed");
+        test_rs_open(false);
+        // The game got another mod's swap chain: each frame passes that one's Present and then the system's.
+        stand_in(g_test_sc, sc);
+        ovl_swapchain_made(dev2, (IUnknown*)&g_test_sc);
+        IDXGISwapChain* theirs = (IDXGISwapChain*)&g_test_sc;
+        LONG f0 = g_ovl_frames;
+        theirs->Present(0, 0);
+        g_ovl_script = &none;
+        CHECK(g_ovl.open && g_ovl_frames == f0 + 1, "menu: with ReShade's window closed again the key opens it, once per frame behind another mod's swap chain");
+        theirs->Present(0, 0);
+        CHECK(g_ovl_frames == f0 + 2 && g_test_sc.presents == 2 && g_test_sc.buffers == 0, "menu: it is drawn on the finished image, never on the other mod's buffer");
+        Sleep(700);
+        theirs->Present(0, 0);
+        CHECK(g_ovl_frames == f0 + 3 && g_test_sc.buffers == 0, "menu: after a hitch too");
+        g_ovl_script = &key;
+        theirs->Present(0, 0);
+        g_ovl_script = nullptr;
+        CHECK(!g_ovl.open, "menu: and the key closes it");
         sc->Release(); ctx2->Release(); dev2->Release();
     }
     inst = saved;
@@ -3135,9 +3217,12 @@ int wmain(int argc, wchar_t** argv) {
         scan_mods(); g_stack = STACK_NONE; load_config();
         CHECK(g_stack == STACK_DX11 && g_mods.scskiller, "SCSKiller's recorder does not override Luma (%s)", g_stack_why);
         del_file(L"Luma-Final Fantasy VII Remake.addon");
-        write_file(L"Luma.toml", x, 1); scan_mods();
+        wchar_t ld[MAX_PATH], lb[MAX_PATH]; in_dir(ld, L"Luma"); in_dir(lb, L"Luma\\Bin");
+        CreateDirectoryW(ld, nullptr); write_file(L"Luma\\Luma.toml", x, 1); scan_mods();
         CHECK(!ovl_luma_here(), "menu: Luma.toml left behind doesn't count as Luma");
-        del_file(L"Luma.toml");
+        CreateDirectoryW(lb, nullptr); scan_mods(); g_stack = STACK_NONE; load_config();
+        CHECK(ovl_luma_here() && g_stack == STACK_DX11, "Luma 3.x is found by its Luma\\Bin folder: Auto picks DX11, and the menu knows its key (%s)", g_stack_why);
+        del_file(L"Luma\\Luma.toml"); RemoveDirectoryW(lb); RemoveDirectoryW(ld);
         scan_mods(); g_stack = STACK_NONE; load_config();
         CHECK(g_stack == STACK_NONE, "SCSKiller's recorder alone does not force DX12 (%s)", g_stack_why);
         del_file(L"d3d12.dll"); del_file(L"scskiller.ini");

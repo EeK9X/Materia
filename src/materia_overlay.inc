@@ -7,25 +7,26 @@
 //   How it gets there, in order:
 //     1. A DXGI factory of the system's own dxgi.dll (never a proxy in the game folder, and no device or swap chain of
 //        ours) gets its CreateSwapChain / CreateSwapChainForHwnd hooked. Whoever creates the game's swap chain (the game,
-//        ReShade, Luma) ends up there.
+//        ReShade, Luma) ends up there. ReShade answers with a factory of its own: the hooks go on the system's one
+//        behind it (ovl_system_object), or the menu would be drawn before ReShade and Luma, and under their image.
 //        A DX12 swap chain is made with the command queue it presents from: the hook keeps that queue on the swap chain
 //        (SetPrivateDataInterface; released with it), and the menu's DX12 work goes to that queue.
-//     2. Once the first swap chain exists, its Present / Present1 are hooked. The hook runs after ReShade's or Luma's own
-//        drawing (they wrap the swap chain and call the system's Present last), so it lands on the finished image.
+//     2. Once the first swap chain exists, its Present / Present1 are hooked. The system's Present runs after ReShade's or
+//        Luma's own drawing (they hand the game a stand-in and call the real one last), so the menu lands on the finished
+//        image. A stand-in's Present is hooked too, but only used while the system's is not seen (ovl_use_this_present).
 //     3. Each Present: the key is polled. While the menu is open, a frame is drawn on the back buffer (converted for
 //        scRGB or HDR10 output), and mouse and keyboard go to the menu instead of the game.
-//   The menu steps aside for ReShade's overlay (it closes, and the key does nothing while that is open) and for Luma's own
-//   overlay (Insert; the loader cannot see it, so it counts Insert presses while Luma is installed).
+//   The menu steps aside for ReShade's overlay (it closes, and the key does nothing while that is open) and closes when
+//   Luma's own overlay is opened (Insert).
 //   Nothing is hooked or loaded unless OwnMenu=1.
 
 // ---- decisions (pure; the tests drive them) ----
-struct OvlState { bool open, luma_open; };
-struct OvlInput { bool key_edge, insert_edge, rs_active, luma_present; };
+struct OvlState { bool open; };
+struct OvlInput { bool key_edge, insert_edge, rs_open, luma_present; };
 // One frame of the open/close rules. True: the menu is open after it.
 static bool ovl_step(OvlState& s, const OvlInput& in) {
-    if (in.insert_edge && in.luma_present) s.luma_open = !s.luma_open;     // Luma's own key; a guess that Insert again closes it
-    if (in.rs_active || s.luma_open) { s.open = false; return false; }      // another overlay has the screen
-    if (in.key_edge) s.open = !s.open;
+    if (in.rs_open || (in.insert_edge && in.luma_present)) s.open = false;  // another overlay takes the screen
+    else if (in.key_edge) s.open = !s.open;
     return s.open;
 }
 // Messages the game does not get while the menu is open: mouse, key presses (not releases: a key held when the menu opened
@@ -67,7 +68,7 @@ static float ovl_text_px(int text_pct, int client_h) {
 static const float OVL_PAPER_WHITE = 203.0f;                       // nits for white UI in HDR (BT.2408)
 
 // ---- state ----
-static OvlState g_ovl = { false, false };
+static OvlState g_ovl = { false };
 static bool     g_ovl_key_prev = false, g_ovl_ins_prev = false;
 static HWND     g_ovl_wnd = nullptr;
 static WNDPROC  g_ovl_orig_proc = nullptr;
@@ -80,17 +81,12 @@ static bool     g_ovl_hdr = false;                                 // the output
 static ULONGLONG g_ovl_pct_tick = 0;
 static volatile LONG g_ovl_busy = 0;                               // Present and Present1 can nest
 static volatile LONG g_ovl_open_flag = 0;                          // read by the input hooks on other threads
-static bool     g_ovl_hooked = false;
 static volatile LONG g_ovl_frames = 0;                             // frames drawn (log and tests)
 #ifdef FF7R_TEST
 static const OvlInput* g_ovl_script = nullptr;                     // tests: the keys and overlays of the next frames
 #endif
 
-static bool ovl_rs_active() {
-    ULONGLONG t = g_rs_overlay_tick;
-    return t && GetTickCount64() - t < 300;
-}
-static bool g_ovl_luma = false;                                    // Luma is installed (found once, at start)
+static bool ovl_luma_here() { return g_mods.luma || g_mods.luma3; }
 
 // ---- input ----
 // The window procedure runs on the game's thread; Dear ImGui is only touched on the render thread. Messages wait here.
@@ -230,10 +226,11 @@ static void ovl_frame(IDXGISwapChain* sc) {
     bool fg = GetForegroundWindow() == hwnd;
     bool kd = fg && g_cfg.OwnMenuKey && (GetAsyncKeyState(g_cfg.OwnMenuKey) & 0x8000) != 0;
     bool id = fg && (GetAsyncKeyState(VK_INSERT) & 0x8000) != 0;
-    OvlInput in = { kd && !g_ovl_key_prev, id && !g_ovl_ins_prev, ovl_rs_active(), g_ovl_luma };
+    OvlInput in = { kd && !g_ovl_key_prev, id && !g_ovl_ins_prev, g_rs_open != 0, ovl_luma_here() };
     g_ovl_key_prev = kd; g_ovl_ins_prev = id;
+    if (in.key_edge && in.rs_open) logln("menu: the key was pressed, but ReShade's window is open");
 #ifdef FF7R_TEST
-    if (g_ovl_script) in = *g_ovl_script;
+    if (g_ovl_script) { in = *g_ovl_script; in.rs_open = in.rs_open || g_rs_open; }
 #endif
     bool was = g_ovl.open;
     bool open = ovl_step(g_ovl, in);
@@ -266,19 +263,35 @@ static PresentFn             o_Present[OVL_KINDS];
 static Present1Fn            o_Present1[OVL_KINDS];
 static void*                 g_ovl_present_at[OVL_KINDS];
 static void*                 g_ovl_present1_at[OVL_KINDS];
+static bool                  g_ovl_present_sys[OVL_KINDS], g_ovl_present1_sys[OVL_KINDS];   // the system's own code, not a stand-in's
 static SRWLOCK               g_ovl_hook_lock = SRWLOCK_INIT;
 static CreateSwapChainFn     o_CreateSwapChain = nullptr;
 static CreateSwapChainHwndFn o_CreateSwapChainHwnd = nullptr;
 
-static void ovl_present_hook(IDXGISwapChain* sc, UINT flags) {
+// One frame can pass two hooked Presents: a mod's stand-in for the swap chain (ReShade, Luma) and then the system's own.
+// The menu belongs on the last one; a stand-in is only used when 30 of its frames in a row brought none of the system's.
+// Frames, not time: after a hitch the stand-in's comes first again.
+static HMODULE g_ovl_sys = nullptr;                                // the system's dxgi.dll
+static volatile LONG g_ovl_alone = 0;                              // stand-in frames since the last system one
+static HMODULE ovl_module_of(const void* code) {
+    HMODULE m = nullptr;
+    return GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)code, &m) ? m : nullptr;
+}
+static bool ovl_use_this_present(bool system) {
+    if (system) { InterlockedExchange(&g_ovl_alone, 0); return true; }
+    if (g_ovl_alone < 30) InterlockedIncrement(&g_ovl_alone);
+    return g_ovl_alone >= 30;
+}
+static void ovl_present_hook(IDXGISwapChain* sc, UINT flags, bool system) {
     if ((flags & DXGI_PRESENT_TEST) || !g_cfg.OwnMenu) return;
+    if (!ovl_use_this_present(system)) return;
     if (InterlockedCompareExchange(&g_ovl_busy, 1, 0) != 0) return;
     ovl_frame(sc);
     InterlockedExchange(&g_ovl_busy, 0);
 }
-template <int N> static HRESULT STDMETHODCALLTYPE hk_Present(IDXGISwapChain* sc, UINT si, UINT fl) { ovl_present_hook(sc, fl); return o_Present[N](sc, si, fl); }
+template <int N> static HRESULT STDMETHODCALLTYPE hk_Present(IDXGISwapChain* sc, UINT si, UINT fl) { ovl_present_hook(sc, fl, g_ovl_present_sys[N]); return o_Present[N](sc, si, fl); }
 template <int N> static HRESULT STDMETHODCALLTYPE hk_Present1(IDXGISwapChain1* sc, UINT si, const DXGI_PRESENT_PARAMETERS* pp, UINT fl) {
-    ovl_present_hook(sc, fl); return o_Present1[N](sc, si, pp, fl);
+    ovl_present_hook(sc, fl, g_ovl_present1_sys[N]); return o_Present1[N](sc, si, pp, fl);
 }
 static void* const HK_PRESENT[OVL_KINDS] = { (void*)hk_Present<0>, (void*)hk_Present<1>, (void*)hk_Present<2>, (void*)hk_Present<3> };
 static void* const HK_PRESENT1[OVL_KINDS] = { (void*)hk_Present1<0>, (void*)hk_Present1<1>, (void*)hk_Present1<2>, (void*)hk_Present1<3> };
@@ -289,55 +302,94 @@ static bool ovl_hook_fn(void* target, void* detour, void** orig, const char* wha
     if (st != MH_OK || MH_EnableHook(target) != MH_OK) { logln("menu: hook %s failed (%d)", what, (int)st); return false; }
     return true;
 }
-// A DX12 swap chain's "device" is its command queue: keep it on the swap chain for the menu (it is released with it).
+static bool ovl_readable(const void* p, size_t n) {
+    MEMORY_BASIC_INFORMATION mi;
+    return p && !((uintptr_t)p & 7) && VirtualQuery(p, &mi, sizeof(mi)) && mi.State == MEM_COMMIT && !(mi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) &&
+           (const char*)p + n <= (const char*)mi.BaseAddress + mi.RegionSize;
+}
+// The system's object behind a mod's stand-in (ReShade hands out its own factories and swap chains, Luma and Streamline
+// their own swap chains): a stand-in keeps a pointer to the real one among its first fields. A system object is itself.
+// Null when there is none to be found. A reference is added, as with QueryInterface.
+static IUnknown* ovl_system_object(void* o, REFIID iid, int depth = 0) {
+    if (!ovl_readable(o, 8) || !ovl_readable(*(void**)o, 8) || !ovl_module_of(**(void***)o)) return nullptr;   // an object's table leads to code
+    if (ovl_module_of(*(void**)o) == g_ovl_sys) {
+        void* same = nullptr;                                                 // the right kind (it may be an adapter or output)
+        return SUCCEEDED(((IUnknown*)o)->QueryInterface(iid, &same)) ? (IUnknown*)same : nullptr;
+    }
+    if (depth == 3) return nullptr;
+    for (int i = 1; i <= 32; ++i) {
+        void** field = (void**)o + i;
+        if (!ovl_readable(field, 8)) break;
+        if (*field == o) continue;
+        if (IUnknown* r = ovl_system_object(*field, iid, depth + 1)) return r;
+    }
+    return nullptr;
+}
+static const wchar_t* ovl_module_name(const void* code) {
+    static wchar_t p[MAX_PATH];
+    HMODULE m = ovl_module_of(code);
+    if (!m || !GetModuleFileNameW(m, p, MAX_PATH)) return L"?";
+    const wchar_t* b = wcsrchr(p, L'\\');
+    return m == g_ovl_sys ? L"the system" : b ? b + 1 : p;
+}
+// A DX12 swap chain's "device" is its command queue: keep it on the swap chain for the menu (it is released with it). The
+// first one stays: the innermost creation call comes first, and its queue is the system's own.
 static void ovl_keep_queue(IUnknown* dev, IUnknown* sc) {
     ID3D12CommandQueue* q = nullptr;
     IDXGIObject* o = nullptr;
     if (!dev || !sc || FAILED(dev->QueryInterface(__uuidof(ID3D12CommandQueue), (void**)&q)) || !q) return;
     if (SUCCEEDED(sc->QueryInterface(__uuidof(IDXGIObject), (void**)&o)) && o) {
-        if (SUCCEEDED(o->SetPrivateDataInterface(OVL_QUEUE_ID, q))) logln("menu: DX12 swap chain; its command queue noted");
+        UINT n = 0;
+        if (FAILED(o->GetPrivateData(OVL_QUEUE_ID, &n, nullptr)) && SUCCEEDED(o->SetPrivateDataInterface(OVL_QUEUE_ID, q))) logln("menu: DX12 swap chain; its command queue noted");
         o->Release();
     }
     q->Release();
 }
 // Hooks one vtable slot unless that code is hooked already. 1: hooked now, 0: already, -1: failed or no slot left.
-static int ovl_hook_slot(void* target, void* const* detours, void** at, void** origs, const char* what) {
+static int ovl_hook_slot(void* target, void* const* detours, void** at, bool* sys, void** origs, const char* what) {
     int i = 0;
     for (; i < OVL_KINDS && at[i]; ++i) if (at[i] == target) return 0;
     if (i == OVL_KINDS) { logln("menu: more kinds of swap chain than expected; %s not hooked", what); return -1; }
+    sys[i] = ovl_module_of(target) == g_ovl_sys;
     if (!ovl_hook_fn(target, detours[i], &origs[i], what)) return -1;
     at[i] = target;
     return 1;
 }
-static void ovl_hook_swapchain(IUnknown* any) {
-    IDXGISwapChain* sc = nullptr;
-    if (!any || FAILED(any->QueryInterface(__uuidof(IDXGISwapChain), (void**)&sc)) || !sc) return;
+static void ovl_hook_present(IDXGISwapChain* sc) {
     AcquireSRWLockExclusive(&g_ovl_hook_lock);
-    int a = ovl_hook_slot((*(void***)sc)[8], HK_PRESENT, g_ovl_present_at, (void**)o_Present, "Present"), b = 0;
+    int a = ovl_hook_slot((*(void***)sc)[8], HK_PRESENT, g_ovl_present_at, g_ovl_present_sys, (void**)o_Present, "Present"), b = 0;
     IDXGISwapChain1* sc1 = nullptr;
     if (SUCCEEDED(sc->QueryInterface(__uuidof(IDXGISwapChain1), (void**)&sc1)) && sc1) {
-        b = ovl_hook_slot((*(void***)sc1)[22], HK_PRESENT1, g_ovl_present1_at, (void**)o_Present1, "Present1");
+        b = ovl_hook_slot((*(void***)sc1)[22], HK_PRESENT1, g_ovl_present1_at, g_ovl_present1_sys, (void**)o_Present1, "Present1");
         sc1->Release();
     }
-    if (a > 0 || b > 0) { g_ovl_hooked = true; logln("menu: swap chain found; Present hooked%s", a < 0 || b < 0 ? " (with errors)" : ""); }
+    if (a > 0 || b > 0) logln("menu: swap chain found; Present hooked (%ls)%s", ovl_module_name((*(void***)sc)[8]), a < 0 || b < 0 ? " (with errors)" : "");
     ReleaseSRWLockExclusive(&g_ovl_hook_lock);
+}
+// The game's swap chain, as whoever made it got it: its Present is hooked, and that of the system's one behind it.
+static void ovl_swapchain_made(IUnknown* dev, IUnknown* any) {
+    IDXGISwapChain* sc = nullptr;
+    if (FAILED(any->QueryInterface(__uuidof(IDXGISwapChain), (void**)&sc)) || !sc) return;
+    ovl_keep_queue(dev, sc);
+    ovl_hook_present(sc);
+    IDXGISwapChain* real = (IDXGISwapChain*)ovl_system_object(sc, __uuidof(IDXGISwapChain));
+    if (real && real != sc) { ovl_keep_queue(dev, real); ovl_hook_present(real); }
+    if (real) real->Release();
     sc->Release();
 }
 static HRESULT STDMETHODCALLTYPE hk_CreateSwapChain(IDXGIFactory* f, IUnknown* dev, DXGI_SWAP_CHAIN_DESC* d, IDXGISwapChain** out) {
     HRESULT hr = o_CreateSwapChain(f, dev, d, out);
-    if (SUCCEEDED(hr) && out && *out) { ovl_keep_queue(dev, *out); ovl_hook_swapchain(*out); }
+    if (SUCCEEDED(hr) && out && *out) ovl_swapchain_made(dev, *out);
     return hr;
 }
 static HRESULT STDMETHODCALLTYPE hk_CreateSwapChainHwnd(IDXGIFactory2* f, IUnknown* dev, HWND w, const DXGI_SWAP_CHAIN_DESC1* d,
                                                         const DXGI_SWAP_CHAIN_FULLSCREEN_DESC* fs, IDXGIOutput* o, IDXGISwapChain1** out) {
     HRESULT hr = o_CreateSwapChainHwnd(f, dev, w, d, fs, o, out);
-    if (SUCCEEDED(hr) && out && *out) { ovl_keep_queue(dev, *out); ovl_hook_swapchain(*out); }
+    if (SUCCEEDED(hr) && out && *out) ovl_swapchain_made(dev, *out);
     return hr;
 }
 
-static bool ovl_luma_here() { return g_mods.luma || dir_has(L"Luma\\Bin"); }     // not Luma.toml: Luma's settings stay when it leaves
 static DWORD WINAPI ovl_thread(LPVOID) {
-    g_ovl_luma = ovl_luma_here();
     // Wait until the process has loaded a dxgi.dll by name (the game's import, or ReShade's / Luma's in the game folder):
     // loading the system's copy first could make a later load by name return it instead of the one in the game folder.
     for (int t = 0; t < 12000 && !GetModuleHandleW(L"dxgi.dll"); ++t) Sleep(50);
@@ -350,6 +402,10 @@ static DWORD WINAPI ovl_thread(LPVOID) {
     CreateFactoryFn cf = d ? (CreateFactoryFn)(void*)GetProcAddress(d, "CreateDXGIFactory1") : nullptr;
     IDXGIFactory1* f = nullptr;
     if (!cf || FAILED(cf(__uuidof(IDXGIFactory1), (void**)&f)) || !f) { logln("menu: no DXGI factory; menu off"); return 0; }
+    g_ovl_sys = d;
+    IDXGIFactory1* real = (IDXGIFactory1*)ovl_system_object(f, __uuidof(IDXGIFactory1));
+    logln("menu: %s", real == f ? "the system's DXGI factory" : real ? "another mod's DXGI factory, with the system's behind it" : "another mod's DXGI factory");
+    if (real) { f->Release(); f = real; }
     bool ok = ovl_hook_fn((*(void***)f)[10], (void*)hk_CreateSwapChain, (void**)&o_CreateSwapChain, "CreateSwapChain");
     IDXGIFactory2* f2 = nullptr;
     if (SUCCEEDED(f->QueryInterface(__uuidof(IDXGIFactory2), (void**)&f2)) && f2) {

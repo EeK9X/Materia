@@ -1,8 +1,9 @@
 Materia  -  FINAL FANTASY VII REMAKE INTERGRADE (Steam and Epic)
 
-Settings, presets and a mod manager, with FF7R Loader (replaces FFVIIHook; goes into the game as xinput1_3.dll). Two setups:
+Settings, presets and a mod manager, with FF7R Loader (replaces FFVIIHook; goes into the game as xinput1_3.dll). The setups:
 
   DX11 + Luma (recommended)    DLSS, FSR or XeSS upscaling (TAA replaced), frame generation and HDR (Luma 3.x).
+  DX12 + Luma (experimental)   The same Luma in DX12. DX11 is better tested.
   DX12 + Async Shader Compile  Fewer stutters. RenoDX: HDR, DLAA, frame generation and DLSS 5. No upscaling.
 
 Materia is portable: keep its folder anywhere (not inside the game). Its settings stay in that folder (Data).
@@ -22,11 +23,13 @@ MODS
 The Mods tab lists every supported mod by job: Main, Shared files, Extras. For each one you want:
 1. Select it and press Download. Its page opens; get the file named under the list.
 2. Press Install... and pick what you downloaded (zip, 7z, rar or a single file), or drop it or its unzipped folder
-   on the window. Materia finds which mod it is and puts it in that mod's folder in Mods. If the folder already has
-   a download, Materia asks before replacing it and sends the old files to the Recycle Bin. NVIDIA downloads stay
-   side by side: only the older copies of the same files go. 7z and rar need a recent Windows 11; otherwise
+   on the window. Materia finds which mod it is and puts the files the game needs in that mod's folder in Mods. If you
+   already have that mod, Materia says whether the download is newer, older or the same version and asks before
+   replacing yours; the old files go to the Recycle Bin. NVIDIA downloads stay side by side: only the older copies
+   of the same files go. 7z and rar need a recent Windows 11; otherwise
    extract them first and add the folder.
-3. Say Yes to "Enable it now?" (or press Enable later). Disable takes it out of the game again.
+3. Press Enable when Materia asks (or later, on the Mods tab). Disable takes it out of the game again. A mod you
+   already use is updated in the game right away.
 Quick setup enables the downloaded mods the selected graphics mode needs and opens the pages of what's missing.
 Unzipping into the mod's folder yourself works too, in any layout. A file of a mod lying loose in Mods, or another
 mod's download in a mod's folder, is shown on its row; Enable moves it where it belongs.
@@ -60,9 +63,9 @@ stop using it.
 Each mod does one job; shared files go in once:
   Luma        Luma 3.x (Nexus 1974): a standalone dxgi.dll that replaces TAA with DLSS, FSR or XeSS, adds frame
               generation (DLSS, FSR or XeSS) and HDR. Insert opens its menu. Materia's Bloom, Vignette and DLSS model
-              win: each Apply writes them into Luma.toml, so a change in Luma's menu lasts until the next Apply.
-              Performance > Luma renderer (experimental) starts it on DX12. The older, ReShade-based Luma (GitHub)
-              is no longer used: its row says so, and Apply removes a copy an older Materia installed.
+              win: each Apply writes them into Luma\Luma.toml, so a change in Luma's menu lasts until the next
+              Apply. Use it with DX11 + Luma or DX12 + Luma on Setup. The older, ReShade-based Luma (GitHub) is no
+              longer used: its row says so, and Apply removes a copy an older Materia installed.
   RenoDX      DX12: HDR, and with the Discord build DLAA (native resolution), frame generation and DLSS 5. It is a
               ReShade add-on, so it needs the ReShade row's download.
   ReShade     Loads RenoDX. Beside Luma it is optional and goes in as ReShade64.dll, which Luma loads.
@@ -77,7 +80,7 @@ DLSS render scale (Display): DLAA 100, Quality 67, Balanced 58, Performance 50, 
   (33-67%, or 100). The scale is fixed, so it never drops under load; "Game default" lets the game lower it.
   The Materia tab in game shows the scale actually used ("Rendering: 67%"). A change there applies within a second.
 DLSS model (Display): Auto (K; M at Performance; L at Ultra Performance), or a letter. L and M need DLSS 310.5+.
-  Materia sets it in Luma (Luma.toml). Letters newer DLLs add (N, O) are listed already.
+  Materia sets it in Luma (Luma\Luma.toml). Letters newer DLLs add (N, O) are listed already.
 DLSS indicator (Tools): NVIDIA's on-screen label with the DLSS version, preset and real render size. Asks for admin.
 SCSKiller: precompiles shaders, DX11 and DX12. Tools, Shaders: Compile shaders, Shader cache, Frame times.
   Portable SCSKiller works too: pick its SCSKiller.exe once. Materia never touches its recorder files.
@@ -102,8 +105,8 @@ In game     Home opens ReShade; the Materia tab changes render scale, frame cap,
             RenoDX in DX12: install RenoDX first).
 Own menu    Fixes, "Materia menu in game (experimental)", off by default, DX11 and DX12. Opens the same pages
             with a key (End; change it under "Menu key") without ReShade. Mouse and keyboard go to the menu while it is open;
-            the gamepad still plays the game. It closes when ReShade's overlay opens. If Luma's own menu (Insert) is open,
-            the key waits. Turn it off if the game crashes or the key clashes.
+            the gamepad still plays the game. It closes when ReShade's overlay (Home) or Luma's menu (Insert) opens.
+            Turn it off if the game crashes or the key clashes.
 Frame rate  The engine maxes out at 120. With G-Sync/FreeSync: 120 for 144 Hz+, 116 for 120 Hz, V-Sync on.
 HDR         Display page, HDR (Windows): On at launch turns Windows HDR on when you use Apply and launch, and off
             when the game closes. HDR settings in the game, Luma and RenoDX stay at their defaults.
@@ -142,7 +145,7 @@ TROUBLESHOOTING
 
 UNDO
 Disable (Mods tab)   One mod out; what it replaced goes back.
-Restore vanilla      Every mod and the loader out of the game; other mods' files go to materia\set-aside. Luma.toml (Luma's
+Restore vanilla      Every mod and the loader out of the game; other mods' files go to materia\set-aside. Luma\Luma.toml (Luma's
                      settings) stays, so Apply brings your Luma back as it was.
 (Options)            Materia, your settings and Mods stay. Apply puts everything back. Saves stay.
 Uninstall            Options, Uninstall (or Materia.exe --uninstall). Undoes every Materia change, then deletes

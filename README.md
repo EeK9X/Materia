@@ -3,7 +3,7 @@
 Settings and mod manager for FINAL FANTASY VII REMAKE INTERGRADE on PC (Steam and Epic), with its own loader that
 replaces FFVIIHook.
 
-- **Presets and settings:** graphics mode (DX11 + Luma or DX12), frame cap, render scale, field of view with in-game
+- **Presets and settings:** graphics mode (DX11 or DX12, with or without Luma), frame cap, render scale, field of view with in-game
   hotkeys, shadows, shader cache and more. They're applied through the game's own config files.
 - **Mods, done safely:** each mod row has Download (opens its page), Install… (hand Materia the zip, or drop it on
   the window) and Enable. Materia puts the download in the right folder, checks it, enables and disables it, and

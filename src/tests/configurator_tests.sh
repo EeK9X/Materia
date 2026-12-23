@@ -312,18 +312,18 @@ run --apply --stack DX11 --set Upscale=6 --scale 20
 check "T12b custom 20% refused" '[ $RC -ne 0 ] && grep -q "Render scale must be" $T/cli.log'
 run --apply --stack DX12 --set ResScale=5 --scale 100
 check "T12b custom 100% = native (no Luma)" 'grep -q "r.ScreenPercentage 100" $G/ff7_cvars_dx12.txt && grep -q "r.DynamicRes.OperationMode 0" $G/ff7_cvars_dx12.txt'
-printf '[Luma.SuperResolution]\r\nProvider = "Auto"\r\n' > $G/Luma.toml                    # Luma 3.x writes it on its first run
-lt(){ tr -d '\r' < $G/Luma.toml | grep -c "^$1\$"; }
+mkdir -p $G/Luma; printf '[Luma.SuperResolution]\r\nProvider = "Auto"\r\n' > $G/Luma/Luma.toml                    # Luma 3.x writes it on its first run
+lt(){ tr -d '\r' < $G/Luma/Luma.toml | grep -c "^$1\$"; }
 run --apply --stack DX11 --set Upscale=4 --set DLSSPreset=1 --set Vignette=1
 check "T12b Auto model at Performance = M, Luma vignette 0" '[ "$(lt "DlssPreset = \"M\"")" = 1 -a "$(lt "FXVignette = 0")" = 1 ]'
 check "T12b vignette cvar" 'grep -q "ShowFlag.Vignette 0" $G/ff7_cvars_dx11.txt && grep -q "ShowFlag.Vignette 0" $G/ff7_cvars_dx12.txt'
 run --apply --stack DX11 --set Upscale=5 --set DLSSPreset=1 --set Vignette=0
-check "T12b Auto at Ultra Performance = L, vignette back to Luma's" '[ "$(lt "DlssPreset = \"L\"")" = 1 ] && ! grep -q "FXVignette" $G/Luma.toml && ! grep -q "ShowFlag.Vignette" $G/ff7_cvars_dx11.txt'
+check "T12b Auto at Ultra Performance = L, vignette back to Luma's" '[ "$(lt "DlssPreset = \"L\"")" = 1 ] && ! grep -q "FXVignette" $G/Luma/Luma.toml && ! grep -q "ShowFlag.Vignette" $G/ff7_cvars_dx11.txt'
 run --apply --stack DX11 --set Upscale=2 --set DLSSPreset=3
 check "T12b fixed model M" '[ "$(lt "DlssPreset = \"M\"")" = 1 ]'
 run --apply --stack DX12 --set DLSSPreset=0
-check "T12b Luma.toml follows while DX12 is in use: DLL default takes the key out" '! grep -q "DlssPreset" $G/Luma.toml && [ "$(lt "Provider = \"Auto\"")" = 1 ]'
-rm -f $G/Luma.toml
+check "T12b Luma.toml follows while DX12 is in use: DLL default takes the key out" '! grep -q "DlssPreset" $G/Luma/Luma.toml && [ "$(lt "Provider = \"Auto\"")" = 1 ]'
+rm -rf $G/Luma
 sed -i 's/^Upscale=.*/Upscale=DLSS Performance (49%)\r/' $G/ff7r_loader.ini
 run --apply --stack DX11
 check "T12b 4.1 choice names still load" 'grep -q "r.DynamicRes.MinScreenPercentage 50" $G/ff7_cvars_dx11.txt'
@@ -871,14 +871,15 @@ mx --mod-install Luma --allow-unverified --stack DX11
 check "T38 its own dxgi.dll and Luma\\Bin files in place" '[ $RC -eq 0 -a "$(cat "$GX/dxgi.dll")" = LUMA3DXGI -a "$(cat "$GX/Luma/Bin/DXC/dxcompiler.dll")" = DXC -a -f "$GX/Luma/Shaders/a.hlsl" ]'
 check "T38 listed as Luma's, no ReShade profile" '[ "$(gowned dxgi.dll)" = Luma ] && ! tr -d "\r" < $GX/materia/installed.txt | grep -q "^R"'
 mx --apply --stack DX11
+check "T38 before Luma's first run, Apply starts Luma's own settings file with Materia's DLSS model" '[ "$(tr -d "\r" < "$GX/Luma/Luma.toml" | grep -c "^DlssPreset = \"K\"$")" = 1 ]'
 check "T38 Apply writes no ReShade.ini for it, mode DX11" '[ $RC -eq 0 -a ! -e "$GX/ReShade.ini" -a "$(gmode)" = DX11 ]'
-printf '[Luma.SuperResolution]\r\nProvider = "Auto"\r\nDlssPreset = "L"\r\n\r\n[Game.PostProcessing]\r\nFXBloom = 50\r\nFXRCAS = 33\r\n' > "$GX/Luma.toml"   # as Luma writes it
+printf '[Luma.SuperResolution]\nProvider = "Auto"\nDlssPreset = "K"\n\n[Game.PostProcessing]\nFXBloom = 25\nFXRCAS = 33\n' > "$GX/Luma/Luma.toml"   # as Luma writes it
 mx --apply --stack DX11 --set Bloom=1 --set Vignette=1 --set MotionBlur=2 --set DLSSPreset=3
-lt(){ tr -d '\r' < "$GX/Luma.toml" | grep -c "^$1\$"; }
+lt(){ tr -d '\r' < "$GX/Luma/Luma.toml" | grep -c "^$1\$"; }
 check "T38 Materia's settings win over Luma 3.x: cvars written, Luma.toml set, its other keys kept" '[ $RC -eq 0 ] && grep -q "r.BloomQuality 0" $GX/ff7_cvars_dx11.txt && grep -q "ShowFlag.Vignette 0" $GX/ff7_cvars_dx11.txt && [ "$(lt "FXBloom = 0")" = 1 -a "$(lt "FXVignette = 0")" = 1 -a "$(lt "DlssPreset = \"M\"")" = 1 -a "$(lt "FXRCAS = 33")" = 1 -a "$(lt "Provider = \"Auto\"")" = 1 -a ! -e "$GX/ReShade.ini" ]'
 mx --apply --stack DX11 --set Bloom=0 --set Vignette=0 --set DLSSPreset=0
-check "T38 Game default and DLL default: Luma's own defaults again" '[ $RC -eq 0 ] && ! grep -q "FXBloom\|FXVignette\|DlssPreset" "$GX/Luma.toml" && [ "$(lt "FXRCAS = 33")" = 1 ]'
-rm -f "$GX/Luma.toml"
+check "T38 Game default and DLL default: Luma's own defaults again" '[ $RC -eq 0 ] && ! grep -q "FXBloom\|FXVignette\|DlssPreset" "$GX/Luma/Luma.toml" && [ "$(lt "FXRCAS = 33")" = 1 ]'
+rm -f "$GX/Luma/Luma.toml"
 mx --apply --stack DX12 --set Bloom=1 --set Vignette=1
 check "T38 DX12 mode: Materia's Bloom and Vignette written there too" '[ $RC -eq 0 ] && grep -q "r.BloomQuality 0" $GX/ff7_cvars_dx11.txt && grep -q "ShowFlag.Vignette 0" $GX/ff7_cvars_dx11.txt'
 mx --apply --stack DX11 --set Bloom=0 --set Vignette=0 --set MotionBlur=0 --set DLSSPreset=1
@@ -887,12 +888,15 @@ mx --mod-install ReShade --allow-unverified --stack DX11
 check "T38 a ReShade copy goes beside Luma as ReShade64.dll" '[ "$(cat "$GX/ReShade64.dll")" = RSDXGI -a "$(cat "$GX/dxgi.dll")" = LUMA3DXGI ]'
 mx --mod-remove ReShade --stack DX11
 check "T38 ReShade disabled: Luma stays" '[ ! -e "$GX/ReShade64.dll" -a "$(cat "$GX/dxgi.dll")" = LUMA3DXGI ]'
-mx --apply --stack DX11 --set LumaDx12=1
-check "T38 DX12 renderer: the loader starts DX12 and the Luma settings apply there" '[ $RC -eq 0 ] && [ "$(gmode)" = DX12 ] && grep -q "r.DynamicRes.MinScreenPercentage 67" $GX/ff7_cvars_dx12.txt && grep -q "Luma runs on DX12" $T/cli.log'
-mx --apply --stack DX11 --set LumaDx12=0
-check "T38 DX12 renderer off: back to DX11 and the DX12 file is the plain one" '[ "$(gmode)" = DX11 ] && ! grep -q "r.DynamicRes.MinScreenPercentage 67" $GX/ff7_cvars_dx12.txt'
+mx --apply --stack LumaDX12
+check "T38 DX12 + Luma: the loader starts DX12, Luma is in and the Luma settings apply there" '[ $RC -eq 0 ] && [ "$(gmode)" = DX12 ] && grep -q "r.DynamicRes.MinScreenPercentage 67" $GX/ff7_cvars_dx12.txt && [ "$(cat "$GX/dxgi.dll")" = LUMA3DXGI ]'
+mx --apply --stack DX11
+check "T38 DX11 + Luma again: back to DX11 and the DX12 file is the plain one" '[ "$(gmode)" = DX11 ] && ! grep -q "r.DynamicRes.MinScreenPercentage 67" $GX/ff7_cvars_dx12.txt'
+printf 'FXRCAS = 33\n' >> "$GX/Luma/Luma.toml"                      # Luma ran and wrote its settings
 mx --mod-remove Luma --stack DX11
-check "T38 Luma out: its files and folders are gone" '[ ! -e "$GX/dxgi.dll" -a ! -e "$GX/Luma" ]'
+check "T38 Luma out: its files are gone, its settings wait" '[ ! -e "$GX/dxgi.dll" -a "$(ls "$GX/Luma")" = Luma.toml ]'
+mx --uninstall-game
+check "T38 uninstall with Luma already out: its settings go too" '[ $RC -eq 0 -a ! -e "$GX/Luma" ]'
 
 echo "== T39 the old, ReShade-based Luma: shown as old, never installed; a copy an older Materia installed comes out on Apply"
 fresh t39; mx --apply
@@ -902,9 +906,9 @@ G="$GX" record Luma 'G\dxgi.dll' "$GX/dxgi.dll"; G="$GX" record Luma 'G\Luma-Fin
 iniput "$GX/ff7r_loader.ini" Mods Luma 1
 mx --status --stack DX11
 check "T39 its row says it is the old Luma" 'grep -q "^Luma: Old Luma: get Luma 3.x | Apply removes it" $T/cli.log'
-mx --apply --stack DX11 --set LumaDx12=1 --allow-unverified
+mx --apply --stack LumaDX12 --allow-unverified
 check "T39 Apply takes the old copy out and installs nothing of it" '[ $RC -eq 0 -a ! -e "$GX/dxgi.dll" -a ! -e "$GX/Luma-Final Fantasy VII Remake.addon" ] && ! tr -d "\r" < $GX/materia/installed.txt | grep -q "Luma"'
-check "T39 says where to get Luma 3.x; the DX12 renderer stays off" '[ "$(gmode)" = DX11 ] && grep -q "old, ReShade-based Luma" $T/cli.log && grep -q "Luma on DX12 needs Luma enabled" $T/cli.log'
+check "T39 says where to get Luma 3.x" 'grep -q "old, ReShade-based Luma" $T/cli.log'
 mx --mod-install Luma --allow-unverified --stack DX11
 check "T39 Enable never installs it" '[ ! -e "$GX/dxgi.dll" -a ! -e "$GX/Luma-Final Fantasy VII Remake.addon" ]'
 
@@ -1076,13 +1080,13 @@ check "T51 a folder with no mod is refused" '[ $RC -ne 0 -a ! -e "$MX/Mods/_addi
 
 echo "== T52 Luma.toml: kept through Restore vanilla, removed by Uninstall"
 fresh t52; mx --apply; luma3 "$MX/Mods/Luma"; mx --mod-install Luma --allow-unverified --stack DX11
-printf '[Luma.Display]\nPaperWhite = 250\n' > "$GX/Luma.toml"; printf log > "$GX/Luma.log"
+printf '[Luma.Display]\nPaperWhite = 250\n' > "$GX/Luma/Luma.toml"; printf log > "$GX/Luma/Luma.log"
 mx --restore-vanilla
-check "T52 vanilla: Luma is out, its settings wait" '[ $RC -eq 0 -a ! -e "$GX/dxgi.dll" -a ! -e "$GX/Luma" ] && grep -q "PaperWhite = 250" "$GX/Luma.toml"'
+check "T52 vanilla: Luma is out, its settings wait" '[ $RC -eq 0 -a ! -e "$GX/dxgi.dll" -a "$(ls "$GX/Luma" | tr "\n" " ")" = "Luma.log Luma.toml " ] && grep -q "PaperWhite = 250" "$GX/Luma/Luma.toml"'
 mx --apply --stack DX11
-check "T52 Apply: Luma is back with the user's settings" '[ "$(cat "$GX/dxgi.dll")" = LUMADXGI ] && grep -q "PaperWhite = 250" "$GX/Luma.toml"'
-printf log > "$GX/Luma.log"; mx --uninstall-game
-check "T52 Uninstall leaves nothing of Luma" '[ $RC -eq 0 -a ! -e "$GX/Luma.toml" -a ! -e "$GX/Luma.log" -a ! -e "$GX/dxgi.dll" ]'
+check "T52 Apply: Luma is back with the user's settings" '[ "$(cat "$GX/dxgi.dll")" = LUMADXGI ] && grep -q "PaperWhite = 250" "$GX/Luma/Luma.toml"'
+printf log > "$GX/Luma/Luma.log"; mx --uninstall-game
+check "T52 Uninstall leaves nothing of Luma" '[ $RC -eq 0 -a ! -e "$GX/Luma" -a ! -e "$GX/dxgi.dll" ]'
 
 echo "== T53 names outside the PC's code page: a preset and a Mods folder in Japanese"
 fresh t53; export LC_ALL=C.UTF-8
@@ -1178,13 +1182,46 @@ mkdir -p "$T/t59/other/Streamline"; cp $X/nvngx_dlss_2.14.dll "$T/t59/other/Stre
 mx --mods-dir "$(dw "$T/t59/other")" --status
 check "T59 a Mods folder picked later: its old rows join NVIDIA files too" '[ -f "$T/t59/other/NVIDIA/Streamline/sl.interposer.dll" ]'
 
-echo "== T60 Luma on DX12: disabling Luma puts the game back on DX11, enabling it on DX12"
-fresh t60; mx --apply; luma3 "$MX/Mods/Luma"; mx --mod-install Luma --allow-unverified --stack DX11; mx --apply --stack DX11 --set LumaDx12=1
-check "T60 set up: DX12 with the DX11 + Luma settings" '[ $RC -eq 0 -a "$(gmode)" = DX12 ] && cmp -s <(grep -v "^#\|^;" "$GX/ff7_cvars_dx12.txt") <(grep -v "^#\|^;" "$GX/ff7_cvars_dx11.txt")'
-mx --mod-remove Luma --stack DX11
-check "T60 disabled: DX11, and the DX12 file has its own settings again" '[ $RC -eq 0 -a "$(gmode)" = DX11 ] && ! cmp -s <(grep -v "^#\|^;" "$GX/ff7_cvars_dx12.txt") <(grep -v "^#\|^;" "$GX/ff7_cvars_dx11.txt")'
-mx --mod-install Luma --allow-unverified --stack DX11
-check "T60 enabled: DX12 again" '[ $RC -eq 0 -a "$(gmode)" = DX12 ] && cmp -s <(grep -v "^#\|^;" "$GX/ff7_cvars_dx12.txt") <(grep -v "^#\|^;" "$GX/ff7_cvars_dx11.txt")'
+echo "== T60 DX12 + Luma, a graphics mode of its own"
+fresh t60; mx --apply; luma3 "$MX/Mods/Luma"; mx --mod-install Luma --allow-unverified --stack LumaDX12
+check "T60 Enable in that mode: Luma is in" '[ $RC -eq 0 -a "$(cat "$GX/dxgi.dll")" = LUMADXGI ]'
+mx --apply --stack LumaDX12
+check "T60 Apply: DX12, the mode saved, the settings DX11 + Luma has" '[ $RC -eq 0 -a "$(gmode)" = DX12 -a "$(G="$GX" iniget Configurator Stack)" = LumaDX12 ] && cmp -s <(grep -v "^#\|^;" "$GX/ff7_cvars_dx12.txt") <(grep -v "^#\|^;" "$GX/ff7_cvars_dx11.txt")'
+check "T60 DX12's own startup settings too" 'grep -q "r.D3D12.UseAllowTearing=1" "$E"'
+printf RSDXGI > "$MX/Mods/ReShade/dxgi.dll"; mx --mod-install ReShade --allow-unverified --stack DX11; printf '[LUMASET]\r\n' > "$GX/ReShade.ini"
+mx --apply --stack LumaDX12
+check "T60 the ReShade beside Luma keeps its settings between the two Luma modes" '[ "$(cat "$GX/ReShade64.dll")" = RSDXGI ] && grep -q LUMASET "$GX/ReShade.ini"'
+mx --mod-remove Luma --stack LumaDX12
+check "T60 Luma disabled: out, the mode stays and the status says it is needed" '[ $RC -eq 0 -a "$(gmode)" = DX12 -a ! -e "$GX/dxgi.dll" ] && mx --status --stack LumaDX12 && grep -q "^Luma: .*Needed for this mode" $T/cli.log'
+mx --apply --stack DX12
+check "T60 DX12 + Async: the DX12 file has its own settings again" '! cmp -s <(grep -v "^#\|^;" "$GX/ff7_cvars_dx12.txt") <(grep -v "^#\|^;" "$GX/ff7_cvars_dx11.txt")'
+
+echo "== T61 Install: the same version, a newer and an older one are told apart, and only the files the game uses are kept"
+fresh t61; mx --apply; X=$B/fixtures/ngx; DL=$T/t61/dl; mkdir -p "$DL/a" "$DL/b" "$DL/c"
+for d in a b c; do for f in ReShade32.dll ReShade32.json ReShade64.json ReShade32_XR.json ReShade64_XR.json; do printf $f > "$DL/$d/$f"; done; done
+cp $X/nvngx_dlss_2.13.dll "$DL/a/ReShade64.dll"; cp $X/nvngx_dlss_2.14.dll "$DL/b/ReShade64.dll"; { cat $X/nvngx_dlss_2.14.dll; printf x; } > "$DL/c/ReShade64.dll"
+compared(){ grep -q "^add compared: $1" $T/cli.log; }
+mx --add "$(dw "$DL/a")"
+check "T61 the first ReShade: only ReShade64.dll kept, the download untouched" '[ $RC -eq 0 -a "$(ls -A "$MX/Mods/ReShade")" = ReShade64.dll -a $(ls "$DL/a" | wc -l) -eq 6 ] && compared new'
+mx --add "$(dw "$DL/a")"; check "T61 the same files again" '[ $RC -eq 0 ] && compared "same files"'
+mx --add "$(dw "$DL/b")"; check "T61 a newer version" '[ $RC -eq 0 ] && compared newer && cmp -s "$MX/Mods/ReShade/ReShade64.dll" "$DL/b/ReShade64.dll"'
+mx --add "$(dw "$DL/c")"; check "T61 the same version, other files" '[ $RC -eq 0 ] && compared "same version"'
+mx --add "$(dw "$DL/a")"; check "T61 an older version" '[ $RC -eq 0 ] && compared older'
+mx --mod-install ReShade --allow-unverified --stack DX12; printf reno > "$MX/Mods/RenoDX/renodx-ff7remake.addon64"; mx --mod-install RenoDX --allow-unverified --stack DX12
+check "T61 none of ReShade's other files in the game" '[ $RC -eq 0 -a -f "$GX/dxgi.dll" ] && ! ls "$GX" | grep -q "ReShade.*json\|ReShade32"'
+mkdir -p "$DL/l"; luma3 "$DL/l"; mkdir -p "$DL/l/Luma/Licenses/DXP"; printf mit > "$DL/l/Luma/Licenses/Zydis.txt"; printf c > "$DL/l/Luma/Licenses/DXP/copyright"; printf r > "$DL/l/readme.txt"
+mx --add "$(dw "$DL/l")"
+check "T61 Luma without its license texts and readme" '[ $RC -eq 0 -a -f "$MX/Mods/Luma/dxgi.dll" -a -d "$MX/Mods/Luma/Luma/Bin" -a ! -e "$MX/Mods/Luma/Luma/Licenses" -a ! -e "$MX/Mods/Luma/readme.txt" ]'
+cp -r "$DL/l/Luma/Licenses" "$MX/Mods/Luma/Luma/"; mx --mod-install Luma --allow-unverified --stack DX11
+check "T61 a Luma unzipped by hand: its license texts stay out of the game" '[ $RC -eq 0 -a -f "$GX/dxgi.dll" -a ! -e "$GX/Luma/Licenses" ] && ! grep -q "left out" <(grep "^Luma:" $T/cli.log)'
+mkdir -p "$MX/Mods/my download"; cp "$DL/b/ReShade64.dll" "$DL/b/ReShade64.json" "$MX/Mods/my download/"
+mx --add "$(dw "$MX/Mods/my download")"
+check "T61 a download already in the Mods folder: moved, its other files to the Recycle Bin" '[ $RC -eq 0 -a ! -e "$MX/Mods/my download" -a "$(ls -A "$MX/Mods/ReShade")" = ReShade64.dll -a ! -e "$MX/Mods/_adding" ]'
+mkdir -p "$DL/n/bin/x64" "$DL/n/include"; cp $X/nvngx_dlss_2.14.dll "$DL/n/bin/x64/sl.interposer.dll"; cp $X/nvngx_dlss_310.6.dll "$DL/n/bin/x64/nvngx_dlss.dll"; cp $X/nvngx_dlss_310.6.dll "$DL/n/bin/x64/nvngx_dlssd.dll"
+printf h > "$DL/n/include/sl.h"; printf b > "$DL/n/build.bat"; printf e > "$DL/n/bin/x64/ngx_update.exe"
+mx --add "$(dw "$DL/n")"
+check "T61 an SDK: only the DLLs the game can use" '[ $RC -eq 0 -a "$(cd "$MX/Mods/NVIDIA" && find . -type f | sort | tr "\n" " ")" = "./n/bin/x64/nvngx_dlss.dll ./n/bin/x64/sl.interposer.dll " ]'
+mx --add "$(dw "$DL/n")"; check "T61 the same SDK again" '[ $RC -eq 0 ] && compared "same files"'
 
 echo; echo "TOTAL FAILURES: $FAIL"
 [ $FAIL -eq 0 ]

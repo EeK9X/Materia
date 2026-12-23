@@ -1,5 +1,5 @@
-- Works with Luma 3.x, also on DX12 (experimental)
-- Install… takes a mod's download, or drop it on the window
+- Works with Luma 3.x. New graphics mode: DX12 + Luma (experimental)
+- Install… takes a mod's download, or drop it on the window, and says when you already have that version
 - Quick setup turns on the mods your graphics mode needs
 - DLSS and Streamline files share one row, NVIDIA files
 - Bloom, Vignette and DLSS model win over Luma and RenoDX

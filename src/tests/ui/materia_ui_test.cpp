@@ -355,7 +355,7 @@ int wmain(int argc, wchar_t** argv) {
         HWND hd = lv ? (HWND)SendMessageW(lv, LVM_GETHEADER, 0, 0) : nullptr;
         check(hd != nullptr, "Mods tab has the mods list");
         {   // the buttons in the order a user needs them: get it, install it, enable it; then Open folder and Quick setup
-            const wchar_t* names[] = { L"Download \x2197", L"Install\x2026", L"Enable", L"Open folder", L"Quick setup" };
+            const wchar_t* names[] = { L"Download", L"Install\x2026", L"Enable", L"Open folder", L"Quick setup" };
             int last = -100000; bool order = true; wstr got;
             for (const wchar_t* n : names) {
                 HWND b = child_by_text(pg, n);
@@ -397,16 +397,26 @@ int wmain(int argc, wchar_t** argv) {
             COLORREF line = GetPixel(dc, hr.left + w0 - 1, y), field = GetPixel(dc, hr.left + w0 - 1 - 4 * dpi / 96, y);
             ReleaseDC(nullptr, dc);
             check(line != field, "column dividers are drawn", fmt(L"line %06X, field %06X", (unsigned)line, (unsigned)field));
-            int w1 = (int)SendMessageW(lv, LVM_GETCOLUMNWIDTH, 1, 0), w2 = (int)SendMessageW(lv, LVM_GETCOLUMNWIDTH, 2, 0);
-            int x = w0 + w1 + w2 - 1;                                     // the divider after Needed
-            PostMessageW(hd, WM_LBUTTONDBLCLK, MK_LBUTTON, MAKELPARAM(x, (hr.bottom - hr.top) / 2)); pump(500);
-            int fit = (int)SendMessageW(lv, LVM_GETCOLUMNWIDTH, 2, 0);
+            auto width = [&](int c) { return (int)SendMessageW(lv, LVM_GETCOLUMNWIDTH, c, 0); };
+            auto fit = [&](int c) {                                       // double-click on the divider after column c
+                int x = -1; for (int k = 0; k <= c; ++k) x += width(k);
+                PostMessageW(hd, WM_LBUTTONDBLCLK, MK_LBUTTON, MAKELPARAM(x, (hr.bottom - hr.top) / 2)); pump(400);
+                return width(c);
+            };
+            int w2 = width(2), cut = 0; wstr d;
+            for (int c : { 0, 2, 4 }) {                                   // these opened too narrow for their texts
+                int was = width(c), need = fit(c); if (need > was + 1) ++cut;
+                d += fmt(L"%d: %d of %d; ", c, was, need);
+            }
+            check(cut == 0, "Mod, Needed and Status open wide enough for their texts", d);
+            SendMessageW(lv, LVM_SETCOLUMNWIDTH, 2, 50 * dpi / 96); pump(300);   // dragged small, then double-clicked
+            int small = width(2), fitted = fit(2);
             RECT wr; GetWindowRect(main, &wr);
             SetWindowPos(main, nullptr, 0, 0, wr.right - wr.left + 40 * dpi / 96, wr.bottom - wr.top, SWP_NOMOVE | SWP_NOZORDER); pump(500);
             SetWindowPos(main, nullptr, 0, 0, wr.right - wr.left, wr.bottom - wr.top, SWP_NOMOVE | SWP_NOZORDER); pump(500);
-            int kept = (int)SendMessageW(lv, LVM_GETCOLUMNWIDTH, 2, 0);   // wider and back: still fitted, not automatic
-            check(fit != w2 && fit > 40 * dpi / 96 && kept == fit, "double-click on a divider fits the column, and a resize keeps it",
-                  fmt(L"before %d, fitted %d, after resize %d", w2, fit, kept));
+            int kept = width(2);                                          // wider and back: still fitted, not automatic
+            check(small < fitted && fitted <= w2 && kept == fitted, "double-click on a divider fits the column, and a resize keeps it",
+                  fmt(L"opened %d, dragged %d, fitted %d, after resize %d", w2, small, fitted, kept));
         }
         select_tab(main, TAB_SETUP);
     }
@@ -434,7 +444,7 @@ int wmain(int argc, wchar_t** argv) {
     {   // the graphics-mode rows are one radio group: a click selects that row and clears the old one
         select_tab(main, TAB_SETUP);
         HWND pg = shown_page(main), was = nullptr, other = nullptr;
-        for (const wchar_t* t : { L"DX11 + Luma", L"DX12 + Async Shader Compile", L"DX12, no mods", L"Game default" }) {
+        for (const wchar_t* t : { L"DX11 + Luma", L"DX12 + Luma (experimental)", L"DX12 + Async Shader Compile", L"DX12, no mods", L"Game default" }) {
             HWND r = child_by_text(pg, t);
             if (r && GetPropW(r, L"MateriaSel")) was = r; else if (r && !other) other = r;
         }
@@ -446,6 +456,7 @@ int wmain(int argc, wchar_t** argv) {
         for (HWND c : children(pg, true)) if ((GetWindowLongW(c, GWL_STYLE) & WS_TABSTOP) && GetPropW(c, L"MateriaKind") &&
                                              (int)(INT_PTR)GetPropW(c, L"MateriaKind") == (int)(INT_PTR)GetPropW(other, L"MateriaKind")) ++stops;
         check(stops == 1, "the graphics modes are one Tab stop", fmt(L"%d", stops));
+        check(child_by_text(pg, L"DX12 + Luma (experimental)") != nullptr, "Luma on DX12 is a graphics mode of its own");
         if (was) SendMessageTimeoutW(was, BM_CLICK, 0, 0, SMTO_ABORTIFHUNG, 5000, &q);
         pump(300);
     }
@@ -492,6 +503,14 @@ int wmain(int argc, wchar_t** argv) {
             select_tab(main, TAB_MODS); shot(("mods-" + std::to_string(sizes[i])).c_str());
             select_tab(main, TAB_OPTIONS); shot(("options-" + std::to_string(sizes[i])).c_str());
         }
+    }
+    if (seg) {   // the track is a plain line: nothing but the thumb stands out above it
+        DWORD_PTR r; SendMessageTimeoutW(seg, WM_APP + 41, 2, 0, SMTO_ABORTIFHUNG, 10000, &r); pump(800);
+        select_tab(main, TAB_OPTIONS); pump(400);
+        RECT sr; GetWindowRect(seg, &sr); HDC dc = GetDC(nullptr); int dpi = GetDeviceCaps(dc, LOGPIXELSX), y = (sr.top + sr.bottom) / 2 - 3 * dpi / 96;
+        std::vector<int> runs = text_starts(dc, sr.left, sr.right, y, y + 1, 12 * dpi / 96);
+        ReleaseDC(nullptr, dc);
+        check(!runs.empty() && runs.size() <= 2, "the Text size track has no marks", fmt(L"%d marks (thumb and value: 2)", (int)runs.size()));
     }
     if (seg) {   // keyboard and mouse: Left/Right/Home/End step the stops; a click or a drag picks the nearest stop
         select_tab(main, TAB_OPTIONS);
@@ -625,28 +644,85 @@ int wmain(int argc, wchar_t** argv) {
         check(exists(g_exe) && exists(g_dir + L"Data\\Materia.ini") && IsWindow(main), "Uninstall Cancel leaves everything");
     }
 
-    // ---- Install… over an earlier download: asks first; No keeps it, Yes keeps only the new one (old files to the Recycle Bin)
+    // ---- a dropdown's open list: each text starts inside the row, not at its very edge
+    {
+        select_tab(main, TAB_SETTINGS);
+        HWND cb = nullptr; for (HWND c : children(shown_page(main), true)) if (!cb && class_of(c) == L"ComboBox" && IsWindowEnabled(c)) cb = c;
+        if (cb) { SendMessageW(cb, CB_SHOWDROPDOWN, TRUE, 0); pump(600); }
+        HWND list = nullptr;
+        for (HWND h = nullptr; (h = FindWindowExW(nullptr, h, L"ComboLBox", nullptr)) != nullptr;) { DWORD pid = 0; GetWindowThreadProcessId(h, &pid); if (pid == g_pid && IsWindowVisible(h)) list = h; }
+        RECT r = {}; if (list) GetWindowRect(list, &r);
+        HDC dc = GetDC(nullptr); int dpi = GetDeviceCaps(dc, LOGPIXELSX), row = cb ? (int)SendMessageW(cb, CB_GETITEMHEIGHT, 0, 0) : 1, in = 100000; wstr d;
+        for (int i = 0, n = cb ? (int)SendMessageW(cb, CB_GETCOUNT, 0, 0) : 0; i < n && r.top + (i + 1) * row < r.bottom; ++i) {
+            if (i == (int)SendMessageW(cb, CB_GETCURSEL, 0, 0)) continue;     // the current choice has a bar there
+            std::vector<int> x = text_starts(dc, r.left + 2, r.right - 24 * dpi / 96, r.top + i * row + 6 * dpi / 96, r.top + (i + 1) * row - 4 * dpi / 96, 8 * dpi / 96);
+            if (!x.empty()) { in = std::min(in, x[0] - (int)r.left); d += fmt(L"%d ", x[0] - (int)r.left); }
+        }
+        ReleaseDC(nullptr, dc);
+        int cur = cb ? (int)SendMessageW(cb, CB_GETCURSEL, 0, 0) : -1, other = cur == 0 ? 1 : 0;
+        auto at = [&](int i, int x) { HDC sc = GetDC(nullptr); COLORREF c = GetPixel(sc, r.left + 1 + x * dpi / 96, r.top + i * row + row / 2); ReleaseDC(nullptr, sc); return c; };
+        bool bar = false;
+        for (int x = 1; x < 10; ++x) bar = bar || at(cur, x) != at(cur, 10);
+        check(list && bar && at(cur, 10) != at(other, 10), "the open dropdown marks the current choice", fmt(L"row %06X, other row %06X", (unsigned)at(cur, 10), (unsigned)at(other, 10)));
+        shot("dropdown");
+        check(list && in >= 10 * dpi / 96 && in < 24 * dpi / 96, "the open dropdown's texts are inset", d + fmt(L"(at %d dpi)", dpi));
+        if (cb) { SendMessageW(cb, CB_SHOWDROPDOWN, FALSE, 0); pump(300); }
+    }
+
+    // ---- Install… over an earlier download: asks first; Keep mine keeps it, Replace keeps only the new one (old files to the
+    // Recycle Bin); the same files again are called that; a big download leaves the window responsive
     {
         wstr mods = g_dir + L"Mods\\", old = mods + L"RenoDX\\renodx-old.addon64", fresh = mods + L"RenoDX\\renodx-ff7remake.addon64";
+        wstr dl = g_dir + L"dl\\renodx-ff7remake.addon64";
         CreateDirectoryW(mods.c_str(), nullptr); CreateDirectoryW((mods + L"RenoDX").c_str(), nullptr); CreateDirectoryW((g_dir + L"dl").c_str(), nullptr);
-        put_file(old, "old"); put_file(g_dir + L"dl\\renodx-ff7remake.addon64", "reno");
-        wstr list = g_dir + L"dl\\renodx-ff7remake.addon64"; list.push_back(L'\0');
+        put_file(old, "old"); put_file(dl, "reno");
+        wstr list = dl; list.push_back(L'\0');
         COPYDATASTRUCT cd = { 0x4D414444, (DWORD)((list.size() + 1) * sizeof(wchar_t)), (void*)list.c_str() };   // as if dropped on the window
         auto add = [&]() { DWORD_PTR r = 0; return SendMessageTimeoutW(main, WM_COPYDATA, 0, (LPARAM)&cd, SMTO_ABORTIFHUNG, 5000, &r) && r; };
-        wstr q; HWND d = add() ? wait_dialog(L"Replace it with", 15000, &q) : nullptr;
+        auto tidy = [&]() { for (int t = 0; t < 10000 && exists(mods + L"_adding"); t += 100) pump(100); };
+        wstr q; HWND d = add() ? wait_dialog(L"Replace RenoDX", 15000, &q) : nullptr;
         check(d && q.find(L"renodx-ff7remake.addon64") != wstr::npos && q.find(L"Recycle Bin") != wstr::npos, "Install over an earlier download asks first", q);
-        if (d) PostMessageW(d, WM_COMMAND, IDNO, 0);
-        for (int t = 0; t < 10000 && exists(mods + L"_adding"); t += 250) pump(250);   // the dialog closes, then Materia tidies up
-        check(exists(old) && !exists(fresh) && !exists(mods + L"_adding"), "No keeps the earlier download as it was",
+        shot("install-replace");
+        if (d) PostMessageW(d, WM_COMMAND, IDCANCEL, 0);
+        pump(500); tidy();                                                // the dialog closes, then Materia tidies up
+        check(exists(old) && !exists(fresh) && !exists(mods + L"_adding"), "Keep mine keeps the earlier download as it was",
               fmt(L"old %d, new %d, _adding %d", exists(old), exists(fresh), exists(mods + L"_adding")));
-        d = add() ? wait_dialog(L"Replace it with", 15000) : nullptr;
-        if (d) PostMessageW(d, WM_COMMAND, IDYES, 0);
-        HWND next = wait_dialog(L"it now?", 15000);                       // then: install it?
-        if (next) PostMessageW(next, WM_COMMAND, IDNO, 0);
+        d = add() ? wait_dialog(L"Replace RenoDX", 15000) : nullptr;
+        if (d) PostMessageW(d, WM_COMMAND, IDOK, 0);
+        HWND next = wait_dialog(L"RenoDX is ready", 15000);               // then: put it in the game?
+        shot("install-ready");
+        if (next) PostMessageW(next, WM_COMMAND, IDCANCEL, 0);
         pump(1000);
-        check(d && !exists(old) && exists(fresh) && !exists(mods + L"_adding") && !exists(mods + L"_replaced"),
-              "Yes: only the new download stays, no old copy left in Mods");
-        DeleteFileW(fresh.c_str()); DeleteFileW((g_dir + L"dl\\renodx-ff7remake.addon64").c_str()); RemoveDirectoryW((g_dir + L"dl").c_str());
+        check(d && next && !exists(old) && exists(fresh) && !exists(mods + L"_adding") && !exists(mods + L"_replaced"),
+              "Replace: only the new download stays, no old copy left in Mods");
+        d = add() ? wait_dialog(L"You already have", 15000, &q) : nullptr;
+        check(d && q.find(L"same files") != wstr::npos, "Install says when it's the version you already have", q);
+        shot("install-same");
+        if (d) PostMessageW(d, WM_COMMAND, IDCANCEL, 0);
+        pump(300); tidy();
+        HANDLE f = CreateFileW(dl.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);   // 400 MB, as big as an NVIDIA SDK gets
+        if (f != INVALID_HANDLE_VALUE) { SetFilePointer(f, 400 << 20, nullptr, FILE_BEGIN); SetEndOfFile(f); CloseHandle(f); }
+        ULONGLONG slowest = 0; bool busy = false, bar = false; wstr said;
+        bool sent = add();
+        for (int t = 0; sent && t < 60000; t += 20) {
+            ULONGLONG a = GetTickCount64(); DWORD_PTR r = 0; SendMessageTimeoutW(main, WM_NULL, 0, 0, SMTO_NORMAL, 20000, &r);
+            slowest = std::max(slowest, GetTickCount64() - a);
+            Find top = { g_pid, L"TDialog", nullptr }; EnumWindows(find_top_cb, (LPARAM)&top); if (top.out) break;
+            if (!busy) for (HWND c : children(main, false)) if (get_text(c).find(L"Opening") == 0) { busy = true; said = get_text(c); pump(120);
+                RECT s; GetWindowRect(c, &s); HDC dc = GetDC(nullptr); int dpi = GetDeviceCaps(dc, LOGPIXELSX);
+                for (int k = 0; k < 20 && !bar; ++k, pump(20))                // it moves: between two passes it is out of sight
+                    for (int x = s.left; x < s.right && !bar; x += 4) { COLORREF p = GetPixel(dc, x, s.bottom - 1 - dpi / 96); bar = GetBValue(p) > 180 && GetRValue(p) < 120; }
+                ReleaseDC(nullptr, dc); shot("install-busy"); break;
+            }
+            Sleep(20);
+        }
+        d = wait_dialog(L"Replace RenoDX", 20000);
+        check(bar, "a moving bar shows while it works");
+        check(busy && slowest < 400, "Install of a big download: the window stays responsive and says what it does",
+              fmt(L"slowest answer %d ms, busy %d, \"%ls\"", (int)slowest, busy, said.c_str()));
+        if (d) PostMessageW(d, WM_COMMAND, IDCANCEL, 0);
+        pump(300); tidy();
+        DeleteFileW(fresh.c_str()); DeleteFileW(dl.c_str()); RemoveDirectoryW((g_dir + L"dl").c_str());
     }
 
     // ---- Luma installed and DX11 + Luma saved from the command line, for the changed-download check after the restart
@@ -730,14 +806,14 @@ int wmain(int argc, wchar_t** argv) {
             HWND ask = wait_dialog(L"audited list", 15000, &q);
             check(ask != nullptr && q.find(L"Luma") != wstr::npos && q.find(L"dxgi.dll") != wstr::npos, "Apply asks about a changed download", q);
             shot("apply-unverified");
-            if (ask) PostMessageW(ask, WM_COMMAND, IDNO, 0);
+            if (ask) PostMessageW(ask, WM_COMMAND, IDCANCEL, 0);
             wstr sum = close_summary(30000);
-            check(read_file(dst) == L"LUMADXGI" && sum.find(L"Not updated yet (unverified files): Luma") != wstr::npos, "No keeps the installed file and says so", sum);
+            check(read_file(dst) == L"LUMADXGI" && sum.find(L"Not updated yet (unverified files): Luma") != wstr::npos, "Not now keeps the installed file and says so", sum);
             click_apply();
             ask = wait_dialog(L"audited list", 15000);
-            if (ask) PostMessageW(ask, WM_COMMAND, IDYES, 0);
+            if (ask) PostMessageW(ask, WM_COMMAND, IDOK, 0);
             for (int t = 0; t < 30000 && read_file(dst) != L"CHANGEDDXGI"; t += 250) Sleep(250);
-            check(ask != nullptr && read_file(dst) == L"CHANGEDDXGI", "Yes installs the new file");
+            check(ask != nullptr && read_file(dst) == L"CHANGEDDXGI", "Trust and use installs the new file");
             sum = close_summary(30000);                                       // (this folder always has a note to show)
             check(!sum.empty() && sum.find(L"unverified") == wstr::npos, "Nothing skipped after Yes", sum);
             click_apply();
