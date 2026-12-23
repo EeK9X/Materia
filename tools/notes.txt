@@ -1,0 +1,1 @@
+Fixes blurry names of grayed-out settings. New Refresh button on the Mods tab.
