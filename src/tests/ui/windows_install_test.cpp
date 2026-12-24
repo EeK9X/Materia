@@ -64,10 +64,27 @@ static int cpu() {
     GetProcessTimes(g_proc, &c, &e, &k0, &u0); Sleep(1000); GetProcessTimes(g_proc, &c, &e, &k1, &u1);
     return (int)((n(k1) + n(u1) - n(k0) - n(u0)) / 100000);
 }
+// Answers the questions that come up with their first button until the file 'want' is there (gone: until it isn't).
+static bool until(HWND main, const wstr& want, bool there, DWORD& slow) {
+    slow = 0;
+    for (ULONGLONG t0 = GetTickCount64(); GetTickCount64() - t0 < 60000; Sleep(50)) {
+        ULONGLONG a = GetTickCount64(); DWORD_PTR r = 0; SendMessageTimeoutW(main, WM_NULL, 0, 0, SMTO_NORMAL, 10000, &r);
+        slow = std::max(slow, (DWORD)(GetTickCount64() - a));
+        if (HWND q = top(L"TDialog")) { printf("  asked: %ls\n", dialog_text(q).c_str()); PostMessageW(q, WM_COMMAND, IDOK, 0); for (int i = 0; i < 50 && IsWindow(q); ++i) Sleep(100); }
+        else if (exists(want) == there && IsWindowEnabled(main)) return true;
+    }
+    return false;
+}
 int wmain(int argc, wchar_t** argv) {
     if (argc < 6) return 99;
     const wstr exe = argv[1], dir = exe.substr(0, exe.find_last_of(L'\\') + 1);
     SetEnvironmentVariableW(L"MATERIA_TEST_NO_AUTO_CHECK", L"1");
+    {   // DX11 + Luma picked, as on Setup
+        wstr c = L"\"" + exe + L"\" --dir \"" + argv[2] + L"\\.\" --docs \"" + argv[3] + L"\\.\" --apply --stack DX11";
+        STARTUPINFOW s = { sizeof(s) }; PROCESS_INFORMATION p = {}; DWORD code = 1;
+        if (CreateProcessW(exe.c_str(), &c[0], nullptr, nullptr, FALSE, 0, nullptr, dir.c_str(), &s, &p)) { WaitForSingleObject(p.hProcess, 60000); GetExitCodeProcess(p.hProcess, &code); CloseHandle(p.hThread); CloseHandle(p.hProcess); }
+        check(code == 0, "Apply from the command line");
+    }
     wstr cmd = L"\"" + exe + L"\" --dir \"" + argv[2] + L"\\.\" --docs \"" + argv[3] + L"\\.\" --tab 7";
     const wstr cmd0 = cmd; STARTUPINFOW si = { sizeof(si) }; PROCESS_INFORMATION pi = {};
     if (!CreateProcessW(exe.c_str(), &cmd[0], nullptr, nullptr, FALSE, 0, nullptr, dir.c_str(), &si, &pi)) { printf("FAIL starts %lu\n", GetLastError()); return 1; }
@@ -96,6 +113,22 @@ int wmain(int argc, wchar_t** argv) {
         Sleep(1000); int idle = cpu();
         check(idle < 10, "idle again afterwards", std::to_wstring(idle) + L"% of a core");
     }
+    // Into the game, Apply, and out again: the same work off the window's thread.
+    const wstr game = argv[2], in = game + L"\\Luma\\Bin\\DXC\\dxcompiler.dll"; DWORD slow, took;
+    HWND q = install(main, argv[4], took, slow);
+    if (q) { PostMessageW(q, WM_COMMAND, IDOK, 0); for (int i = 0; i < 50 && IsWindow(q); ++i) Sleep(100); }
+    check(q && until(main, in, true, slow), "Replace anyway, then Enable: Luma is in the game");
+    check(slow < 500, "the window stays responsive", std::to_wstring(slow));
+    HWND ap = button(main, L"Apply"); if (!ap) ap = button(main, L"Apply \x2022");
+    DeleteFileW((game + L"\\ff7r_loader.log").c_str());
+    if (ap) PostMessageW(GetParent(ap), WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(ap), BN_CLICKED), (LPARAM)ap);
+    Sleep(500);
+    check(ap && until(main, game + L"\\xinput1_3.dll", true, slow) && slow < 500, "Apply ends", std::to_wstring(slow));
+    HWND off = button(main, L"Disable");
+    if (off) PostMessageW(GetParent(off), WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(off), BN_CLICKED), (LPARAM)off);
+    check(off && until(main, in, false, slow) && slow < 500, "Disable: Luma is out of the game", std::to_wstring(slow));
+    Sleep(1000); int after = cpu();
+    check(after < 10, "idle again afterwards", std::to_wstring(after) + L"% of a core");
     PostMessageW(main, WM_CLOSE, 0, 0);
     if (HWND q = top(L"TDialog", 2000)) PostMessageW(q, WM_COMMAND, IDNO, 0);
     const bool closed = WaitForSingleObject(g_proc, 10000) == WAIT_OBJECT_0;
