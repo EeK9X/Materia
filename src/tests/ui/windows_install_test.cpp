@@ -58,12 +58,18 @@ static HWND install(HWND main, const wstr& file, DWORD& took, DWORD& slow) {
     took = (DWORD)(GetTickCount64() - t0);
     return q;
 }
+// Percent of one processor core Materia uses over a second.
+static int cpu() {
+    FILETIME c, e, k0, u0, k1, u1; auto n = [](FILETIME f) { return ((ULONGLONG)f.dwHighDateTime << 32) | f.dwLowDateTime; };
+    GetProcessTimes(g_proc, &c, &e, &k0, &u0); Sleep(1000); GetProcessTimes(g_proc, &c, &e, &k1, &u1);
+    return (int)((n(k1) + n(u1) - n(k0) - n(u0)) / 100000);
+}
 int wmain(int argc, wchar_t** argv) {
     if (argc < 6) return 99;
     const wstr exe = argv[1], dir = exe.substr(0, exe.find_last_of(L'\\') + 1);
     SetEnvironmentVariableW(L"MATERIA_TEST_NO_AUTO_CHECK", L"1");
     wstr cmd = L"\"" + exe + L"\" --dir \"" + argv[2] + L"\\.\" --docs \"" + argv[3] + L"\\.\" --tab 7";
-    STARTUPINFOW si = { sizeof(si) }; PROCESS_INFORMATION pi = {};
+    const wstr cmd0 = cmd; STARTUPINFOW si = { sizeof(si) }; PROCESS_INFORMATION pi = {};
     if (!CreateProcessW(exe.c_str(), &cmd[0], nullptr, nullptr, FALSE, 0, nullptr, dir.c_str(), &si, &pi)) { printf("FAIL starts %lu\n", GetLastError()); return 1; }
     g_proc = pi.hProcess; g_pid = pi.dwProcessId;
     if (HWND first = top(L"TDialog", 20000)) PostMessageW(first, WM_COMMAND, IDOK, 0);
@@ -87,13 +93,30 @@ int wmain(int argc, wchar_t** argv) {
         if (s.answer == IDOK) if (HWND n = top(L"TDialog", 15000)) { printf("  then: %ls\n", dialog_text(n).c_str()); PostMessageW(n, WM_COMMAND, IDCANCEL, 0); }
         for (int i = 0; i < 150 && (exists(dir + L"Mods\\_adding") || !IsWindowEnabled(main)); ++i) Sleep(100);
         check(!exists(dir + L"Mods\\_adding"), "nothing left in Mods\\_adding");
-        Sleep(500);
+        Sleep(1000); int idle = cpu();
+        check(idle < 10, "idle again afterwards", std::to_wstring(idle) + L"% of a core");
     }
     PostMessageW(main, WM_CLOSE, 0, 0);
     if (HWND q = top(L"TDialog", 2000)) PostMessageW(q, WM_COMMAND, IDNO, 0);
     const bool closed = WaitForSingleObject(g_proc, 10000) == WAIT_OBJECT_0;
     check(closed, "closes");
     if (!closed) TerminateProcess(g_proc, 1);
+    // Work that never seems to end: the window shows and answers, and X offers a way out.
+    SetEnvironmentVariableW(L"MATERIA_TEST_SLOW_MS", L"60000"); cmd = cmd0;
+    if (CreateProcessW(exe.c_str(), &cmd[0], nullptr, nullptr, FALSE, 0, nullptr, dir.c_str(), &si, &pi)) {
+        g_proc = pi.hProcess; g_pid = pi.dwProcessId;
+        main = top(L"Materia", 20000);
+        check(main != nullptr, "the window opens while the mods are still being checked");
+        Sleep(1000); int busy = cpu();
+        check(busy < 40, "the moving bar costs little", std::to_wstring(busy) + L"% of a core");
+        Sleep(10000);
+        if (main) PostMessageW(main, WM_CLOSE, 0, 0);
+        HWND q = top(L"TDialog", 5000); wstr t = q ? dialog_text(q) : L"";
+        check(t.find(L"Close Materia now?") != wstr::npos, "X asks when work takes long", t);
+        if (q) PostMessageW(q, WM_COMMAND, IDOK, 0);
+        check(WaitForSingleObject(g_proc, 5000) == WAIT_OBJECT_0, "and closes");
+        TerminateProcess(g_proc, 1);
+    }
     printf("WINDOWS INSTALL TESTS: %d failed\n", g_fail);
     return g_fail;
 }

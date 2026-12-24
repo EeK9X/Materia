@@ -340,6 +340,7 @@ static void set_status(const wstr& s) { wstr f = flat(s); if (g_status) SetWindo
 // says what is going on, with a moving bar, and clicks and keys wait. 'work' never touches a window. Command
 // line, or no window yet: runs it here.
 static bool g_busy = false;
+static ULONGLONG g_busy_since = 0;
 static void off_ui(const wstr& what, const std::function<void()>& work, bool keep_input = false);
 
 // ---------------------------------------------------------------- environment detection
@@ -1267,6 +1268,12 @@ static int list_fit_width(HWND lv, int c) {
     }
     ReleaseDC(lv, dc);
     return w + 2 * S(LIST_PAD);
+}
+// The row of column names is as tall as Windows' own lists draw it: 32 px, not squeezed to its text.
+static LRESULT CALLBACK list_header_size(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
+    LRESULT r = DefSubclassProc(h, m, w, l);
+    if (m == HDM_LAYOUT && r) { HDLAYOUT* y = (HDLAYOUT*)l; y->pwpos->cy = S(32); y->prc->top = y->pwpos->y + S(32); }
+    return r;
 }
 // The mods list's column names: the list's own palette, muted, with a divider under them.
 static LRESULT CALLBACK list_header_proc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
@@ -2942,7 +2949,7 @@ static const wchar_t* const GROUP_NAMES[G_COUNT] = { L"Main", L"Shared files", L
 struct ModDef {
     const wchar_t* id;        // folder name under Mods, key in ff7r_loader.ini [Mods] (1 = enabled)
     const wchar_t* name;
-    const wchar_t* role;      // what it does, a few words
+    const wchar_t* role;      // what it does, short enough for its column at the default size (25 letters or so)
     int modes;                // graphics modes that load it (M_*); 0 = not a game-folder mod
     int kind;
     int group;                // G_*
@@ -2955,27 +2962,27 @@ struct ModDef {
 // (Luma 3.x covers DLSS, FSR, XeSS and frame generation; DLSS 5 comes with RenoDX in DX12), FOV Plus (Materia's own
 // FOV setting), ReShade Async PSO. DLSS updates, NVIDIA Streamline and DLSS-NR became the one NVIDIA files row.
 static const ModDef MODS[] = {
-    { L"Loader", L"FF7R Loader", L"xinput1_3.dll, part of Materia", M_ALL, K_STATUS, G_MAIN, nullptr, nullptr, nullptr, nullptr },
-    { L"Luma", L"Luma", L"DLSS, FSR or XeSS, frame gen, HDR", M_LUMA, K_FILES, G_MAIN,
+    { L"Loader", L"FF7R Loader", L"Runs Materia in the game", M_ALL, K_STATUS, G_MAIN, nullptr, nullptr, nullptr, nullptr },
+    { L"Luma", L"Luma", L"Upscaling, frame gen, HDR", M_LUMA, K_FILES, G_MAIN,
       L"https://www.nexusmods.com/finalfantasy7remake/mods/1974?tab=files", L"the main file (Luma 3.x zip)",
       L"dxgi.dll;dxcompiler.dll", L"dxgi.dll;Luma\\*" },
-    { L"RenoDX", L"RenoDX", L"HDR; Discord build adds DLAA, FG, DLSS 5 (DX12)", M_DX12, K_FILES, G_MAIN,
+    { L"RenoDX", L"RenoDX", L"HDR, DLAA, DLSS 5 (DX12)", M_DX12, K_FILES, G_MAIN,
       L"https://github.com/clshortfuse/renodx/wiki/Mods", L"renodx-ff7remake.addon64 (Snapshot: HDR only; DLAA, FG, DLSS 5: RenoDX Discord)",
       L"renodx-ff7*.addon64", L"renodx-ff7*" },
     { L"Async", L"Async Shader Compile", L"Fewer stutters (DX12)", M_DX12, K_FILES, G_MAIN,
       L"https://www.nexusmods.com/finalfantasy7remake/mods/2130?tab=files", L"the main file (zip)",
       L"d3d12.dll", L"d3d12.dll;d3d12*.ini;*AsyncShader*" },
-    { L"ReShade", L"ReShade", L"Loads RenoDX; optional beside Luma", M_LUMA | M_DX12, K_FILES, G_SHARED,
+    { L"ReShade", L"ReShade", L"Loads RenoDX", M_LUMA | M_DX12, K_FILES, G_SHARED,
       L"https://reshade.me/#download", L"the setup \"with full add-on support\" (don't run it)",
       L"ReShade64.dll|dxgi.dll", L"ReShade64.dll;dxgi.dll" },
-    { L"NVIDIA", L"NVIDIA files", L"DLSS, Streamline, DLSS 5: newest of each", M_LUMA | M_DX12, K_FILES, G_SHARED,
+    { L"NVIDIA", L"NVIDIA files", L"DLSS and Streamline", M_LUMA | M_DX12, K_FILES, G_SHARED,
       L"https://github.com/NVIDIA-RTX/Streamline/releases",
       L"the Streamline SDK zip; newer DLSS from NVIDIA's DLSS SDK or DLSSX; DLSS 5 (nvngx_dlssnr.dll) from RHI, the patched one for RTX 20-40",
       L"nvngx_dlss.dll|nvngx_dlssg.dll|nvngx_dlssnr.dll|sl.interposer.dll", L"sl.*.dll;sl.*.json;nvngx_dlss.dll;nvngx_dlssg.dll;nvngx_dlssnr.dll" },
-    { L"SCSKiller", L"SCSKiller", L"Compiles shaders before you play", 0, K_INSTALLER, G_EXTRAS,
+    { L"SCSKiller", L"SCSKiller", L"Compiles shaders ahead", 0, K_INSTALLER, G_EXTRAS,
       L"https://github.com/BlueHeisenberg/SCSKiller/releases/latest", L"SCSKiller-Setup.exe",
       L"SCSKiller*.exe", L"SCSKiller*.exe" },
-    { L"FF7RemakeFix", L"FF7RemakeFix", L"Ultrawide or 16:10 screens, HUD, camera", M_ALL, K_FILES, G_EXTRAS,
+    { L"FF7RemakeFix", L"FF7RemakeFix", L"Ultrawide, HUD, camera", M_ALL, K_FILES, G_EXTRAS,
       L"https://codeberg.org/Lyall/FF7RemakeFix/releases", L"FF7RemakeFix_*.zip",
       L"FF7RemakeFix*.asi", L"*.asi;FF7RemakeFix*.ini;dsound.dll;winmm.dll;dinput8.dll;scripts\\*;plugins\\*" },
 };
@@ -4505,10 +4512,12 @@ static bool mod_remove(int m, wstr& msg) {
 // download of a mod is kept: what was in its folder before goes to the Recycle Bin (the app asks first, and says when
 // it is the same version). NVIDIA files are several downloads side by side, a folder each in Mods\\NVIDIA: there only
 // the copies a new download brings a same or newer version of go.
-// Keeps the window painting and moving. Clicks and keys are dropped, or with keep_input wait for their turn.
-static void pump(bool keep_input) {
+// Keeps the window painting and moving until the thread is done. Clicks and keys are dropped, or with keep_input wait for
+// their turn. The thread is asked before every message: on Windows a waiting message hides from
+// MsgWaitForMultipleObjects that the thread has ended, so with a steady stream of them (a repaint is one) it is never seen.
+static void pump(HANDLE thread, bool keep_input) {
     MSG msg;
-    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE | (keep_input ? PM_QS_PAINT | PM_QS_POSTMESSAGE | PM_QS_SENDMESSAGE : 0))) {
+    while (WaitForSingleObject(thread, 0) != WAIT_OBJECT_0 && PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE | (keep_input ? PM_QS_PAINT | PM_QS_POSTMESSAGE | PM_QS_SENDMESSAGE : 0))) {
         if (msg.message == WM_QUIT) { PostQuitMessage((int)msg.wParam); return; }   // for the main loop
         const UINT k = msg.message;                                        // (a button or key that comes up is let through: nothing stays pressed)
         if (((k >= WM_KEYFIRST && k <= WM_KEYLAST) || (k > WM_MOUSEMOVE && k <= WM_MOUSELAST)) && k != WM_KEYUP && k != WM_LBUTTONUP) continue;
@@ -4517,6 +4526,7 @@ static void pump(bool keep_input) {
 }
 static DWORD WINAPI off_ui_thread(LPVOID p) {
     bool com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE));   // the Recycle Bin wants it
+    wchar_t e[16]; if (GetEnvironmentVariableW(L"MATERIA_TEST_SLOW_MS", e, 16)) Sleep(_wtoi(e));    // tests
     (*(const std::function<void()>*)p)();
     if (com) CoUninitialize();
     return 0;
@@ -4525,12 +4535,15 @@ static void off_ui(const wstr& what, const std::function<void()>& work, bool kee
     HANDLE t = g_cli || g_busy || !g_main ? nullptr : CreateThread(nullptr, 0, off_ui_thread, (LPVOID)&work, 0, nullptr);
     if (!t) { work(); return; }
     if (WaitForSingleObject(t, 60) != WAIT_OBJECT_0) {
-        g_busy = true;
+        g_busy = true; g_busy_since = GetTickCount64();
         if (!IsWindowVisible(g_main)) { ShowWindow(g_main, SW_SHOW); UpdateWindow(g_main); }   // a slow start: the window comes first
         wchar_t before[512] = L""; GetWindowTextW(g_status, before, 512);
         SetWindowTextW(g_status, what.c_str());
         const DWORD wake = keep_input ? QS_PAINT | QS_POSTMESSAGE | QS_SENDMESSAGE | QS_TIMER : QS_ALLINPUT;
-        while (MsgWaitForMultipleObjects(1, &t, FALSE, 40, wake) != WAIT_OBJECT_0) { pump(keep_input); InvalidateRect(g_status, nullptr, FALSE); }
+        for (ULONGLONG drawn = 0; WaitForSingleObject(t, 0) != WAIT_OBJECT_0; MsgWaitForMultipleObjects(1, &t, FALSE, 30, wake)) {
+            if (GetTickCount64() - drawn >= 30) { InvalidateRect(g_status, nullptr, FALSE); drawn = GetTickCount64(); }   // the bar's next step
+            pump(t, keep_input);
+        }
         g_busy = false;
         SetWindowTextW(g_status, before);
         InvalidateRect(g_status, nullptr, FALSE);
@@ -5067,6 +5080,7 @@ static void build_mods_page() {
     deco(pg, DECO_FIELD, 24, 60, 912, 344);
     g_mods_list = CreateWindowExW(0, WC_LISTVIEWW, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL |
                                   LVS_SHOWSELALWAYS | LVS_NOSORTHEADER, S(25), S(61), S(910), S(342), pg, (HMENU)(INT_PTR)ID_MODS_LIST, g_inst, nullptr);
+    SetWindowSubclass(ListView_GetHeader(g_mods_list), list_header_size, 8, 0);
     SendMessageW(g_mods_list, WM_SETFONT, (WPARAM)g_font, TRUE);
     g_lay.push_back({ g_mods_list, pg, { 25, 61, 935, 403 }, H_PROP, V_STRETCH, F_TEXT });
     ListView_SetExtendedListViewStyle(g_mods_list, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_INFOTIP);
@@ -5982,6 +5996,11 @@ static LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         }
         break;
     case WM_CLOSE:
+        if (g_busy && GetTickCount64() - g_busy_since > 10000) {           // stuck on a bad disk or a blocked file: never trapped in it
+            g_busy_since = GetTickCount64();                               // (a stopped install or Apply is picked up at the next one)
+            if (ask_task(h, L"Close Materia now?", L"It is still working on your files. Closing stops it halfway.", L"Close now", L"Keep waiting", false)) TerminateProcess(GetCurrentProcess(), 1);
+            return 0;
+        }
         if (g_adding || g_busy) return 0;                                 // moving files: close after it
         if (g_dirty) {
             int r = td_message_box(h, L"Save your changes before closing?", APP_TITLE, MB_YESNOCANCEL | MB_ICONQUESTION);

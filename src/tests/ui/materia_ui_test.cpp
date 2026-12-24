@@ -409,6 +409,8 @@ int wmain(int argc, wchar_t** argv) {
                 d += fmt(L"%d: %d of %d; ", c, was, need);
             }
             check(cut == 0, "Mod, Needed and Status open wide enough for their texts", d);
+            { int was = width(1), need = fit(1); check(need <= was + 1, "What it does fits its column", fmt(L"%d of %d", was, need)); }
+            check(hr.bottom - hr.top >= 30 * dpi / 96, "the row of column names isn't squeezed", fmt(L"%d px", (int)(hr.bottom - hr.top)));
             SendMessageW(lv, LVM_SETCOLUMNWIDTH, 2, 50 * dpi / 96); pump(300);   // dragged small, then double-clicked
             int small = width(2), fitted = fit(2);
             RECT wr; GetWindowRect(main, &wr);
