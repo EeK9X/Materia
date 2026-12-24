@@ -134,6 +134,47 @@ int wmain(int argc, wchar_t** argv) {
     const bool closed = WaitForSingleObject(g_proc, 10000) == WAIT_OBJECT_0;
     check(closed, "closes");
     if (!closed) TerminateProcess(g_proc, 1);
+    // Moving the shader cache back, slowed down: X asks, Uninstall waits, and the cache ends in its default place. (Wine has
+    // no junctions, so a moved cache only exists here.)
+    wchar_t lad[MAX_PATH] = L""; GetEnvironmentVariableW(L"MATERIA_LOCALAPPDATA", lad, MAX_PATH);
+    const wstr cache = wstr(lad) + L"\\NVIDIA\\DXCache";
+    SetEnvironmentVariableW(L"MATERIA_TEST_SLOW_CACHE_MS", L"8000"); cmd = cmd0;
+    if (*lad && CreateProcessW(exe.c_str(), &cmd[0], nullptr, nullptr, FALSE, 0, nullptr, dir.c_str(), &si, &pi)) {
+        g_proc = pi.hProcess; g_pid = pi.dwProcessId;
+        main = top(L"Materia", 20000);
+        Sleep(3000);
+        for (int i = 0; i < 200 && main && !IsWindowEnabled(main); ++i) Sleep(100);
+        auto press = [&](const wchar_t* text) { HWND b = main ? button(main, text) : nullptr; if (b) PostMessageW(GetParent(b), WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(b), BN_CLICKED), (LPARAM)b); };
+        auto answer = [&](int id, int ms) { HWND q = top(L"TDialog", ms); wstr t = q ? dialog_text(q) : L""; if (q) PostMessageW(q, WM_COMMAND, id, 0);
+                                            for (int i = 0; i < 50 && q && IsWindow(q); ++i) Sleep(50);
+                                            return t; };
+        press(L"Shader cache\x2026");
+        wstr t = answer(101, 10000);                                       // Move back to the default place
+        check(t.find(L"moved)") != wstr::npos, "Shader cache: the moved cache is found", t);
+        Sleep(500);
+        PostMessageW(main, WM_CLOSE, 0, 0); t = answer(IDCANCEL, 3000);
+        check(t.find(L"The shader cache is still moving") != wstr::npos && IsWindow(main), "X asks while the shader cache moves; Keep waiting keeps the window", t);
+        press(L"Uninstall\x2026"); t = answer(IDOK, 3000);
+        check(t.find(L"Try again when it's done") != wstr::npos, "Uninstall waits for the shader cache", t);
+        t = answer(IDOK, 20000);
+        DWORD a = GetFileAttributesW(cache.c_str());
+        check(t.find(L"moved back") != wstr::npos && exists(cache + L"\\sub\\b.nvph") && a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_REPARSE_POINT),
+              "the shader cache is back in its default place", t);
+        PostMessageW(main, WM_CLOSE, 0, 0);
+        const bool gone = WaitForSingleObject(g_proc, 10000) == WAIT_OBJECT_0;
+        check(gone, "and X closes again without a question");
+        if (!gone) TerminateProcess(g_proc, 1);
+    } else check(false, "shader cache: MATERIA_LOCALAPPDATA is set and Materia starts");
+    // Uninstall without a yes to deleting downloads, in a picked Mods folder: a linked mod folder with files stays.
+    const wstr picked = wstr(lad) + L"\\..\\picked", copy = dir + L"..\\Materia2\\";
+    CreateDirectoryW(copy.c_str(), nullptr); CopyFileW(exe.c_str(), (copy + L"Materia.exe").c_str(), FALSE); CopyFileW((dir + L"version.dll").c_str(), (copy + L"version.dll").c_str(), FALSE);
+    for (const wchar_t* a : { L"--status", L"--uninstall delete" }) {
+        wstr c = L"\"" + copy + L"Materia.exe\" --dir \"" + argv[2] + L"\\.\" --docs \"" + argv[3] + L"\\.\" --mods-dir \"" + picked + L"\\.\" " + a;
+        STARTUPINFOW s = { sizeof(s) }; PROCESS_INFORMATION p = {}; DWORD code = 1;
+        if (CreateProcessW((copy + L"Materia.exe").c_str(), &c[0], nullptr, nullptr, FALSE, 0, nullptr, copy.c_str(), &s, &p)) { WaitForSingleObject(p.hProcess, 60000); GetExitCodeProcess(p.hProcess, &code); CloseHandle(p.hThread); CloseHandle(p.hProcess); }
+        check(code == 0 && exists(picked + L"\\Luma\\dxgi.dll"), "a linked mod folder is in use and stays", wstr(a) + L" " + std::to_wstring(code));
+    }
+    check(!exists(picked + L"\\Async"), "the empty mod folders are gone");
     // Work that never seems to end: the window shows and answers, and X offers a way out.
     SetEnvironmentVariableW(L"MATERIA_TEST_SLOW_MS", L"60000"); cmd = cmd0;
     if (CreateProcessW(exe.c_str(), &cmd[0], nullptr, nullptr, FALSE, 0, nullptr, dir.c_str(), &si, &pi)) {

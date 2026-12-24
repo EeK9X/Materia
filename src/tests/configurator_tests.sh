@@ -6,6 +6,7 @@
 # identification, checks, wrong folders), per-mod install and removal, backups, graphics modes, ReShade settings per
 # mode, SCSKiller's recorder, pak mods, Restore vanilla, Uninstall, moving from FF7R Configurator 3.x, Engine.ini blocks,
 # presets and the in-game options file. Needs wine64.
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 B="$(cd "${1:?usage: configurator_tests.sh <build dir>}" && pwd)"
 export WINEDEBUG=-all
 export MATERIA_TEST_NVDRIVER=61664          # an NVIDIA PC with a current driver, whatever runs the tests
@@ -323,6 +324,9 @@ run --apply --stack DX11 --set Upscale=2 --set DLSSPreset=3
 check "T12b fixed model M" '[ "$(lt "DlssPreset = \"M\"")" = 1 ]'
 run --apply --stack DX12 --set DLSSPreset=0
 check "T12b Luma.toml follows while DX12 is in use: DLL default takes the key out" '! grep -q "DlssPreset" $G/Luma/Luma.toml && [ "$(lt "Provider = \"Auto\"")" = 1 ]'
+run --apply --stack DX11 --set DLSSPreset=9
+check "T12b the last model, O, can be picked" '[ $RC -eq 0 -a "$(lt "DlssPreset = \"O\"")" = 1 ] && ! grep -q "bad --set" $T/cli.log'
+run --apply --stack DX11 --set DLSSPreset=0
 rm -rf $G/Luma
 sed -i 's/^Upscale=.*/Upscale=DLSS Performance (49%)\r/' $G/ff7r_loader.ini
 run --apply --stack DX11
@@ -381,6 +385,9 @@ run --delete-preset Evening
 check "T13b other preset kept after delete" '[ $RC -eq 0 -a "$(mget Presets Count)" = 1 -a "$(mget Preset1 Name)" = "Night run" ]'
 run --delete-preset "Night run"
 check "T13b preset deleted" '[ $RC -eq 0 -a "$(mget Presets Count)" = 0 -a -z "$(mget Preset1 Name)" -a "$(iniget Configurator Preset)" = Recommended ]'
+run --apply --stack DX12 --save-preset "High-end"; run --apply --stack DX12
+check "T13b a saved preset may be named High-end" '[ $RC -eq 0 -a "$(iniget Configurator Preset)" = High-end ]'
+run --delete-preset "High-end"; run --apply --preset recommended --stack DX11
 run --apply --stack DX11 --key KeyRecommended=F11 --key KeyDown=PageDown
 check "T13b FOV keys written" '[ $RC -eq 0 -a "$(iniget FOV KeyRecommended)" = F11 -a "$(iniget FOV KeyDown)" = PageDown -a "$(iniget FOV KeyUp)" = F8 -a "$(iniget FOV KeyToggle)" = F9 ]'
 run --apply --stack DX11 --key KeyUp=F11
@@ -546,6 +553,8 @@ m3 --delete-preset "Shared one"
 check "T21 new copy sees saved presets" 'grep -q "^delete-preset: OK" $T/cli.log'
 m3 --mod-remove NVIDIA --stack DX12; m3 --mods-dir "" --status
 check "T21 changes mirrored to the copy" '! tr -d "\r" < "$SC/Materia.ini" | grep -q "^Mods=" && ! grep -q "Shared one" "$SC/Materia.ini"'
+runw "$G2W" --settings-copy "$SCW\\Materia.ini\\copy"
+check "T21 a folder that can't be written to leaves the settings copy where it was" 'grep -q "^settings copy: .*settings copy.$" $T/cli.log && ! tr -d "\r" < $M/Data/Materia.ini | grep -q "^Copy=.*Materia.ini"'
 
 echo "== T22 move the Mods folder, portable copies, scale pins r.ScreenPercentage"
 M4="$T/Materia portable"; mkdir -p "$M4/Mods/Luma" "$M4/Mods/Async"; cp $M/Materia.exe $M/version.dll "$M4/"; printf X > "$M4/Mods/Luma/note.txt"
@@ -555,6 +564,10 @@ NEWM="$T/Moved Mods"
 m4 --dir "$G2W" --move-mods "$("$WINE" winepath -w "$NEWM" | tr -d '\r')"
 check "T22 downloads and empty mod folders moved" '[ -f "$NEWM/Luma/note.txt" -a -d "$NEWM/Async" -a ! -e "$M4/Mods/Luma" ]'
 check "T22 moved folder in use" 'grep -q "^Mods folder: .*Moved Mods" $T/cli.log && tr -d "\r" < "$M4/Data/Materia.ini" | grep -q "^Mods=.*Moved Mods" && [ ! -e "$M4/Materia.ini" ]'
+NEWM2="$T/Moved Mods 2"; mkdir -p "$NEWM/Holiday" "$NEWM/renodx build"; printf photo > "$NEWM/Holiday/a.jpg"; printf tax > "$NEWM/tax.pdf"; printf reno > "$NEWM/renodx build/renodx-ff7remake.addon64"
+m4 --dir "$G2W" --move-mods "$("$WINE" winepath -w "$NEWM2" | tr -d '\r')"
+check "T22 out of a picked folder only the mods move, whatever their folder's name" '[ -f "$NEWM2/Luma/note.txt" -a -d "$NEWM2/Async" -a -f "$NEWM2/renodx build/renodx-ff7remake.addon64" -a ! -e "$NEWM/Luma" ]'
+check "T22 other files in the old folder stay" '[ "$(cat "$NEWM/Holiday/a.jpg")" = photo -a "$(cat "$NEWM/tax.pdf")" = tax -a ! -e "$NEWM2/tax.pdf" -a ! -e "$NEWM2/Holiday" ]'
 check "T22 no shared settings written" '[ ! -e $T/shared/Materia.ini ]'
 runw "$G2W" --apply --stack DX11 --set Upscale=3
 check "T22 fixed DLSS scale pins r.ScreenPercentage 100" 'grep -q "r.DynamicRes.MinScreenPercentage 58" $G2/ff7_cvars_dx11.txt && grep -A1 "CPUBoundScreenPercentage 58" $G2/ff7_cvars_dx11.txt | grep -q "r.ScreenPercentage 100"'
@@ -569,6 +582,10 @@ check "T23 folder mirrored to the settings copy" 'tr -d "\r" < "$SC/Materia.ini"
 m3 --restore-from "$SCW" --status
 check "T23 new copy finds it" 'grep -q "^DLSS folder: .*DLSS Sorter out" $T/cli.log && grep "^NVIDIA:" $T/cli.log | grep -q "Trusted by you"'
 runw "$G2W" --mod-remove NVIDIA --stack DX12; runw "$G2W" --mod-remove RenoDX --stack DX12; runw "$G2W" --dlss-dir "" --status
+mkdir -p "$DF/Pick/DLSS"; printf SRX > "$DF/Pick/DLSS/nvngx_dlss.dll"; PKW="$("$WINE" winepath -w "$DF/Pick" | tr -d '\r')"
+M8="$T/Materia first pick"; mkdir -p "$M8"; cp $M/Materia.exe $M/version.dll "$M8/"
+( cd "$M8" && timeout 120 "$WINE" "$M8/Materia.exe" --docs "$DW" --dir "$G2W" --mods-dir "$PKW" --dlss-dir "$PKW\\DLSS" --status ) >/dev/null 2>&1
+check "T23 a DLSS folder inside a newly picked Mods folder stays where it is" '[ -f "$DF/Pick/DLSS/nvngx_dlss.dll" -a ! -e "$DF/Pick/NVIDIA/DLSS" ] && tr -d "\r" < "$M8/materia_cli.log" | grep -q "^DLSS folder: .*Pick.DLSS"'
 check "T23 DLSS folder cleared" '! grep -q "^DLSS folder:" $T/cli.log'
 runw "$G2W" --apply --stack DX11 --set UploadPacing=2
 check "T23 upload pacing Strong" 'grep -q "r.Streaming.AmortizeCPUToGPUCopy 1" $G2/ff7_cvars_dx11.txt && grep -q "r.Streaming.NumStaticComponentsProcessedPerFrame 3" $G2/ff7_cvars_dx11.txt'
@@ -714,7 +731,7 @@ check "T27 old files gone" '[ ! -e $T/shared/Materia.ini -a ! -e "$M5/Materia.in
 
 echo "== T28 full uninstall: keep settings, delete everything"
 G4=$T/game4/End/Binaries/Win64; mkdir -p $G4; cp $G2/ff7remake_.exe $G4/; G4W="$("$WINE" winepath -w $G4 | tr -d '\r')"
-M6="$T/Materia keep"; mkdir -p "$M6"; cp $M/Materia.exe $M/version.dll "$M6/"; printf r > "$M6/Materia README.txt"
+M6="$T/Materia keep"; mkdir -p "$M6"; cp $M/Materia.exe $M/version.dll "$M6/"; printf r > "$M6/Materia README.txt"; cp "$ROOT/LICENSE" "$M6/LICENSE.txt"
 SC6="$T/copy6"; export MATERIA_SETTINGS_COPY="$("$WINE" winepath -w "$SC6" | tr -d '\r')"
 m6(){ ( cd "$M6" && timeout 120 "$WINE" "$M6/Materia.exe" --docs "$DW" "$@" ); RC=$?; tr -d '\r' < "$M6/materia_cli.log" > $T/cli.log; }
 m6 --dir "$G4W" --apply --stack DX11 --save-preset "Keep me"
@@ -722,12 +739,17 @@ printf '[Materia]\r\nGame=x\r\n' > $T/shared/Materia.ini
 m6 --dir "$G4W" --uninstall keep
 check "T28 keep: game cleaned" '[ $RC -eq 0 ] && grep -q "^full-uninstall: OK" $T/cli.log && [ ! -e $G4/ff7r_loader.ini -a ! -e $G4/xinput1_3.dll ]'
 check "T28 keep: settings saved outside" 'grep -q "Keep me" "$SC6/Materia.ini" && [ -f "$SC6/ff7r_loader.ini" ]'
-check "T28 keep: own files and old shared settings gone" '[ ! -e "$M6/Data" -a ! -e "$M6/version.dll" -a ! -e "$M6/Materia README.txt" -a ! -e "$M6/Mods" -a ! -e $T/shared/Materia.ini ]'
-M7="$T/Materia delete"; mkdir -p "$M7"; cp $M/Materia.exe $M/version.dll "$M7/"; printf keep > "$T/unrelated.txt"
+check "T28 keep: own files and old shared settings gone" '[ ! -e "$M6/Data" -a ! -e "$M6/version.dll" -a ! -e "$M6/Materia README.txt" -a ! -e "$M6/LICENSE.txt" -a ! -e "$M6/Mods" -a ! -e $T/shared/Materia.ini ]'
+M7="$T/Materia delete"; mkdir -p "$M7"; cp $M/Materia.exe $M/version.dll "$M7/"; printf keep > "$T/unrelated.txt"; printf 'MIT License' > "$M7/LICENSE.txt"
+PM="$T/Picked mods"; mkdir -p "$PM/Holiday" "$PM/empty" "$PM/Async"; printf photo > "$PM/Holiday/a.jpg"; printf tax > "$PM/tax.pdf"; PMW="$("$WINE" winepath -w "$PM" | tr -d '\r')"
 m7(){ ( cd "$M7" && timeout 120 "$WINE" "$M7/Materia.exe" --docs "$DW" "$@" ); RC=$?; tr -d '\r' < "$M7/materia_cli.log" > $T/cli.log; }
 m7 --restore-from "$MATERIA_SETTINGS_COPY" --apply --stack DX11
 check "T28 a new copy restores the kept settings" '[ $RC -eq 0 ] && grep -q "Keep me" "$M7/Data/Materia.ini" && [ -f $G4/ff7r_loader.ini ]'
+m7 --mods-dir "$PMW" --status
+check "T28 picked Mods folder in use" '[ -d "$PM/Luma" -a -d "$PM/Async" ]'
 m7 --uninstall delete
+check "T28 picked Mods folder: the empty mod folders go, everything else stays" '[ $RC -eq 0 -a ! -e "$PM/Luma" -a ! -e "$PM/Async" -a "$(cat "$PM/Holiday/a.jpg")" = photo -a "$(cat "$PM/tax.pdf")" = tax -a -d "$PM/empty" ]'
+check "T28 another program's LICENSE.txt stays" '[ -f "$M7/LICENSE.txt" ]'
 check "T28 delete: settings copy removed too" '[ $RC -eq 0 ] && [ ! -e "$SC6/Materia.ini" -a ! -e "$SC6" -a ! -e "$M7/Data" -a ! -e $G4/ff7r_loader.ini ]'
 check "T28 delete: only Materia's own files" '[ -f "$T/unrelated.txt" ]'
 for i in $(seq 1 15); do [ ! -e "$M7/Materia.exe" ] && break; sleep 1; done
@@ -881,7 +903,7 @@ mx --apply --stack DX11 --set Bloom=0 --set Vignette=0 --set DLSSPreset=0
 check "T38 Game default and DLL default: Luma's own defaults again" '[ $RC -eq 0 ] && ! grep -q "FXBloom\|FXVignette\|DlssPreset" "$GX/Luma/Luma.toml" && [ "$(lt "FXRCAS = 33")" = 1 ]'
 rm -f "$GX/Luma/Luma.toml"
 mx --apply --stack DX12 --set Bloom=1 --set Vignette=1
-check "T38 DX12 mode: Materia's Bloom and Vignette written there too" '[ $RC -eq 0 ] && grep -q "r.BloomQuality 0" $GX/ff7_cvars_dx11.txt && grep -q "ShowFlag.Vignette 0" $GX/ff7_cvars_dx11.txt'
+check "T38 DX12 mode: Materia's Bloom and Vignette written there too" '[ $RC -eq 0 ] && grep -q "r.BloomQuality 0" $GX/ff7_cvars_dx12.txt && grep -q "ShowFlag.Vignette 0" $GX/ff7_cvars_dx12.txt'
 mx --apply --stack DX11 --set Bloom=0 --set Vignette=0 --set MotionBlur=0 --set DLSSPreset=1
 printf RSDXGI > "$MX/Mods/ReShade/dxgi.dll"
 mx --mod-install ReShade --allow-unverified --stack DX11
@@ -993,6 +1015,8 @@ run --apply --preset recommended --stack DX11
 check "T44 off by default, key End" '[ $RC -eq 0 -a "$(iniget Features OwnMenu)" = 0 -a "$(iniget Features OwnMenuKey)" = End -a "$(iniget Configurator OwnMenu)" = Off ]'
 run --apply --stack DX11 --set OwnMenu=1 --set OwnMenuKey=2
 check "T44 On with Page Down" '[ $RC -eq 0 -a "$(iniget Features OwnMenu)" = 1 -a "$(iniget Features OwnMenuKey)" = PageDown -a "$(iniget Configurator OwnMenu)" = "On (experimental)" ]'
+run --apply --stack DX11 --key KeyDown=PageDown
+check "T44 the menu's key can't also be an FOV key" '[ $RC -ne 0 ] && grep -q "Menu key: PageDown is also an FOV key" $T/cli.log && [ "$(iniget FOV KeyDown)" != PageDown ]'
 run --apply --stack DX12 --set OwnMenu=1 --set OwnMenuKey=2
 check "T44 DX12 too: the loader gets the menu and its key" '[ $RC -eq 0 -a "$(iniget Features OwnMenu)" = 1 -a "$(iniget Features OwnMenuKey)" = PageDown ]'
 run --apply --preset recommended --stack DX11

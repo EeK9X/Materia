@@ -39,7 +39,7 @@ files out of the game. Download says when a newer build exists elsewhere.
 A download you change later (a newer build) is asked about again on Apply; until then the installed one stays.
 NVIDIA files count as verified when NVIDIA's signature is valid.
 Keep your downloads between Materia versions: pick a folder outside Materia's (e.g. D:\Mod Library) on first start,
-or later with Mods, Change Mods folder (it offers to move what's there). Any folder names work; Materia finds each
+or later with Mods, Change Mods folder (it offers to move your mods there). Any folder names work; Materia finds each
 mod by its files.
 DLSS folder: keep NVIDIA's DLSS files in one folder for all games (e.g. DLSSX's output) and point Materia to it
 on first start or with Mods, DLSS folder. NVIDIA files then also come from there. Mods, DLSS folder again: change it or
@@ -151,8 +151,9 @@ Restore vanilla      Every mod and the loader out of the game; other mods' files
 Uninstall            Options, Uninstall (or Materia.exe --uninstall). Undoes every Materia change, then deletes
                      Materia's own files. Choose: keep my settings (copied to the settings copy folder or one you
                      pick), or delete everything (also the settings copy). Your mod downloads stay unless you
-                     choose to delete them. It offers to turn the DLSS indicator off and move a moved shader
-                     cache back. Close the game first.
+                     choose to delete them; from a Mods folder you picked, only the mods' own folders go, to the
+                     Recycle Bin. It offers to turn the DLSS indicator off and move a moved shader cache back.
+                     Close the game first.
 Back up settings     Options, Back up settings: copies Materia.ini, ff7r_loader.ini and ff7_cvars_user.txt to a folder. Restore
                      puts them back (a settings copy works too).
 

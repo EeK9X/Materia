@@ -48,6 +48,9 @@ bool init_headless(float text_px);
 int  frame_headless(int w, int h, const Content& c);
 void shutdown_headless();
 
+// Waits until the fence has reached v (a signal left over from an earlier wait doesn't count). False: not within ms.
+bool wait_fence(ID3D12Fence* fence, HANDLE event, UINT64 v, DWORD ms);
+
 // Pure color helpers (tests): sRGB 0..1 to what the swap chain shows for a pixel of that color.
 float srgb_to_linear(float c);
 float pq_encode(float nits);                           // SMPTE ST 2084 inverse EOTF, 0..10000 nits -> 0..1

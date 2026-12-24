@@ -1715,7 +1715,7 @@ static DWORD WINAPI cvar_worker(LPVOID) {
     resolve_payload();
     int once_n = 0; for (int i = 0; i < g_count; ++i) if (g_entries[i].once) ++once_n;
     logln("cvars: %d entries (%d keep, %d once) from %s", g_count, g_count - once_n, once_n, g_sources);
-    if (g_count == 0) { logln("cvars: nothing to apply"); return 0; }
+    if (g_count == 0) logln("cvars: nothing to apply");     // the render guard still runs: the Materia window needs it
 
     void* m = nullptr;
     for (int i = 0; i < MANAGER_POLL_MAX; ++i) {
@@ -1999,7 +1999,7 @@ static bool guard_decide(const GuardState* prev, DWORD tds, const char* loader, 
 // The verdict is for this loader with these switches: another choice in the ini is a new start to watch.
 static void guard_tag(char* out, size_t cap) {
     const int on[] = { g_cfg.DevConsole, g_cfg.ConsoleBlocksInput, g_cfg.LooseFiles, g_cfg.KeepIniResolution, g_cfg.MaxFPSIniPriority,
-                       g_cfg.ExclusiveFullscreen, g_cfg.CVarPayload, g_cfg.InGameWindow, g_fov.Enabled || g_fov.Hotkeys, g_use_fallbacks };
+                       g_cfg.ExclusiveFullscreen, g_cfg.CVarPayload, g_cfg.InGameWindow, g_fov.Enabled || g_fov.Hotkeys, g_use_fallbacks, g_cfg.OwnMenu };
     unsigned bits = 0;
     for (size_t i = 0; i < sizeof(on) / sizeof(on[0]); ++i) if (on[i]) bits |= 1u << i;
     _snprintf(out, cap, "%s-%X", LOADER_VERSION, bits); out[cap - 1] = 0;
@@ -2522,7 +2522,10 @@ static void synthetic_tests() {
         { char t1[16], t2[16]; int fb = g_use_fallbacks;
           g_use_fallbacks = 0; guard_tag(t1, sizeof(t1)); g_use_fallbacks = 1; guard_tag(t2, sizeof(t2)); g_use_fallbacks = fb;
           CHECK(strcmp(t1, t2) != 0 && !strncmp(t1, LOADER_VERSION "-", strlen(LOADER_VERSION) + 1) && strlen(t2) < 16,
-                "the verdict is kept per loader version and feature switches (%s, %s)", t1, t2); }
+                "the verdict is kept per loader version and feature switches (%s, %s)", t1, t2);
+          int om = g_cfg.OwnMenu;
+          g_cfg.OwnMenu = 0; guard_tag(t1, sizeof(t1)); g_cfg.OwnMenu = 1; guard_tag(t2, sizeof(t2)); g_cfg.OwnMenu = om;
+          CHECK(strcmp(t1, t2) != 0 && strlen(t2) < 15, "Materia's own menu is one of the switches (%s, %s)", t1, t2); }
         CHECK(!guard_good(29000, false, 0) && guard_good(30000, false, 0), "good start: the window has been up for 30 s");
         CHECK(!guard_good(90000, true, 0) && !guard_good(90000, true, 9000) && guard_good(90000, true, 10000),
               "good start with the FOV hooks: the camera hook has also run for 10 s");
@@ -2575,6 +2578,8 @@ static void ovl_logic_tests() {
           "menu: mouse, key presses and raw input are kept from the game");
     CHECK(!ovl_swallow(WM_KEYUP) && !ovl_swallow(WM_SYSKEYDOWN) && !ovl_swallow(WM_SYSKEYUP),
           "menu: key releases and Alt combinations (Alt+F4) still reach the game");
+    CHECK(!ovl_swallow(WM_LBUTTONUP) && !ovl_swallow(WM_RBUTTONUP) && !ovl_swallow(WM_MBUTTONUP) && !ovl_swallow(WM_XBUTTONUP) && ovl_menu_wants(WM_LBUTTONUP),
+          "menu: a mouse button held when the menu opened is released for the game too");
     CHECK(ovl_menu_wants(WM_KEYUP) && ovl_menu_wants(WM_MOUSEMOVE) && ovl_menu_wants(WM_CHAR) && !ovl_menu_wants(WM_PAINT),
           "menu: the menu hears keys (also releases) and the mouse");
     CHECK(!ovl_swallow(WM_PAINT) && !ovl_swallow(WM_SIZE) && !ovl_swallow(WM_ACTIVATE) && !ovl_swallow(WM_CLOSE) && !ovl_swallow(WM_DESTROY) && !ovl_swallow(WM_KILLFOCUS),
@@ -2918,6 +2923,11 @@ static void ovl_dx12_tests() {
     if (!base) return;
     t.cl->Close();
     t.ev = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    SetEvent(t.ev);                                              // left over from a wait that ran out
+    CHECK(!mgui::wait_fence(t.f, t.ev, 1, 100), "menu DX12: a late signal of an earlier wait isn't taken for this one");
+    t.f->Signal(1); t.v = 1;
+    CHECK(mgui::wait_fence(t.f, t.ev, 1, 1000), "menu DX12: a wait ends once the GPU is done");
+    ResetEvent(t.ev);
     HWND wnd = CreateWindowW(L"MateriaMenuTest", L"t12", WS_POPUP | WS_VISIBLE, 0, 0, 1280, 720, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
     const imgui_function_table*& inst = imgui_function_table_instance();
     const imgui_function_table* saved = inst;
@@ -3107,6 +3117,11 @@ int wmain(int argc, wchar_t** argv) {
         CHECK(saves && g_fov_value == 92.5f && g_fov_manual == 92.5f && !g_fov_rec, "up from recommended: 92.5 is the new manual value");
         g_fov_live = 0; fov_key(FK_REC);
         CHECK(g_fov_live && g_fov_value == 90.0f, "recommended key from game FOV: 90");
+        CHECK(g_fov_rec, "recommended is showing");                // the window's slider takes over
+        win_set_fov(100.0f);
+        CHECK(g_fov_value == 100.0f && g_fov_manual == 100.0f && !g_fov_rec, "FOV slider in the window: the new manual value");
+        fov_key(FK_REC); fov_key(FK_REC);
+        CHECK(g_fov_value == 100.0f, "recommended key twice after the slider: back to the slider's value");
         g_fov_live = 0;
         write_str(L"ff7r_loader.ini", "[FOV]\r\nKeyRecommended=F11\r\nRecommended=95\r\n");
         load_config();
@@ -3202,6 +3217,31 @@ int wmain(int argc, wchar_t** argv) {
         d = find_entry(L"r.DynamicRes.OperationMode");
         CHECK(d && wcscmp(d->val, L"2") == 0, "built-in DX11 defaults (%s)", g_sources);
     }
+    // a payload without CVars (every setting at Game default): the render guard still starts, the Materia window needs it
+    {
+        write_file(L"ff7_cvars_dx11.txt", "; empty\r\n", 9);
+        static float live = 67.0f;                                                       // every CVar reads as this
+        struct Fake { static void* find(void*, const wchar_t*, int) { static void* cv = (void*)vtbl(); return &cv; }
+                      static void set(void*, const wchar_t*, int) { live = -1.0f; }
+                      static int geti(void*) { return (int)live; }
+                      static float getf(void*) { return live; }
+                      static void** vtbl() { static void* v[32]; v[VTBL_FIND / 8] = (void*)find; v[VTBL_SET / 8] = (void*)set;
+                                             v[VTBL_GETINT / 8] = (void*)geti; v[VTBL_GETFLOAT / 8] = (void*)getf; return v; } };
+        void* obj = (void*)Fake::vtbl(); void* mgr = &obj;
+        auto slot = g_mgr_slot; uintptr_t tl = g_text_lo, th = g_text_hi, rl = g_rdata_lo, rh = g_rdata_hi;
+        g_text_lo = g_rdata_lo = 0; g_text_hi = g_rdata_hi = ~(uintptr_t)0;
+        g_mgr_slot = (decltype(g_mgr_slot))&mgr;
+        int rs = g_cfg.ReassertSeconds; g_cfg.ReassertSeconds = 0;
+        HANDLE t = CreateThread(nullptr, 0, cvar_worker, nullptr, 0, nullptr);
+        for (int i = 0; i < 100 && !g_render_pct; ++i) Sleep(50);
+        CHECK(g_count == 0 && g_guard_on && g_render_pct == lroundf(67.0f * 67.0f / 100.0f) && live == 67.0f,
+              "no CVars to apply: the render scale is still read for the window, nothing is set (%ld%%)", (long)g_render_pct);
+        Sleep(200);                                                                      // past its log line: it sleeps a second
+        if (t) { TerminateThread(t, 0); CloseHandle(t); }
+        g_mgr_slot = slot; g_text_lo = tl; g_text_hi = th; g_rdata_lo = rl; g_rdata_hi = rh; g_cfg.ReassertSeconds = rs;
+        InterlockedExchange(&g_guard_on, 0); InterlockedExchange(&g_render_pct, 0);
+        del_file(L"ff7_cvars_dx11.txt");
+    }
 
     // stack auto-detection
     {
@@ -3248,6 +3288,7 @@ int wmain(int argc, wchar_t** argv) {
         int up = opt_index(L"Upscale"), rs = opt_index(L"ResScale"), res = opt_index(L"Resolution"), fc = opt_index(L"FrameCap"),
             fov = opt_index(L"FOV"), an = opt_index(L"Aniso"), vg = opt_index(L"Vignette"), dl = opt_index(L"DLSSPreset");
         CHECK(win_shows(up) && !win_shows(rs) && !win_shows(res) && win_shows(fov) && !win_shows(dl), "DX11 window: Luma scale, FOV; no resolution, no DLSS model");
+        CHECK(dl >= 0 && nchoices(dl) == 10 && !wcscmp(OPTS[dl].ch[9].label, L"O (newer DLLs)"), "all ten DLSS models can be picked");
         CHECK(win_live(up) && win_live(fc) && !win_live(an) && !win_live(vg), "live vs after restart (Aniso, Vignette with Luma)");
         g_win_mask = M_DX12;
         CHECK(win_shows(rs) && !win_shows(up) && win_live(vg), "DX12 window: plain render scale, live vignette");

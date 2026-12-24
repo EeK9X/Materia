@@ -42,8 +42,9 @@ static bool set_settings_copy(const wstr& dir) {
     wstr d = dir.empty() ? wstr() : with_slash(full_path(dir));
     if (!d.empty() && under_dir(d, g_self_dir)) return false;    // inside Materia's folder: no use
     mkdirs(data_dir());
+    wstr was = ini_read(app_ini(), L"Materia", L"Copy");
     ini_write(app_ini(), L"Materia", L"Copy", d.empty() ? nullptr : d.c_str());
-    if (!d.empty() && !copy_settings_to(d)) return false;
+    if (!d.empty() && !copy_settings_to(d)) { ini_write(app_ini(), L"Materia", L"Copy", was.empty() ? nullptr : was.c_str()); return false; }
     return true;
 }
 // Restores Materia.ini (and the game's files, now or once the game is found) from a backup or settings copy.
@@ -111,7 +112,7 @@ static wstr short_path(wstr p) {
     wstr home = with_slash(known_folder(FOLDERID_Profile));
     return home.size() > 1 && p.size() > home.size() && !_wcsnicmp(p.c_str(), home.c_str(), home.size()) ? p.substr(home.size()) : p;
 }
-// Tools > Settings copy: AppData, a folder, no copy or restore.
+// Options > Settings copy: AppData, a folder, no copy or restore.
 static void ask_settings_copy(HWND h) {
     wstr def = default_copy_dir(), cur = copy_dir();
     wstr appdata = L"Keep a copy in " + short_path(def);
@@ -175,11 +176,11 @@ static void first_run() {
     auto chosen = [](int id) { for (int g = 0; g < 3; g++) if (td_option_chosen(g) == id) return true; return false; };
     wstr copy_to = chosen(500) ? def : chosen(501) ? g_first_pick[0] : wstr();
     if (!set_settings_copy(copy_to))
-        td_message_box(nullptr, L"No settings copy: pick a folder outside Materia's folder that you can write to. Tools > Settings copy.", APP_TITLE, MB_ICONWARNING);
+        td_message_box(nullptr, L"No settings copy: pick a folder outside Materia's folder that you can write to. Options > Settings copy.", APP_TITLE, MB_ICONWARNING);
     WritePrivateProfileStringW(L"Materia", L"Settings", L"Portable", app_ini().c_str());
     load_mods_folder();
+    if (chosen(300)) set_dlss_folder(g_first_pick[2]);                       // first: a DLSS folder inside the Mods folder stays put
     if (chosen(200)) use_mods_folder(nullptr, g_first_pick[1]);
-    if (chosen(300)) set_dlss_folder(g_first_pick[2]);
 }
 
 // ---------------------------------------------------------------- full uninstall
@@ -189,6 +190,24 @@ struct UninstallPlan { bool keep = true; wstr keep_to; bool delete_mods = false,
 static bool mods_has_files(const wstr& dir) {
     for (const wstr& n : list_dir(dir, L"*", true)) { wstr p = with_slash(dir) + n; if (is_file(p) || (is_dir(p) && mods_has_files(p))) return true; }
     return false;
+}
+// The mod folders with files in a picked Mods folder ("Luma, NVIDIA"), for the question.
+static wstr full_mod_folders(const wstr& mods) {
+    wstr s;
+    for (const wstr& n : mod_folders(mods, false)) if (mods_has_files(mods + n)) s += (s.empty() ? L"" : L", ") + n;
+    return s;
+}
+// Uninstall in a Mods folder the user picked: it can hold the user's own files, so only the folders named after a mod
+// go. Empty ones (Materia made them) always, ones with files only when asked, to the Recycle Bin.
+static void clean_picked_mods(const wstr& mods, bool with_files) {
+    std::vector<wstr> names = mod_folders(mods, false);
+    if (is_dir(mods + L"_adding")) names.push_back(L"_adding");              // left by an interrupted Install
+    for (const wstr& n : names) {
+        if (!mods_has_files(mods + n)) delete_tree(mods + n);
+        else if (with_files && is_link(mods + n)) delete_tree(mods + n);     // the link, not what it points to
+        else if (with_files) recycle(nullptr, mods + n, true);
+    }
+    RemoveDirectoryW(mods.c_str());                                          // only when nothing else is in it
 }
 // Deletes Materia.exe once Materia has exited, then the folder if it is empty (never recursively).
 static void delete_self_later() {
@@ -252,17 +271,20 @@ static bool full_uninstall(const UninstallPlan& p, wstr& summary) {
     if (p.dlss_off) dlss_indicator_off();
     wstr mods = mods_dir();
     bool mods_inside = under_dir(mods, g_self_dir);
-    if (p.delete_mods) delete_tree(mods.substr(0, mods.size() - 1));
+    if (!g_mods_cfg.empty()) clean_picked_mods(mods, p.delete_mods);
+    else if (p.delete_mods) delete_tree(mods.substr(0, mods.size() - 1));
     g_uninstalled = true;                                                    // from here on nothing writes Data\\Materia.ini again
     delete_tree(data_dir().substr(0, data_dir().size() - 1));
-    for (const wchar_t* f : { L"Materia.ini", L"materia_cli.log", L"Materia README.txt", L"version.dll", L"Materia.old.exe" }) {
-        wstr q = g_self_dir + f; SetFileAttributesW(q.c_str(), FILE_ATTRIBUTE_NORMAL); DeleteFileW(q.c_str());
+    for (const wchar_t* f : { L"Materia.ini", L"materia_cli.log", L"Materia README.txt", L"version.dll", L"Materia.old.exe", L"LICENSE.txt" }) {
+        wstr q = g_self_dir + f;
+        if (ieq(f, L"LICENSE.txt") && !file_has(q, "GNU GENERAL PUBLIC LICENSE")) continue;   // another program's
+        SetFileAttributesW(q.c_str(), FILE_ATTRIBUTE_NORMAL); DeleteFileW(q.c_str());
     }
     summary = L"Materia is uninstalled: its game changes, files and settings are removed.";
     if (!removed.empty()) summary += L"\nAlso removed:" + removed;
     if (p.dlss_off) summary += L"\nDLSS indicator: " + wstr(dlss_indicator() == 1 ? L"still on." : L"off.");
     if (p.keep) summary += L"\n\nYour settings are kept in " + kept.substr(0, kept.size() - 1) + L". A new Materia offers to restore them.";
-    if (!p.delete_mods && is_dir(mods) && mods_has_files(mods)) summary += L"\n\nYour Mods folder stays: " + mods.substr(0, mods.size() - 1) + (mods_inside ? L" (so Materia's folder stays too)." : L".");
+    if (is_dir(mods) && mods_has_files(mods)) summary += L"\n\nYour Mods folder stays: " + mods.substr(0, mods.size() - 1) + (mods_inside ? L" (so Materia's folder stays too)." : L".");
     if (is_dir(state_dir())) summary += L"\nFiles you set aside are still in " + state_dir();
     return true;
 }
@@ -284,7 +306,13 @@ static bool uninstall_ui(HWND h) {
     p.keep = btn != 602;
     if (btn == 601) { p.keep_to = pick_folder(h, L"Keep my settings in", known_folder(FOLDERID_Documents)); if (p.keep_to.empty()) return false; }
     wstr mods = mods_dir();
-    if (!mods_has_files(mods)) p.delete_mods = true;                   // only the empty folders Materia made
+    if (!g_mods_cfg.empty()) {
+        wstr full = p.keep ? wstr() : full_mod_folders(mods);
+        if (!full.empty())
+            p.delete_mods = td_message_box(h, (L"Also delete your mod downloads?\n\n" + mods + L"\n" + full + L"\n\nThese folders go to the Recycle Bin. Everything else in there stays.").c_str(),
+                                        APP_TITLE, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES;
+    }
+    else if (!mods_has_files(mods)) p.delete_mods = true;              // only the empty folders Materia made
     else if (!p.keep)
         p.delete_mods = td_message_box(h, (L"Also delete your Mods folder?\n\n" + mods.substr(0, mods.size() - 1) + L"\n\nYour mod downloads are in it.").c_str(),
                                     APP_TITLE, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES;

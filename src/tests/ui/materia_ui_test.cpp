@@ -301,6 +301,7 @@ int wmain(int argc, wchar_t** argv) {
     wstr links = g_dir + L"links.txt";                                // web links go here instead of the browser
     SetEnvironmentVariableW(L"MATERIA_TEST_LINKS", links.c_str());
     SetEnvironmentVariableW(L"MATERIA_TEST_NO_AUTO_CHECK", L"1");      // one part below turns the check at startup on
+    SetEnvironmentVariableW(L"MATERIA_TEST_ADD", L"1");                // downloads sent to the window count as dropped
 
     // ---- first run: one "Set up Materia" screen, answered like a new user who keeps everything in the folder
     check(start(), "starts");
@@ -828,6 +829,11 @@ int wmain(int argc, wchar_t** argv) {
         CreateDirectoryW(dir2.c_str(), nullptr); CreateDirectoryW((dir2 + L"Data").c_str(), nullptr);
         CopyFileW(g_exe.c_str(), exe2.c_str(), FALSE); CopyFileW((g_dir + L"version.dll").c_str(), (dir2 + L"version.dll").c_str(), FALSE);
         put_file(dir2 + L"Data\\Materia.ini", "[Materia]\r\nSettings=Portable\r\n[Update]\r\nAutoCheck=0\r\n");
+        put_file(dir2 + L"LICENSE.txt", "   GNU GENERAL PUBLIC LICENSE\r\n   Version 3\r\n");
+        const wstr picked = g_dir + L"..\\Picked mods\\";                          // its Mods folder, which also holds the user's own files
+        for (const wchar_t* d : { L"", L"Luma", L"Holiday", L"Async" }) CreateDirectoryW((picked + d).c_str(), nullptr);
+        put_file(picked + L"Luma\\dxgi.dll", "LUMA"); put_file(picked + L"Holiday\\a.jpg", "photo"); put_file(picked + L"tax.pdf", "tax");
+        WritePrivateProfileStringW(L"Materia", L"Mods", picked.c_str(), (dir2 + L"Data\\Materia.ini").c_str());
         // ---- Uninstall and delete everything while the window is open: it closes the window first
         std::set<HWND> before = console_windows(), seen;   // console windows that appear from the uninstall until the exe is gone + 2 s
         HANDLE un2 = start_other(L"--uninstall delete");
@@ -858,7 +864,14 @@ int wmain(int argc, wchar_t** argv) {
             if (b) PostMessageW(main, WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(b), BN_CLICKED), (LPARAM)b);
             HWND d = wait_dialog(L"Uninstall Materia?", 10000);
             if (d) PostMessageW(d, WM_COMMAND, 602, 0);
+            wstr ask;
+            d = wait_dialog(L"Also delete your mod downloads?", 10000, &ask);
+            check(d && ask.find(L"Luma") != wstr::npos && ask.find(L"Async") == wstr::npos && ask.find(L"Everything else in there stays") != wstr::npos,
+                  "Uninstall names the mod folders it would delete", ask);
+            if (d) PostMessageW(d, WM_COMMAND, IDYES, 0);
             d = wait_dialog(L"Materia is uninstalled", 30000);
+            check(!exists(picked + L"Luma") && !exists(picked + L"Async") && read_file(picked + L"Holiday\\a.jpg") == L"photo" && read_file(picked + L"tax.pdf") == L"tax",
+                  "Uninstall in a picked Mods folder: only the mod folders go");
             check(d && !exists(dir2 + L"Data"), "Uninstall from the window removes the Data folder");
             PostMessageW(main, WM_TIMER, 1, 0); pump(3000);
             check(!exists(dir2 + L"Data"), "the check at startup doesn't bring it back");

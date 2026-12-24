@@ -17,6 +17,13 @@ Blob "$T\rs\ReShade64.dll" 4; Blob "$T\rs\ReShade32.dll" 3; Set-Content "$T\rs\R
 Compress-Archive "$T\rs\*" "$T\dl\rs.zip"
 $setup = "$T\dl\ReShade_Setup_6.9.1_Addon.exe"
 [IO.File]::WriteAllBytes($setup, [IO.File]::ReadAllBytes("$B\windows_install_test.exe") + [IO.File]::ReadAllBytes("$T\dl\rs.zip"))
+New-Item -ItemType Directory -Force "$T\cache\sub", "$T\lad\NVIDIA" | Out-Null                      # a shader cache moved to $T\cache
+Set-Content "$T\cache\sub\b.nvph" 'b'
+New-Item -ItemType Junction "$T\lad\NVIDIA\DXCache" -Target "$T\cache" | Out-Null
+New-Item -ItemType Directory -Force "$T\linked", "$T\picked" | Out-Null                                 # a picked Mods folder with a linked mod folder
+Set-Content "$T\linked\dxgi.dll" 'luma'
+New-Item -ItemType Junction "$T\picked\Luma" -Target "$T\linked" | Out-Null
+$env:MATERIA_LOCALAPPDATA = "$T\lad"
 $out = & "$B\windows_install_test.exe" "$T\Materia\Materia.exe" "$T\game\End\Binaries\Win64" "$T\docs" $luma $setup
 $code = $LASTEXITCODE
 $out
