@@ -395,18 +395,20 @@ static void win_draw_option(int i) {
     }
     ImGui::PopID();
 }
+// The window's FOV is the user's own value from here on, as with Down / Up: the recommended key goes back to it.
+static void win_set_fov(float v) { fov_set(v); g_fov_manual = g_fov_value; g_fov_rec = false; }
 static void win_draw_fov(int i) {
     ImGui::PushID(i);
     win_row_label(i);
     bool on = g_fov_live != 0;
-    if (ImGui::Checkbox("##on", &on)) { g_fov_live = on ? 1 : 0; win_post(-1, 0, 0); }
+    if (ImGui::Checkbox("##on", &on)) { if (on) win_set_fov(g_fov_value); g_fov_live = on ? 1 : 0; win_post(-1, 0, 0); }
     if (ImGui::IsItemHovered(0)) ImGui::SetTooltip("Off: the game's FOV");
     ImGui::SameLine(0.0f, -1.0f);
     ImGui::SetNextItemWidth(-1.0f);
     ImGui::BeginDisabled(!on);
     int before = g_win_fov;
     if (ImGui::SliderInt("##v", &g_win_fov, (int)FOV_MIN, (int)FOV_MAX, "%d", ImGuiSliderFlags_AlwaysClamp) && g_win_fov != before)
-        fov_set((float)g_win_fov);                                    // live while dragging: it is only a float
+        win_set_fov((float)g_win_fov);                                // live while dragging: it is only a float
     if (ImGui::IsItemDeactivatedAfterEdit()) win_post(-1, 0, 0);
     ImGui::EndDisabled();
     ImGui::PopID();

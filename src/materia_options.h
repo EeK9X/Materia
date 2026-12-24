@@ -399,7 +399,7 @@ static const Opt OPTS[] = {
 };
 static const int OPT_COUNT = (int)(sizeof(OPTS) / sizeof(OPTS[0]));
 static_assert(sizeof(OPTS) / sizeof(OPTS[0]) <= 64, "raise the per-option arrays");
-static inline int nchoices(int i) { int n = 0; while (n < 9 && OPTS[i].ch[n].label) ++n; return n; }
+static inline int nchoices(int i) { int n = 0; while (n < (int)(sizeof(OPTS[i].ch) / sizeof(OPTS[i].ch[0])) && OPTS[i].ch[n].label) ++n; return n; }
 static inline int opt_index(const wchar_t* key) { for (int i = 0; i < OPT_COUNT; ++i) if (wcscmp(OPTS[i].key, key) == 0) return i; return -1; }
 
 // folder: whose ReShade settings the mode uses (the two Luma modes share them).

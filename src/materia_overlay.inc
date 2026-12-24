@@ -29,9 +29,10 @@ static bool ovl_step(OvlState& s, const OvlInput& in) {
     else if (in.key_edge) s.open = !s.open;
     return s.open;
 }
-// Messages the game does not get while the menu is open: mouse, key presses (not releases: a key held when the menu opened
-// must still end for the game; not Alt combinations: Alt+F4 works), characters and raw input.
+// Messages the game does not get while the menu is open: mouse, key presses (not releases: a key or button held when the
+// menu opened must still end for the game; not Alt combinations: Alt+F4 works), characters and raw input.
 static bool ovl_swallow(UINT m) {
+    if (m == WM_LBUTTONUP || m == WM_RBUTTONUP || m == WM_MBUTTONUP || m == WM_XBUTTONUP) return false;
     return (m >= WM_MOUSEFIRST && m <= WM_MOUSELAST) || m == WM_KEYDOWN || m == WM_CHAR || m == WM_UNICHAR || m == WM_DEADCHAR ||
            m == WM_INPUT || m == WM_SETCURSOR || (m >= WM_XBUTTONDOWN && m <= WM_XBUTTONDBLCLK) || m == WM_MOUSEHWHEEL;
 }

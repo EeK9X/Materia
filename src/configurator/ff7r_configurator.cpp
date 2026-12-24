@@ -737,8 +737,7 @@ static void load_settings() {
     g_stack = mod_ready(mod_index(L"Luma")) ? ST_DX11 : mod_ready(mod_index(L"Async")) ? ST_DX12 : ST_OFF;
     { wstr st = ini_get(L"Configurator", L"Stack", L""); for (int s = 0; s < ST_COUNT; ++s) if (ieq(st, STACKS[s].id)) g_stack = s; }
     if (!have) return;
-    { wstr b = ini_get(L"Configurator", L"Preset", L""); for (int p = 0; p < preset_count(); ++p) if (ieq(b, preset_id(p))) g_base = p;
-      if (ieq(b, L"High-end")) g_base = PR_RECOMMENDED; }                  // 3.8 and older had a separate High-end preset
+    { wstr b = ini_get(L"Configurator", L"Preset", L""); for (int p = 0; p < preset_count(); ++p) if (ieq(b, preset_id(p))) g_base = p; }
     load_preset_opts(g_base);                                    // settings not in the ini follow the saved preset
     for (int i = 0; i < OPT_COUNT; ++i) {
         int k = choice_of(i, ini_get(L"Configurator", OPTS[i].key, L""));
@@ -1073,6 +1072,10 @@ static bool write_loader_ini(wstr& err) {
     for (int k = 0; k < 4; ++k) keys[k] = fov_key(k);
     for (int a = 0; a < 4; ++a) for (int b = a + 1; b < 4; ++b)
         if (!ieq(keys[a], L"None") && ieq(keys[a], keys[b])) { err = L"FOV keys: " + keys[a] + L" is used twice. Pick a different key for each."; return false; }
+    if (int on = opt_index(L"OwnMenu"), k = opt_index(L"OwnMenuKey"); strstr(OPTS[on].ch[g_sel[on]].lines, "OwnMenu=1")) {
+        wstr menu = widen(strchr(OPTS[k].ch[g_sel[k]].lines, '=') + 1); menu.pop_back();      // "Features.OwnMenuKey=PageDown\n"
+        for (const wstr& f : keys) if (ieq(f, menu)) { err = L"Menu key: " + menu + L" is also an FOV key. Pick a different key for one of them."; return false; }
+    }
     if (!is_file(g_ini) && !write_file(g_ini, LOADER_INI_TEMPLATE)) { err = L"Could not write " + g_ini + L"."; return false; }
     for (int k = 0; k < 4; ++k) if (!ini_set(L"FOV", FOV_KEY_IDS[k], keys[k])) { err = L"Could not write " + g_ini + L"."; return false; }
     for (int i = 0; i < OPT_COUNT; ++i) {
@@ -2897,8 +2900,15 @@ static wstr pick_folder(HWND h, const wchar_t* title) {
     d->Release();
     return out;
 }
+static bool g_cache_moving = false;                                          // UI thread: from the start of a move to its result
+// Before anything that ends or restarts Materia: true, with a note, while the shader cache is on its way.
+static bool cache_moving_note(HWND h) {
+    if (g_cache_moving) td_message_box(h, L"The shader cache is still moving. Try again when it's done.", APP_TITLE, MB_ICONINFORMATION);
+    return g_cache_moving;
+}
 static DWORD WINAPI shader_cache_thread(LPVOID p) {
     wstr* dest = (wstr*)p, msg;
+    wchar_t e[16]; if (GetEnvironmentVariableW(L"MATERIA_TEST_SLOW_CACHE_MS", e, 16)) Sleep(_wtoi(e));    // tests
     bool ok = move_shader_cache(*dest, msg);
     delete dest;
     PostMessageW(g_main, WM_APP_CACHE_MOVED, ok, (LPARAM)new wstr(msg));
@@ -2932,7 +2942,7 @@ static void shader_cache_dialog(HWND h) {
     set_status(L"Moving the shader cache. Keep games closed until it's done.");
     EnableWindow(GetDlgItem(g_pages[P_TOOLS], ID_T_SCS_CACHE), FALSE);
     HANDLE t = CreateThread(nullptr, 0, shader_cache_thread, new wstr(dest), 0, nullptr);
-    if (t) CloseHandle(t);
+    if (t) { CloseHandle(t); g_cache_moving = true; }
     else { EnableWindow(GetDlgItem(g_pages[P_TOOLS], ID_T_SCS_CACHE), TRUE); set_status(L"Could not start moving the shader cache."); }
 }
 // ---------------------------------------------------------------- mods: Materia\Mods\<mod> folders
@@ -3094,9 +3104,21 @@ static void detect_library(bool force = false) {
     }
     g_found_at = GetTickCount64();
 }
-// DLSS folder: one folder for NVIDIA's DLSS files that every game can share (DLSSX output: SR, RR, FG), kept apart
-// from the Mods folder (Materia.ini [Materia] DLSS=). The NVIDIA files row reads it beside Mods\NVIDIA: newest wins.
+// The subfolders of the Mods folder 'dir' that are mods: named after one and, with 'recognized', any folder whose files
+// are a mod's. Everything else in a picked folder is the user's own, and so is the DLSS folder: other games use it too.
 static wstr g_dlss_cfg;
+static std::vector<wstr> mod_folders(const wstr& dir, bool recognized) {
+    std::vector<wstr> v;
+    for (const wstr& n : list_dir(dir, L"*", true)) {
+        wstr p = with_slash(dir) + n + L"\\";
+        int m = mod_index(n);
+        if (ieq(g_dlss_cfg.substr(0, full_path(p).size()), full_path(p))) continue;
+        if (is_dir(p) && (m >= 0 ? MODS[m].kind != K_STATUS : recognized && n[0] != L'_' && detect_folder(p) >= 0)) v.push_back(n);
+    }
+    return v;
+}
+// DLSS folder: one folder for NVIDIA's DLSS files that every game can share (DLSSX output: SR, RR, FG), kept apart
+// from the Mods folder (Materia.ini [Materia] DLSS=, g_dlss_cfg). The NVIDIA files row reads it beside Mods\NVIDIA: newest wins.
 static wstr mod_dir(int m) {
     wstr own = mods_dir() + MODS[m].id + L"\\";
     if (is_dir(own) && !list_dir(own, L"*", true).empty()) return own;
@@ -4569,12 +4591,12 @@ static bool copy_tree(const wstr& from, const wstr& to) {
     for (const wstr& r : all) if (!copy_file(with_slash(from) + r, with_slash(to) + r)) return false;
     return true;
 }
-// Sends a file or folder to the Recycle Bin. With a window, Windows asks first if it can only delete it for good.
-static bool recycle(HWND h, const wstr& path) {
+// Sends a file or folder to the Recycle Bin. With a window or 'warn', Windows asks first if it can only delete it for good.
+static bool recycle(HWND h, const wstr& path, bool warn = false) {
     wstr from = path; while (from.size() > 3 && from.back() == L'\\') from.pop_back();
     from.push_back(L'\0');
     SHFILEOPSTRUCTW op = {}; op.hwnd = h; op.wFunc = FO_DELETE; op.pFrom = from.c_str();
-    op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | (h ? FOF_WANTNUKEWARNING : 0);
+    op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | (h || warn ? FOF_WANTNUKEWARNING : 0);
     return SHFileOperationW(&op) == 0 && !op.fAnyOperationsAborted && !exists(path);
 }
 static const unsigned long long MAX_DOWNLOAD = 4ULL << 30;                 // NVIDIA's SDKs, the largest, are about 1 GB
@@ -5266,25 +5288,29 @@ static wstr pick_folder(HWND h, const wchar_t* title, const wstr& start) {
     }
     return picked;
 }
-// Moves everything in 'from' (empty mod folders too) into 'to'. Shell move: works across drives, shows progress.
-static bool move_contents(HWND h, const wstr& from, const wstr& to) {
-    if (list_dir(from, L"*", true).empty()) return true;
+// Moves 'names' (empty mod folders too) from 'from' into 'to'. Shell move: works across drives, shows progress.
+static bool move_items(HWND h, const wstr& from, const std::vector<wstr>& names, const wstr& to) {
+    if (names.empty()) return true;
     mkdirs(to);
-    wstr src = with_slash(from) + L"*"; src.push_back(L'\0');
+    wstr src;
+    for (const wstr& n : names) { src += with_slash(from) + n; src.push_back(L'\0'); }
     wstr dst = with_slash(to); dst.push_back(L'\0');
     SHFILEOPSTRUCTW op = {}; op.hwnd = h; op.wFunc = FO_MOVE; op.pFrom = src.c_str(); op.pTo = dst.c_str();
     op.fFlags = FOF_NOCONFIRMMKDIR | (h ? 0 : FOF_SILENT | FOF_NOCONFIRMATION | FOF_NOERRORUI);
     return SHFileOperationW(&op) == 0 && !op.fAnyOperationsAborted;
 }
 // Change Mods folder: when the current one holds downloads and the new one is empty, offers to move them there.
+// Out of a folder the user picked only the mods go: it can hold the user's own files too.
 static bool use_mods_folder(HWND h, const wstr& picked) {
     wstr to = with_slash(full_path(picked)), from = mods_dir();
     if (ieq(to, from)) return true;
-    if (!ieq(to.substr(0, from.size()), from) && !list_dir(from, L"*", true).empty() && list_dir(to, L"*", true).empty()) {
-        int a = h ? td_message_box(h, (L"Move your mods to the new folder?\n\n" + from + L"\n\u2192 " + to + L"\n\nNo: use the new folder, leave mods where they are.").c_str(),
+    std::vector<wstr> all = list_dir(from, L"*", true), mods = g_mods_cfg.empty() ? all : mod_folders(from, true);
+    if (!ieq(to.substr(0, from.size()), from) && !mods.empty() && list_dir(to, L"*", true).empty()) {
+        wstr rest = mods.size() < all.size() ? L"\n\nOther files in the old folder stay there." : L"";
+        int a = h ? td_message_box(h, (L"Move your mods to the new folder?\n\n" + from + L"\n\u2192 " + to + rest + L"\n\nNo: use the new folder, leave mods where they are.").c_str(),
                                 APP_TITLE, MB_YESNOCANCEL | MB_ICONQUESTION) : IDYES;
         if (a == IDCANCEL) return false;
-        if (a == IDYES && !move_contents(h, from, to)) { if (h) td_message_box(h, L"Not all files could be moved. Nothing was changed.", APP_TITLE, MB_ICONWARNING); return false; }
+        if (a == IDYES && !move_items(h, from, mods, to)) { if (h) td_message_box(h, L"Not all files could be moved. Nothing was changed.", APP_TITLE, MB_ICONWARNING); return false; }
     }
     set_mods_folder(to);
     return true;
@@ -5354,6 +5380,7 @@ static void toggle_dlss_indicator(HWND h) {
 }
 static void restart_self(HWND h);
 static void restore_settings(HWND h) {
+    if (cache_moving_note(h)) return;                                         // it restarts Materia
     wstr from = pick_folder(h, L"Pick a Materia backup or settings copy", known_folder(FOLDERID_Documents));
     if (from.empty()) return;
     from = with_slash(from);
@@ -5372,6 +5399,7 @@ static void restart_self(HWND h) {
     DestroyWindow(h);
 }
 static void restart_elevated() {
+    if (cache_moving_note(g_main)) return;
     wchar_t self[MAX_PATH]; GetModuleFileNameW(nullptr, self, MAX_PATH);
     wstr args = L"--dir \"" + g_game + L".\" --tab " + std::to_wstring(g_shown) + L" --after " + std::to_wstring(GetCurrentProcessId());
     if ((INT_PTR)ShellExecuteW(g_main, L"runas", self, args.c_str(), nullptr, SW_SHOWNORMAL) > 32) DestroyWindow(g_main);
@@ -5691,7 +5719,7 @@ static void refresh_copy_state() {
 static LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
     case WM_TIMER:
-        if (w == TIMER_HELD && !g_busy && !g_adding) {
+        if (w == TIMER_HELD && !g_busy && !g_adding && !g_cache_moving) {
             KillTimer(h, w);
             std::vector<UpdMsg*> held; held.swap(g_upd_held);
             for (UpdMsg* u : held) PostMessageW(h, WM_APP_UPDATE, 0, (LPARAM)u);
@@ -5702,12 +5730,12 @@ static LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         KillTimer(h, w); auto_check();
         return 0;
     case WM_APP_UPDATE:                       // while files are moving it waits: an update restarts Materia
-        if (g_busy || g_adding) { g_upd_held.push_back((UpdMsg*)l); SetTimer(h, TIMER_HELD, 250, nullptr); }
+        if (g_busy || g_adding || (g_cache_moving && ((UpdMsg*)l)->kind == 1)) { g_upd_held.push_back((UpdMsg*)l); SetTimer(h, TIMER_HELD, 250, nullptr); }
         else on_update_msg(h, (UpdMsg*)l);
         return 0;
     case WM_COPYDATA: {                       // paths sent by another program (the UI tests): Install…, as if dropped
         const COPYDATASTRUCT* cd = (const COPYDATASTRUCT*)l;
-        if (!cd || cd->dwData != COPY_ADD_DOWNLOADS || g_adding || g_busy) return FALSE;
+        if (test_env(L"MATERIA_TEST_ADD").empty() || !cd || cd->dwData != COPY_ADD_DOWNLOADS || g_adding || g_busy) return FALSE;
         std::vector<wstr>* paths = new std::vector<wstr>;
         const wchar_t* p = (const wchar_t*)cd->lpData; size_t left = cd->cbData / sizeof(wchar_t);
         while (left && *p) { size_t n = wcsnlen(p, left); paths->push_back(wstr(p, n)); p += n; left -= n; if (left) { ++p; --left; } }
@@ -5732,6 +5760,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
     case WM_APP_CACHE_MOVED: {
         wstr* msg = (wstr*)l;
+        g_cache_moving = false;
         EnableWindow(GetDlgItem(g_pages[P_TOOLS], ID_T_SCS_CACHE), TRUE);
         set_status(*msg);
         td_message_box(h, msg->c_str(), L"Shader cache", MB_OK | (w ? MB_ICONINFORMATION : MB_ICONWARNING));
@@ -5951,7 +5980,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         case ID_T_RESTORE: restore_settings(h); return 0;
         case ID_T_DLSSIND: toggle_dlss_indicator(h); return 0;
         case ID_T_UNINSTALL:
-            if (uninstall_ui(h)) { g_dirty = false; DestroyWindow(h); }
+            if (!cache_moving_note(h) && uninstall_ui(h)) { g_dirty = false; DestroyWindow(h); }
             return 0;
         }
         break;
@@ -6002,6 +6031,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             return 0;
         }
         if (g_adding || g_busy) return 0;                                 // moving files: close after it
+        if (g_cache_moving && !ask_task(h, L"Close Materia now?", L"The shader cache is still moving. Closing stops it halfway.", L"Close now", L"Keep waiting", false)) return 0;
         if (g_dirty) {
             int r = td_message_box(h, L"Save your changes before closing?", APP_TITLE, MB_YESNOCANCEL | MB_ICONQUESTION);
             if (r == IDCANCEL || (r == IDYES && !do_apply(false))) return 0;
@@ -6245,9 +6275,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     if (migrate_sh) migrate_shared(nullptr, false);
     else if (!g_cli && uninstall_mode == 0) migrate_shared(nullptr, true);
     load_mods_folder();
+    if (dlss_arg != L"?") set_dlss_folder(dlss_arg);                      // first: a DLSS folder inside the Mods folder stays put
     if (mods_arg != L"?") set_mods_folder(mods_arg);
     if (!move_to.empty()) { use_mods_folder(nullptr, move_to); status = true; }
-    if (dlss_arg != L"?") set_dlss_folder(dlss_arg);
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     if (!g_cli && uninstall_mode == 0 && !folder_writable(g_self_dir)) {
         td_message_box(nullptr, (L"Materia can't save its settings in its folder:\n\n" + g_self_dir +

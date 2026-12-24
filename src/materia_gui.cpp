@@ -247,10 +247,19 @@ struct Dx12 {
     DXGI_FORMAT format; UINT srv_step; bool srv_used[SRV_SLOTS];
 };
 static Dx12 g12;
+bool wait_fence(ID3D12Fence* fence, HANDLE event, UINT64 v, DWORD ms) {
+    if (!v || fence->GetCompletedValue() >= v) return true;
+    if (FAILED(fence->SetEventOnCompletion(v, event))) return false;
+    const ULONGLONG end = GetTickCount64() + ms;
+    for (;;) {                                                   // an earlier wait that ran out still signals the event later
+        ULONGLONG now = GetTickCount64();
+        bool signaled = WaitForSingleObject(event, now < end ? (DWORD)(end - now) : 0) == WAIT_OBJECT_0;
+        if (fence->GetCompletedValue() >= v) return true;
+        if (!signaled) return false;
+    }
+}
 static bool wait12(UINT64 v, DWORD ms) {                         // the menu's work up to v is done on the GPU
-    if (!v || g12.fence->GetCompletedValue() >= v) return true;
-    if (FAILED(g12.fence->SetEventOnCompletion(v, g12.event))) return false;
-    return WaitForSingleObject(g12.event, ms) == WAIT_OBJECT_0;
+    return wait_fence(g12.fence, g12.event, v, ms);
 }
 static void srv_alloc(ImGui_ImplDX12_InitInfo*, D3D12_CPU_DESCRIPTOR_HANDLE* cpu, D3D12_GPU_DESCRIPTOR_HANDLE* gpu) {
     int i = 0;
