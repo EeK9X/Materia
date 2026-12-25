@@ -2,7 +2,7 @@
 name = "materia-loader"
 version = "3.9.0"
 edition = "2024"
-rust-version = "1.101"
+rust-version = "1.100"
 publish = false
 description = "Materia's in-game loader for FINAL FANTASY VII REMAKE INTERGRADE (version.dll and xinput1_3.dll proxy)"
 
@@ -52,7 +52,6 @@ opt-level = 3
 lto = "fat"
 codegen-units = 1
 strip = "symbols"
-trim-paths = "all"
 
 # The build that ships: cargo build --profile ingame
 [profile.ingame]

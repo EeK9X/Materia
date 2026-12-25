@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::Duration;
+use windows::core::PCWSTR;
 
 // Virtual methods of the engine's console objects (UE4.18).
 const FIND: usize = 0x90; // IConsoleManager::FindConsoleVariable
@@ -32,9 +33,6 @@ pub struct Text(Vec<u16>);
 impl Text {
     pub fn new(text: &str) -> Self {
         Self(wide(text))
-    }
-    pub fn as_ptr(&self) -> *const u16 {
-        self.0.as_ptr()
     }
     fn same_name(&self, other: &Self) -> bool {
         let lower = |c: &u16| u8::try_from(*c).map_or(*c, |b| b.to_ascii_lowercase().into());
@@ -124,7 +122,7 @@ impl Payload {
 /// Text of a file in UTF-8 (with or without BOM) or UTF-16 (Notepad's "Unicode").
 fn decode(bytes: &[u8]) -> String {
     let utf16 = |from: fn([u8; 2]) -> u16, rest: &[u8]| {
-        String::from_utf16_lossy(&rest.chunks_exact(2).map(|b| from([b[0], b[1]])).collect::<Vec<_>>())
+        String::from_utf16_lossy(&rest.as_chunks().0.iter().copied().map(from).collect::<Vec<_>>())
     };
     match bytes {
         [0xFF, 0xFE, rest @ ..] => utf16(u16::from_le_bytes, rest),
@@ -235,10 +233,17 @@ impl Manager {
 
     /// The CVar with this name; `None` when this build doesn't have it.
     pub fn find(self, name: &Text) -> Option<CVar> {
-        type Find = unsafe extern "C-unwind" fn(Ptr, *const u16, u8) -> Ptr;
+        // SAFETY: the text ends with a NUL.
+        unsafe { self.find_at(PCWSTR(name.0.as_ptr())) }
+    }
+
+    /// # Safety
+    /// The name must end with a NUL.
+    pub unsafe fn find_at(self, name: PCWSTR) -> Option<CVar> {
+        type Find = unsafe extern "C-unwind" fn(Ptr, PCWSTR, u8) -> Ptr;
         let find = image().method(self.0, FIND)?;
         // SAFETY: a live console manager (its vtable and this method were just checked) and a NUL-terminated name.
-        let cvar = unsafe { std::mem::transmute::<usize, Find>(find)(self.0, name.as_ptr(), 0) };
+        let cvar = unsafe { std::mem::transmute::<usize, Find>(find)(self.0, name, 0) };
         (!cvar.is_null()).then_some(CVar(cvar))
     }
 
@@ -257,10 +262,10 @@ impl CVar {
 
     /// Sets the value as if typed into the console; false when this isn't a CVar.
     pub fn set(self, value: &Text) -> bool {
-        type Set = unsafe extern "C-unwind" fn(Ptr, *const u16, u32);
+        type Set = unsafe extern "C-unwind" fn(Ptr, PCWSTR, u32);
         let Some(set) = image().method(self.0, SET) else { return false };
         // SAFETY: a live CVar (checked) and a NUL-terminated value, which the engine copies.
-        unsafe { std::mem::transmute::<usize, Set>(set)(self.0, value.as_ptr(), SET_BY_CONSOLE) };
+        unsafe { std::mem::transmute::<usize, Set>(set)(self.0, PCWSTR(value.0.as_ptr()), SET_BY_CONSOLE) };
         true
     }
 

@@ -28,7 +28,6 @@ pub const GAME_FOV: f32 = 55.0;
 pub const PROBE_CVARS: [&str; 2] = ["t.MaxFPS", "r.VSync"];
 /// CVars that must exist before the payload is applied.
 pub const REGISTRY_GATE: [&str; 3] = ["r.VSync", "r.TemporalAASamples", "r.MotionBlur.Max"];
-pub const SETRES: &str = "r.SetRes";
 /// The engine's own r.SetRes values (KeepIniResolution's fallback rule).
 pub const SETRES_DEFAULTS: [&str; 2] = ["1920x1080wf", "1280x720w"];
 

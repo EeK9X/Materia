@@ -30,7 +30,6 @@ impl Original {
     pub fn get(&self) -> Ptr {
         self.0.load(Ordering::Acquire)
     }
-    #[cfg(test)]
     pub fn set(&self, to: Ptr) {
         self.0.store(to, Ordering::Release);
     }

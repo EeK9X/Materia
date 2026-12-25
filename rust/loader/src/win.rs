@@ -1,17 +1,19 @@
 //! Small helpers: wide strings, shared values that are read without a lock, files.
 
-use std::ffi::c_void;
+use std::ffi::{OsString, c_void};
 use std::fmt;
-use std::os::windows::ffi::OsStrExt;
-use std::path::Path;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::path::{Path, PathBuf};
 use std::ptr;
 use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::{Mutex, MutexGuard};
-use windows::Win32::Foundation::{CloseHandle, GENERIC_WRITE, HANDLE};
+use windows::Win32::Foundation::{CloseHandle, GENERIC_WRITE, HANDLE, HMODULE};
 use windows::Win32::Storage::FileSystem::{
-    CREATE_ALWAYS, CreateFileW, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL, FILE_CREATION_DISPOSITION,
-    FILE_SHARE_MODE, GetFileAttributesW, INVALID_FILE_ATTRIBUTES, WriteFile,
+    CREATE_ALWAYS, CreateFileW, DeleteFileW, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL,
+    FILE_CREATION_DISPOSITION, FILE_SHARE_MODE, GetFileAttributesW, INVALID_FILE_ATTRIBUTES, WriteFile,
 };
+use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
+use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows::core::PCWSTR;
 
 /// A text as NUL-terminated UTF-16, ready for Windows and the engine.
@@ -138,6 +140,59 @@ pub fn close(handle: HANDLE) {
 }
 
 pub type Ptr = *mut c_void;
+
+/// Text in a buffer on the stack, cut at a character boundary when it gets too long.
+pub struct LineBuffer<const N: usize> {
+    text: [u8; N],
+    len: usize,
+}
+
+impl<const N: usize> LineBuffer<N> {
+    pub fn new() -> Self {
+        Self { text: [0; N], len: 0 }
+    }
+    pub fn bytes(&self) -> &[u8] {
+        &self.text[..self.len]
+    }
+    /// Ends the line; there is always room for that.
+    pub fn end(&mut self) {
+        self.text[self.len..self.len + 2].copy_from_slice(b"\r\n");
+        self.len += 2;
+    }
+}
+
+impl<const N: usize> fmt::Write for LineBuffer<N> {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        let room = (N - 2).saturating_sub(self.len);
+        let cut = &s[..s.floor_char_boundary(room)];
+        self.text[self.len..self.len + cut.len()].copy_from_slice(cut.as_bytes());
+        self.len += cut.len();
+        if cut.len() < s.len() { Err(fmt::Error) } else { Ok(()) }
+    }
+}
+
+/// Deletes the file at a NUL-terminated path; a missing one is fine.
+pub fn delete_file(path: &[u16]) {
+    if path.len() > 1 && path.last() == Some(&0) {
+        // SAFETY: the path ends with a NUL.
+        let _ = unsafe { DeleteFileW(PCWSTR(path.as_ptr())) };
+    }
+}
+
+/// The full path of a loaded DLL or, for a null handle, of the program.
+pub fn module_path(module: HMODULE) -> Option<PathBuf> {
+    let mut buffer = vec![0; 1 << 15];
+    // SAFETY: the buffer's size goes along with it.
+    let length = unsafe { GetModuleFileNameW(Some(module), &mut buffer) } as usize;
+    (length > 0 && length < buffer.len()).then(|| OsString::from_wide(&buffer[..length]).into())
+}
+
+pub fn system_folder() -> Option<PathBuf> {
+    let mut buffer = [0; 1024];
+    // SAFETY: the buffer's size goes along with it.
+    let length = unsafe { GetSystemDirectoryW(Some(&mut buffer)) } as usize;
+    (length > 0 && length < buffer.len()).then(|| OsString::from_wide(&buffer[..length]).into())
+}
 
 /// Shows a number like C's %g: 6 significant digits, no trailing zeros.
 pub struct G(pub f64);
