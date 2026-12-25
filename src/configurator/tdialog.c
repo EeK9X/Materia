@@ -499,6 +499,7 @@ static void copy_text(TdDlg *d)
         wcscat(buf, L"[");
         wcscat(buf, d->it[i].label);
         wcscat(buf, L"] ");
+        if (d->it[i].detail && *d->it[i].detail) { wcscat(buf, d->it[i].detail); wcscat(buf, L"\r\n"); }     /* a row's second line */
     }
     len = wcslen(buf);
     while (len && buf[len - 1] == L' ') buf[--len] = 0;
