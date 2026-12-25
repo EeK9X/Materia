@@ -1,0 +1,28 @@
+[package]
+name = "materia"
+version = "4.17.0-rust.1"
+edition = "2024"
+publish = false
+build = "build.rs"
+license = "GPL-3.0-only"
+
+[[bin]]
+name = "Materia-Rust"
+path = "src/main.rs"
+test = true
+
+[dependencies]
+appkit = { path = "../appkit" }
+windows = { version = "=0.101.0", default-features = false, features = [
+    "std",
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_SystemInformation",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+too_many_arguments = "allow"
