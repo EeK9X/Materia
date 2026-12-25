@@ -590,10 +590,18 @@ check "T23 DLSS folder cleared" '! grep -q "^DLSS folder:" $T/cli.log'
 runw "$G2W" --apply --stack DX11 --set UploadPacing=2
 check "T23 upload pacing Strong" 'grep -q "r.Streaming.AmortizeCPUToGPUCopy 1" $G2/ff7_cvars_dx11.txt && grep -q "r.Streaming.NumStaticComponentsProcessedPerFrame 3" $G2/ff7_cvars_dx11.txt'
 "$WINE" reg add 'HKLM\SOFTWARE\NVIDIA Corporation\Global\NGXCore' /f >/dev/null 2>&1
+sed -i 's/^\[Features\]\r$/[Features]\r\nDLSSIndicator=1\r/' $G2/ff7r_loader.ini
+runw "$G2W" --apply --stack DX11
+check "T23 DLSS indicator only in this game: Apply keeps it" '[ $RC -eq 0 ] && [ "$(tr -d "\r" < $G2/ff7r_loader.ini | grep -c "^DLSSIndicator=1$")" = 1 ]'
+sed -i '/^DLSSIndicator=/d' $G2/ff7r_loader.ini
 ( cd $M && timeout 60 "$WINE" "$M/Materia.exe" --dlss-indicator on ); IR=$?
 check "T23 DLSS indicator on" '[ $IR -eq 0 ] && "$WINE" reg query "HKLM\SOFTWARE\NVIDIA Corporation\Global\NGXCore" /v ShowDlssIndicator 2>/dev/null | tr -d "\r" | grep -qi "0x400"'
 ( cd $M && timeout 60 "$WINE" "$M/Materia.exe" --dlss-indicator off )
 check "T23 DLSS indicator off" '"$WINE" reg query "HKLM\SOFTWARE\NVIDIA Corporation\Global\NGXCore" /v ShowDlssIndicator 2>/dev/null | tr -d "\r" | grep -qi "0x0"'
+( cd $M && timeout 60 "$WINE" "$M/Materia.exe" --dlss-indicator 1 )
+check "T23 DLSS indicator: an earlier value goes back" '"$WINE" reg query "HKLM\SOFTWARE\NVIDIA Corporation\Global\NGXCore" /v ShowDlssIndicator 2>/dev/null | tr -d "\r" | grep -qi "0x1$"'
+( cd $M && timeout 60 "$WINE" "$M/Materia.exe" --dlss-indicator none )
+check "T23 DLSS indicator: one that wasn't set is removed" '! "$WINE" reg query "HKLM\SOFTWARE\NVIDIA Corporation\Global\NGXCore" /v ShowDlssIndicator >/dev/null 2>&1'
 "$WINE" reg delete 'HKLM\SOFTWARE\NVIDIA Corporation' /f >/dev/null 2>&1
 
 echo "== T24 SCSKiller 1.4.7: scskiller.cfg, preloader and extra files left alone"

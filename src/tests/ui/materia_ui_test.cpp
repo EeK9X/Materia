@@ -633,6 +633,40 @@ int wmain(int argc, wchar_t** argv) {
         check(autoseg && get_text(autoseg) == L"On", "Check at startup is on by default", autoseg ? get_text(autoseg) : wstr(L"no switch"));
         shot("about");
     }
+    // ---- Tools: DLSS indicator, in this game only (nothing in Windows changes) or in every game, and back to the earlier value
+    {
+        const wchar_t* const NGX = L"SOFTWARE\\NVIDIA Corporation\\Global\\NGXCore"; HKEY k = nullptr;
+        RegCreateKeyExW(HKEY_LOCAL_MACHINE, NGX, 0, nullptr, 0, KEY_ALL_ACCESS | KEY_WOW64_64KEY, nullptr, &k, nullptr);
+        auto global = [&] { DWORD v = 0, n = sizeof(v); return RegQueryValueExW(k, L"ShowDlssIndicator", nullptr, nullptr, (BYTE*)&v, &n) == ERROR_SUCCESS ? (int)v : -1; };
+        auto here = [&] { return read_file(g_game + L"ff7r_loader.ini").find(L"DLSSIndicator=1") != wstr::npos; };
+        RegDeleteValueW(k, L"ShowDlssIndicator");
+        select_tab(main, TAB_TOOLS); pg = shown_page(main);
+        HWND ind = nullptr; for (HWND c : children(pg, false)) if (get_text(c).find(L"DLSS indicator: ") == 0) ind = c;
+        auto pick = [&](int id, wstr* text = nullptr) {
+            if (ind) PostMessageW(pg, WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(ind), BN_CLICKED), (LPARAM)ind);
+            HWND d = wait_dialog(L"Where should the DLSS indicator show?", 10000, text);
+            if (d && text) shot("indicator");
+            if (d) PostMessageW(d, WM_COMMAND, id, 0);
+            pump(700);
+            return ind ? get_text(ind) : wstr(L"no button");
+        };
+        wstr ask, l = pick(IDCANCEL, &ask);
+        check(l == L"DLSS indicator: Off\x2026" && global() == -1 && !here(), "DLSS indicator: off at first, Cancel changes nothing", l);
+        check(ask.find(L"all games") != wstr::npos && ask.find(L"admin rights") != wstr::npos && ask.find(L"Stays on after the game and Materia close") != wstr::npos,
+              "DLSS indicator: 'In every game' says what it changes and that it stays on", ask);
+        l = pick(100);
+        check(l == L"DLSS indicator: This game\x2026" && here() && global() == -1, "DLSS indicator only in this game: nothing in Windows changes", l);
+        l = pick(101);
+        check(l == L"DLSS indicator: Every game\x2026" && global() == 0x400, "DLSS indicator in every game", l + fmt(L" %d", global()));
+        l = pick(102);
+        check(l == L"DLSS indicator: Off\x2026" && global() == -1 && !here(), "DLSS indicator off: the Windows setting is gone again, as before", l + fmt(L" %d", global()));
+        DWORD one = 1; RegSetValueExW(k, L"ShowDlssIndicator", 0, REG_DWORD, (BYTE*)&one, sizeof(one));
+        pick(101); l = pick(100);
+        check(global() == 1 && here(), "DLSS indicator from every game to this game: the earlier Windows value is back", l + fmt(L" %d", global()));
+        pick(102);
+        RegDeleteValueW(k, L"ShowDlssIndicator"); RegCloseKey(k);
+        for (const wchar_t* p : { L"SOFTWARE\\NVIDIA Corporation\\Global\\NGXCore", L"SOFTWARE\\NVIDIA Corporation\\Global", L"SOFTWARE\\NVIDIA Corporation" }) RegDeleteKeyExW(HKEY_LOCAL_MACHINE, p, KEY_WOW64_64KEY, 0);
+    }
     // ---- Uninstall, Cancel: nothing changes
     select_tab(main, TAB_OPTIONS); pg = shown_page(main);
     HWND un = child_by_text(pg, L"Uninstall\x2026");

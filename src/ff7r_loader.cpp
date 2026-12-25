@@ -791,8 +791,9 @@ struct Config {
     int SafeMode;                 // unlisted game build: no game features at the start after a failed start
     int OwnMenu;                  // Materia's own in-game menu (experimental, DX11 and DX12)
     int OwnMenuKey;               // its key (virtual-key code)
+    int DLSSIndicator;            // NVIDIA's on-screen DLSS label in this game only
 };
-static Config g_cfg = { 1, 1, 1, 1, 1, 0, 1, 1,  3, 20,  0, 1,  1, 1,  0, VK_END };
+static Config g_cfg = { 1, 1, 1, 1, 1, 0, 1, 1,  3, 20,  0, 1,  1, 1,  0, VK_END, 0 };
 // [FOV]: gameplay field of view (cutscene cameras keep theirs), adjustable in game
 struct FovConfig {
     int   Enabled, Hotkeys;
@@ -923,6 +924,7 @@ static void load_config() {
     g_cfg.ExitGuard           = ini_int(F, L"ExitGuard",           g_cfg.ExitGuard);
     g_cfg.InGameWindow        = ini_int(F, L"InGameWindow",        g_cfg.InGameWindow);
     g_cfg.OwnMenu             = ini_int(F, L"OwnMenu",             g_cfg.OwnMenu) != 0;
+    g_cfg.DLSSIndicator       = ini_int(F, L"DLSSIndicator",       0) != 0;
     g_cfg.ExitGuardSeconds    = ini_int(L"Advanced", L"ExitGuardSeconds", g_cfg.ExitGuardSeconds);
     g_cfg.ReassertSeconds     = ini_int(L"Advanced", L"ReassertSeconds",  g_cfg.ReassertSeconds);
     g_cfg.SafeMode            = ini_int(L"Advanced", L"SafeMode",  g_cfg.SafeMode) != 0;
@@ -2087,6 +2089,10 @@ static void log_system() {
     logln("system: Windows %lu.%lu build %lu, %lu logical processors", vi.dwMajorVersion, vi.dwMinorVersion, vi.dwBuildNumber, si.dwNumberOfProcessors);
 }
 
+// NVIDIA's DLSS DLLs show their label when this variable is 1024, whatever the Windows-wide registry value says. Their C
+// runtime copies the environment when they load, long after this. Only this process sees it, so nothing stays behind.
+static void show_dlss_indicator() { if (g_cfg.DLSSIndicator) SetEnvironmentVariableW(L"__NGX_SHOW_INDICATOR", L"1024"); }
+
 BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved) {
     if (reason == DLL_PROCESS_DETACH && reserved) guard_clean_exit();      // the process is exiting by itself
     if (reason != DLL_PROCESS_ATTACH) return TRUE;
@@ -2144,6 +2150,7 @@ BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved) {
     if (!parse_module(g_base)) { logln("FATAL: could not parse game headers"); return TRUE; }
     scan_mods();
     load_config();
+    show_dlss_indicator();
     g_listed = build_listed();
     set_state_path();
     GuardState prev;
@@ -2608,6 +2615,14 @@ static void ovl_logic_tests() {
     CHECK(g_cfg.OwnMenuKey == VK_END, "menu: an unknown key name falls back to End");
     del_file(L"ff7r_loader.ini");
     load_config();
+    {   // DLSS indicator: only in this process, and only when asked for
+        const wchar_t* const V = L"__NGX_SHOW_INDICATOR"; wchar_t e[16] = L"";
+        SetEnvironmentVariableW(V, nullptr); show_dlss_indicator();
+        CHECK(!GetEnvironmentVariableW(V, e, 16), "DLSS indicator: off by default, the game's environment is left alone");
+        write_str(L"ff7r_loader.ini", "[Features]\r\nDLSSIndicator=1\r\n"); load_config(); show_dlss_indicator();
+        CHECK(GetEnvironmentVariableW(V, e, 16) && !wcscmp(e, L"1024"), "DLSS indicator: DLSSIndicator=1 tells NVIDIA's DLLs in this process");
+        SetEnvironmentVariableW(V, nullptr); del_file(L"ff7r_loader.ini"); load_config();
+    }
 }
 // Dear ImGui without a renderer: every page draws through the function table, and the table has every function the draw code calls.
 static void ovl_imgui_tests() {

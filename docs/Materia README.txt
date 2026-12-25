@@ -81,7 +81,9 @@ DLSS render scale (Display): DLAA 100, Quality 67, Balanced 58, Performance 50, 
   The Materia tab in game shows the scale actually used ("Rendering: 67%"). A change there applies within a second.
 DLSS model (Display): Auto (K; M at Performance; L at Ultra Performance), or a letter. L and M need DLSS 310.5+.
   Materia sets it in Luma (Luma\Luma.toml). Letters newer DLLs add (N, O) are listed already.
-DLSS indicator (Tools): NVIDIA's on-screen label with the DLSS version, preset and real render size. Asks for admin.
+DLSS indicator (Tools): NVIDIA's on-screen label with the DLSS version, preset and real render size.
+  Only in this game: no admin rights, and nothing in Windows changes. In every game: an NVIDIA setting for the whole PC
+  that stays on until you turn it off there. Asks for admin rights.
 SCSKiller: precompiles shaders, DX11 and DX12. Tools, Shaders: Compile shaders, Shader cache, Frame times.
   Portable SCSKiller works too: pick its SCSKiller.exe once. Materia never touches its recorder files.
   While its recorder is on it uses d3d12.dll, so Async Shader Compile waits.
@@ -152,7 +154,7 @@ Uninstall            Options, Uninstall (or Materia.exe --uninstall). Undoes eve
                      Materia's own files. Choose: keep my settings (copied to the settings copy folder or one you
                      pick), or delete everything (also the settings copy). Your mod downloads stay unless you
                      choose to delete them; from a Mods folder you picked, only the mods' own folders go, to the
-                     Recycle Bin. It offers to turn the DLSS indicator off and move a moved shader cache back.
+                     Recycle Bin. It offers to turn a DLSS indicator that is on in every game off and move a moved shader cache back.
                      Close the game first.
 Back up settings     Options, Back up settings: copies Materia.ini, ff7r_loader.ini and ff7_cvars_user.txt to a folder. Restore
                      puts them back (a settings copy works too).

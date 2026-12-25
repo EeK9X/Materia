@@ -51,7 +51,7 @@ press Check for updates and then Install update; that comes from this repo's `bu
 your settings stay.
 **Uninstall:** Options, Uninstall. It undoes every change and you choose whether to keep your settings.
 **Admin rights:** Materia runs without them. Windows asks when the game is in a protected folder such as Program Files,
-because Materia has to write there, and when you switch NVIDIA's DLSS indicator or raise SCSKiller's cache limit.
+because Materia has to write there, and when you turn on NVIDIA's DLSS indicator for every game or raise SCSKiller's cache limit.
 **Feedback:** About, Send feedback opens a new GitHub issue with your Materia and Windows versions filled in. You can edit it
 first, and nothing is sent until you submit it.
 

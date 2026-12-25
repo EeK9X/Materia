@@ -184,8 +184,8 @@ static void first_run() {
 }
 
 // ---------------------------------------------------------------- full uninstall
-static int dlss_indicator();
-static bool set_dlss_indicator(bool on);
+static bool dlss_indicator_global();
+static bool switch_dlss_indicator(HWND h, bool on);
 struct UninstallPlan { bool keep = true; wstr keep_to; bool delete_mods = false, dlss_off = false, cache_back = false; };
 static bool mods_has_files(const wstr& dir) {
     for (const wstr& n : list_dir(dir, L"*", true)) { wstr p = with_slash(dir) + n; if (is_file(p) || (is_dir(p) && mods_has_files(p))) return true; }
@@ -221,13 +221,6 @@ static void delete_self_later() {
     if (CreateProcessW(nullptr, &cmd[0], nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, sys, &si, &pi)) {
         CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
     }
-}
-static void dlss_indicator_off() {
-    if (dlss_indicator() != 1 || set_dlss_indicator(false)) return;
-    wchar_t self[MAX_PATH]; GetModuleFileNameW(nullptr, self, MAX_PATH);       // not admin: one elevated run
-    SHELLEXECUTEINFOW ei = { sizeof(ei) }; ei.fMask = SEE_MASK_NOCLOSEPROCESS; ei.lpVerb = L"runas";
-    ei.lpFile = self; ei.lpParameters = L"--dlss-indicator off"; ei.nShow = SW_HIDE;
-    if (ShellExecuteExW(&ei) && ei.hProcess) { WaitForSingleObject(ei.hProcess, 15000); CloseHandle(ei.hProcess); }
 }
 // Everything Materia did, in the game and outside it, then its own files. The exe goes after Materia exits.
 // Main windows of other running copies of this same Materia.exe (same path).
@@ -268,7 +261,7 @@ static bool full_uninstall(const UninstallPlan& p, wstr& summary) {
     wstr old = shared_ini_path();
     if (is_file(old)) { DeleteFileW(old.c_str()); RemoveDirectoryW(old.substr(0, old.find_last_of(L'\\')).c_str()); removed += L"\n" + old; }
     if (!p.keep) { wstr c = copy_dir(); remove_settings_copy(c, removed); if (!ieq(c, default_copy_dir())) remove_settings_copy(default_copy_dir(), removed); }
-    if (p.dlss_off) dlss_indicator_off();
+    if (p.dlss_off) switch_dlss_indicator(nullptr, false);
     wstr mods = mods_dir();
     bool mods_inside = under_dir(mods, g_self_dir);
     if (!g_mods_cfg.empty()) clean_picked_mods(mods, p.delete_mods);
@@ -282,7 +275,7 @@ static bool full_uninstall(const UninstallPlan& p, wstr& summary) {
     }
     summary = L"Materia is uninstalled: its game changes, files and settings are removed.";
     if (!removed.empty()) summary += L"\nAlso removed:" + removed;
-    if (p.dlss_off) summary += L"\nDLSS indicator: " + wstr(dlss_indicator() == 1 ? L"still on." : L"off.");
+    if (p.dlss_off) summary += L"\nDLSS indicator: " + wstr(dlss_indicator_global() ? L"still on." : L"off.");
     if (p.keep) summary += L"\n\nYour settings are kept in " + kept.substr(0, kept.size() - 1) + L". A new Materia offers to restore them.";
     if (is_dir(mods) && mods_has_files(mods)) summary += L"\n\nYour Mods folder stays: " + mods.substr(0, mods.size() - 1) + (mods_inside ? L" (so Materia's folder stays too)." : L".");
     if (is_dir(state_dir())) summary += L"\nFiles you set aside are still in " + state_dir();
@@ -316,8 +309,8 @@ static bool uninstall_ui(HWND h) {
     else if (!p.keep)
         p.delete_mods = td_message_box(h, (L"Also delete your Mods folder?\n\n" + mods.substr(0, mods.size() - 1) + L"\n\nYour mod downloads are in it.").c_str(),
                                     APP_TITLE, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES;
-    if (dlss_indicator() == 1)
-        p.dlss_off = td_message_box(h, L"Turn NVIDIA's DLSS indicator back off? Windows asks for admin rights.", APP_TITLE, MB_YESNO | MB_ICONQUESTION) == IDYES;
+    if (dlss_indicator_global())
+        p.dlss_off = td_message_box(h, L"Turn NVIDIA's DLSS indicator back off? It now shows in every game. Windows asks for admin rights.", APP_TITLE, MB_YESNO | MB_ICONQUESTION) == IDYES;
     for (const ShaderCache& c : shader_caches()) if (c.moved) p.cache_back = true;
     if (p.cache_back)
         p.cache_back = td_message_box(h, L"Move the GPU shader cache back to its default place? This can take a few minutes.", APP_TITLE, MB_YESNO | MB_ICONQUESTION) == IDYES;

@@ -70,4 +70,6 @@ What "works" means for Materia, one test per line. Started with 4.17.0; older be
 - A DLSS folder inside a newly picked Mods folder stays where it is (T23)
 - Materia's menu key can't also be an FOV key: Apply says so (T44)
 - A mouse button held while Materia's menu opens is released for the game (loader "released for the game too")
+- DLSS indicator only in this game: the loader tells NVIDIA's DLLs in the game's own process, nothing in Windows changes (loader "DLSS indicator", UI "nothing in Windows changes")
+- DLSS indicator in every game: says that it changes Windows and stays on; Off puts the earlier value back (T23, UI "as before", "the earlier Windows value is back")
 - After a GPU stall the DX12 menu waits for its own work before using it again (menu tests "a late signal of an earlier wait")

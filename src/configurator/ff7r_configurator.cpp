@@ -5148,7 +5148,7 @@ static void build_tools_page() {
         { L"Copy report", ID_T_COPY, L"PC details, mods and the loader report, ready to paste." },
         { L"In-game settings", ID_T_INGAME, L"What to set once in the game's own menu." },
         { L"Start anti-placebo test", ID_T_TEST, L"Next start: 30 fps and a blurry image, to prove settings reach the game." },
-        { L"DLSS indicator", ID_T_DLSSIND, L"NVIDIA's on-screen DLSS label: version, preset and real render size. Asks for admin." } };
+        { L"DLSS indicator", ID_T_DLSSIND, L"NVIDIA's on-screen DLSS label: version, preset and real render size." } };
     static const B files[] = {
         { L"Game folder", ID_T_GAME, nullptr },
         { L"Engine.ini folder", ID_T_ENGINEINI, L"Documents\\My Games\\FINAL FANTASY VII REMAKE\\Saved\\Config\\WindowsNoEditor" },
@@ -5171,6 +5171,7 @@ static void build_tools_page() {
     g_report_edit = mk(pg, L"EDIT", L"", ES_MULTILINE | ES_READONLY | WS_VSCROLL, 48, 334, 868, 146, 0, g_font);
     g_ah = H_FIX; g_av = V_FIX;
     refresh_test_button();
+    SetWindowTextW(GetDlgItem(g_pages[P_TOOLS], ID_T_DLSSIND), dlss_indicator_label().c_str());
 }
 // Options: appearance, Materia's settings, and the two ways to undo everything.
 static const wchar_t* const THEME_SEG[3] = { L"Dark", L"Light", L"Match Windows" };
@@ -5270,6 +5271,7 @@ static void refresh_info() {
     if (g_sys_text) SetWindowTextW(g_sys_text, sys_text().c_str());
     if (g_fix_btn) EnableWindow(g_fix_btn, !fix_ini().empty());
     refresh_test_button();
+    SetWindowTextW(GetDlgItem(g_pages[P_TOOLS], ID_T_DLSSIND), dlss_indicator_label().c_str());
 }
 static void set_status(const wstr& t);
 static wstr pick_folder(HWND h, const wchar_t* title, const wstr& start) {
@@ -5346,37 +5348,69 @@ static void backup_settings(HWND h) {
     for (const wchar_t* f : BACKUP_GAME_FILES) if (is_file(g_game + f)) ok = CopyFileW((g_game + f).c_str(), (dir + f).c_str(), FALSE) && ok;
     td_message_box(h, ok ? (L"Settings saved to:\n" + dir).c_str() : L"Some files could not be copied.", APP_TITLE, ok ? MB_ICONINFORMATION : MB_ICONWARNING);
 }
-// NVIDIA's DLSS on-screen indicator (shows the DLSS version, preset and render resolution in a corner).
-// HKLM\SOFTWARE\NVIDIA Corporation\Global\NGXCore ShowDlssIndicator: 0x400 on (all DLLs), 1 debug DLLs only, 0 off. Writing needs admin.
+// NVIDIA's DLSS on-screen indicator (the DLSS version, preset and render resolution in a corner). Two ways to show it:
+// - this game only: ff7r_loader.ini [Features] DLSSIndicator=1. The loader sets __NGX_SHOW_INDICATOR=1024 in the game's own
+//   process, which NVIDIA's DLSS DLLs read over the registry. It ends with the process, also after a crash; no admin.
+// - every game: HKLM\SOFTWARE\NVIDIA Corporation\Global\NGXCore ShowDlssIndicator: 0x400 on, 1 debug DLLs only, 0 off. Writing
+//   needs admin. Materia.ini [Materia] DlssIndicatorWas keeps the value from before Materia turned it on, or "none".
 static const wchar_t* const NGX_KEY = L"SOFTWARE\\NVIDIA Corporation\\Global\\NGXCore";
-static int dlss_indicator() {                                    // -1 no NVIDIA driver key, 0 off, 1 on
-    HKEY k; if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, NGX_KEY, 0, KEY_READ | KEY_WOW64_64KEY, &k) != ERROR_SUCCESS) return -1;
+static wstr dlss_indicator_value() {                             // "" no NVIDIA driver key, "none" not set, else the number
+    HKEY k; if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, NGX_KEY, 0, KEY_READ | KEY_WOW64_64KEY, &k) != ERROR_SUCCESS) return L"";
     DWORD v = 0, n = sizeof(v), t = 0;
     LONG r = RegQueryValueExW(k, L"ShowDlssIndicator", nullptr, &t, (BYTE*)&v, &n);
     RegCloseKey(k);
-    return r == ERROR_SUCCESS && t == REG_DWORD && (v & 0x400) ? 1 : 0;   // 1 = debug DLLs only: off for retail DLSS
+    return r == ERROR_SUCCESS && t == REG_DWORD ? std::to_wstring(v) : L"none";
 }
-static bool set_dlss_indicator(bool on) {
+static bool dlss_indicator_global() { return _wtoi(dlss_indicator_value().c_str()) & 0x400; }
+static bool set_dlss_indicator(const wstr& v) {                  // Materia.exe --dlss-indicator on|off|none|<number>
     HKEY k; if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, NGX_KEY, 0, KEY_SET_VALUE | KEY_WOW64_64KEY, &k) != ERROR_SUCCESS) return false;
-    DWORD v = on ? 0x400 : 0;
-    bool ok = RegSetValueExW(k, L"ShowDlssIndicator", 0, REG_DWORD, (const BYTE*)&v, sizeof(v)) == ERROR_SUCCESS;
+    DWORD n = v == L"on" ? 0x400 : (DWORD)_wtoi(v.c_str());      // "off" is 0
+    LONG r = v == L"none" ? RegDeleteValueW(k, L"ShowDlssIndicator") : RegSetValueExW(k, L"ShowDlssIndicator", 0, REG_DWORD, (const BYTE*)&n, sizeof(n));
     RegCloseKey(k);
-    return ok;
+    return r == ERROR_SUCCESS || r == ERROR_FILE_NOT_FOUND;
 }
-static wstr dlss_indicator_label() { int s = dlss_indicator(); return s < 0 ? L"DLSS indicator: n/a" : s ? L"DLSS indicator: On" : L"DLSS indicator: Off"; }
-static void toggle_dlss_indicator(HWND h) {
-    int s = dlss_indicator();
-    if (s < 0) { td_message_box(h, L"NVIDIA driver not found.", APP_TITLE, MB_ICONWARNING); return; }
-    bool want = s == 0;
-    if (!set_dlss_indicator(want)) {                             // not admin: one elevated run that only writes the value
+// The Windows-wide switch: on, or back to what it was before Materia. Not admin: one elevated run that only writes the value.
+static bool switch_dlss_indicator(HWND h, bool on) {
+    if (dlss_indicator_global() == on) return true;
+    wstr v = on ? wstr(L"on") : ini_read(app_ini(), L"Materia", L"DlssIndicatorWas");
+    if (v.empty()) v = L"off";
+    if (on) ini_write(app_ini(), L"Materia", L"DlssIndicatorWas", dlss_indicator_value().c_str());
+    if (!set_dlss_indicator(v)) {
         wchar_t self[MAX_PATH]; GetModuleFileNameW(nullptr, self, MAX_PATH);
+        wstr args = L"--dlss-indicator " + v;
         SHELLEXECUTEINFOW ei = { sizeof(ei) }; ei.fMask = SEE_MASK_NOCLOSEPROCESS; ei.hwnd = h; ei.lpVerb = L"runas";
-        ei.lpFile = self; ei.lpParameters = want ? L"--dlss-indicator on" : L"--dlss-indicator off"; ei.nShow = SW_HIDE;
-        if (!ShellExecuteExW(&ei)) return;                       // the user said no
-        if (ei.hProcess) { WaitForSingleObject(ei.hProcess, 15000); CloseHandle(ei.hProcess); }
+        ei.lpFile = self; ei.lpParameters = args.c_str(); ei.nShow = SW_HIDE;
+        if (ShellExecuteExW(&ei) && ei.hProcess) { WaitForSingleObject(ei.hProcess, 15000); CloseHandle(ei.hProcess); }
+    }
+    bool done = dlss_indicator_global() == on;
+    if (done != on) ini_write(app_ini(), L"Materia", L"DlssIndicatorWas", nullptr);     // off again, or never turned on
+    return done;
+}
+static bool dlss_indicator_here() { return ini_get(L"Features", L"DLSSIndicator", L"0") == L"1"; }
+static wstr dlss_indicator_label() {
+    return wstr(L"DLSS indicator: ") + (dlss_indicator_global() ? L"Every game\x2026" : dlss_indicator_here() ? L"This game\x2026" : L"Off\x2026");
+}
+static void dlss_indicator_dialog(HWND h) {
+    enum { B_HERE = 100, B_ALL, B_OFF };
+    if (dlss_indicator_value().empty()) { td_message_box(h, L"NVIDIA driver not found.", APP_TITLE, MB_ICONWARNING); return; }
+    const bool all = dlss_indicator_global();
+    TdButton b[] = { { B_HERE, L"Only in this game", L"No admin rights, and nothing in Windows changes.", TD_NORMAL | TD_TAG },
+                     { B_ALL, L"In every game", L"Changes a Windows setting for all games, with admin rights. Stays on after the game and Materia close.", TD_NORMAL },
+                     { B_OFF, L"Off", all ? L"Off in every game again. Asks for admin rights." : L"No label in any game.", TD_NORMAL },
+                     { IDCANCEL, L"Cancel", nullptr, TD_NORMAL } };
+    wstr text = wstr(L"A label in a corner of the screen with the DLSS version, preset and real render size.\n\nNow: ") +
+                (all ? L"on in every game." : dlss_indicator_here() ? L"on in this game only." : L"off.");
+    int r = td_show(h, APP_TITLE, L"Where should the DLSS indicator show?", text.c_str(), b, 4, all ? B_ALL : B_HERE, IDCANCEL, nullptr, nullptr);
+    if (r != B_HERE && r != B_ALL && r != B_OFF) return;
+    if (r == B_HERE && !is_file(g_ini)) { td_message_box(h, L"Press Apply once first: it puts Materia's loader in the game, which shows the indicator.", APP_TITLE, MB_ICONINFORMATION); return; }
+    if (!switch_dlss_indicator(h, r == B_ALL)) set_status(L"Windows didn't allow the change: the DLSS indicator stays as it was.");
+    else if (is_file(g_ini) && !ini_set(L"Features", L"DLSSIndicator", r == B_HERE ? L"1" : L"0")) set_status(L"Could not write " + g_ini + L".");
+    else {
+        str a, c; const bool ready = r != B_HERE || (sha256_file(g_self_dir + L"version.dll", a) && sha256_file(g_game + LOADER_FILE, c) && a == c && !vanilla_mode());
+        set_status(r == B_OFF ? L"DLSS indicator: off from the next game start." : r == B_ALL ? L"DLSS indicator: on in every game until you turn it off here."
+                   : ready ? L"DLSS indicator: on in this game from its next start." : L"DLSS indicator: on in this game. Press Apply, then start the game.");
     }
     SetWindowTextW(GetDlgItem(g_pages[P_TOOLS], ID_T_DLSSIND), dlss_indicator_label().c_str());
-    set_status(dlss_indicator() == 1 ? L"DLSS indicator on: start the game to see version, preset and render size." : L"DLSS indicator off.");
 }
 static void restart_self(HWND h);
 static void restore_settings(HWND h) {
@@ -5895,7 +5929,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         case ID_LINK_FEEDBACK: open_path(feedback_url()); return 0;
         case ID_LINK_ADMIN:
             task_dialog(h, L"Materia runs without administrator rights", L"Windows asks for them only when you:\n"
-                L"\x2022 change a game in a protected folder, such as Program Files\n\x2022 switch NVIDIA's DLSS indicator\n\x2022 raise SCSKiller's cache limit\n\n"
+                L"\x2022 change a game in a protected folder, such as Program Files\n\x2022 show NVIDIA's DLSS indicator in every game\n\x2022 raise SCSKiller's cache limit\n\n"
                 L"Materia installs no service or driver and never starts with Windows.", nullptr, 0, TDCBF_OK_BUTTON);
             return 0;
         case ID_AUTO_CHECK: set_auto_check(seg_value(g_auto_seg) == 0); return 0;
@@ -5978,7 +6012,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         }
         case ID_T_BACKUP: backup_settings(h); return 0;
         case ID_T_RESTORE: restore_settings(h); return 0;
-        case ID_T_DLSSIND: toggle_dlss_indicator(h); return 0;
+        case ID_T_DLSSIND: dlss_indicator_dialog(h); return 0;
         case ID_T_UNINSTALL:
             if (!cache_moving_note(h) && uninstall_ui(h)) { g_dirty = false; DestroyWindow(h); }
             return 0;
@@ -6206,7 +6240,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     move_legacy_ini();
     int argc = 0; LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (argc > 1 && wcscmp(argv[1], L"--hdr-restore") == 0) return hdr_restore_watch();
-    if (argc > 2 && wcscmp(argv[1], L"--dlss-indicator") == 0) return set_dlss_indicator(wcscmp(argv[2], L"on") == 0) ? 0 : 1;
+    if (argc > 2 && wcscmp(argv[1], L"--dlss-indicator") == 0) return set_dlss_indicator(argv[2]) ? 0 : 1;
     int first = 1; wstr upd_note;
     if (argc > 3 && wcscmp(argv[1], L"/updated") == 0) { upd_note = finish_update(wcstoul(argv[2], nullptr, 10), argv[3]); first = 4; }
     bool check_update = false, install_update = false, auto_check_cli = false, migrate_sh = false; wstr copy_arg, restore_from;
