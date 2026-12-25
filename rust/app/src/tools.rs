@@ -397,7 +397,7 @@ mod tests {
     fn moving_a_tree_merges_and_replaces() {
         let d = test_dir("movetree");
         for (p, t) in [("a\\x\\1", "new"), ("a\\2", "two"), ("b\\x\\1", "old"), ("b\\x\\3", "three")] {
-            mkdirs(&folder(&format!("{d}{p}")));
+            mkdirs(parent_of(&format!("{d}{p}")));
             write(&format!("{d}{p}"), t);
         }
         move_tree(&format!("{d}a"), &format!("{d}b")).unwrap();

@@ -190,7 +190,8 @@ impl Core {
         let there = |p: &str| is_dir(&format!("{root}{p}"));
         // Luma packs dxgi.dll beside a Luma folder. When that folder's insides lie here on their own, they still go there.
         let inner = m == LUMA_MOD && !there("Luma") && there("Bin") && (there("Shaders") || there("Bin\\DXC"));
-        let packed = |r: &str| if inner && !ieq(r, "dxgi.dll") { format!("Luma\\{r}") } else { r.to_string() };
+        let beside = |r: &str| ieq(r, "dxgi.dll") || !r.contains('\\') && (matches(r, DOC_EXT) || matches(r, PROGRAM_EXT));
+        let packed = |r: &str| if inner && !beside(r) { format!("Luma\\{r}") } else { r.to_string() };
         let flat = m == NVIDIA; // taken by name from anywhere and installed side by side
         let own = |r: &str| if flat { matches(file_part(r), d.files) } else { matches(&packed(r), d.files) };
 
