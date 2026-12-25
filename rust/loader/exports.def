@@ -1,0 +1,32 @@
+LIBRARY version.dll
+EXPORTS
+GetFileVersionInfoA = thunk_GetFileVersionInfoA @20
+GetFileVersionInfoByHandle = thunk_GetFileVersionInfoByHandle @21
+GetFileVersionInfoExA = thunk_GetFileVersionInfoExA @22
+GetFileVersionInfoExW = thunk_GetFileVersionInfoExW @23
+GetFileVersionInfoSizeA = thunk_GetFileVersionInfoSizeA @24
+GetFileVersionInfoSizeExA = thunk_GetFileVersionInfoSizeExA @25
+GetFileVersionInfoSizeExW = thunk_GetFileVersionInfoSizeExW @26
+GetFileVersionInfoSizeW = thunk_GetFileVersionInfoSizeW @27
+GetFileVersionInfoW = thunk_GetFileVersionInfoW @28
+VerFindFileA = thunk_VerFindFileA @29
+VerFindFileW = thunk_VerFindFileW @30
+VerInstallFileA = thunk_VerInstallFileA @31
+VerInstallFileW = thunk_VerInstallFileW @32
+VerLanguageNameA = thunk_VerLanguageNameA @33
+VerLanguageNameW = thunk_VerLanguageNameW @34
+VerQueryValueA = thunk_VerQueryValueA @35
+VerQueryValueW = thunk_VerQueryValueW @36
+XInputGetState = thunk_XInputGetState @2
+XInputSetState = thunk_XInputSetState @3
+XInputGetCapabilities = thunk_XInputGetCapabilities @4
+XInputEnable = thunk_XInputEnable @5
+XInputGetDSoundAudioDeviceGuids = thunk_XInputGetDSoundAudioDeviceGuids @6
+XInputGetBatteryInformation = thunk_XInputGetBatteryInformation @7
+XInputGetKeystroke = thunk_XInputGetKeystroke @8
+XInputGetStateEx = thunk_XInputGetStateEx @100 NONAME
+XInputWaitForGuideButton = thunk_XInputWaitForGuideButton @101 NONAME
+XInputCancelGuideButtonWait = thunk_XInputCancelGuideButtonWait @102 NONAME
+XInputPowerOffController = thunk_XInputPowerOffController @103 NONAME
+"NAME" DATA
+"DESCRIPTION" DATA
