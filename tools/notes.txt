@@ -4,6 +4,7 @@
 - DLSS and Streamline files share one row, NVIDIA files
 - Bloom, Vignette and DLSS model win over Luma and RenoDX
 - In-game menu (experimental): turn it on in Settings > Fixes
+- DLSS indicator can show in this game only, without admin rights or a change to Windows
 - Checks for updates once a day at startup; turn it off in About
 - Fixes for Uninstall, changing the Mods folder, moving the shader cache and picking DLSS model O
 - No longer supported: Luma before 3.x, OptiScaler, the DLSS 5 add-on, ReShade Async PSO and FOV Plus. Apply takes them out of the game.
