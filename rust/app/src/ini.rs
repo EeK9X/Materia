@@ -102,6 +102,8 @@ pub fn drop_section(t: &mut String, sec: &str) {
 #[derive(Clone, Default)]
 pub struct Ini {
     pub path: String,
+    /// Used while there is no file: the settings that came back with a copy.
+    pub start: String,
     seen: RefCell<Seen>,
 }
 #[derive(Clone, Default, PartialEq)]
@@ -113,11 +115,12 @@ struct Seen {
 }
 impl Ini {
     pub fn new(path: String) -> Ini {
-        Ini { path, seen: Default::default() }
+        Ini { path, ..Default::default() }
     }
     fn look(&self) {
         let Some(s) = stat(&self.path) else {
-            self.seen.take();
+            let text = self.start.clone();
+            self.seen.replace(Seen { text, ..Default::default() });
             return;
         };
         if let Ok(seen) = self.seen.try_borrow()
@@ -146,12 +149,12 @@ impl Ini {
     pub fn edit(&self, change: impl FnOnce(&mut String)) -> bool {
         self.look();
         let old = self.seen.borrow().clone();
-        if old == Seen::default() && stat(&self.path).is_some_and(|s| s.size > 0) {
+        if old.time == 0 && stat(&self.path).is_some_and(|s| s.size > 0) {
             return false; // there, but unreadable: never written over
         }
         let mut text = old.text.clone();
         change(&mut text);
-        if text == old.text {
+        if text == old.text && old.time != 0 {
             return true;
         }
         let wide = old.wide || !text.is_ascii();
