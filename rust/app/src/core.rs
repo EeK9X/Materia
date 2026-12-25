@@ -257,6 +257,13 @@ impl Core {
             }
         }
         self.save_user_presets();
+        self.remember_preset();
+    }
+    /// The game's settings file names the preset in use; there is none before the first Apply.
+    fn remember_preset(&self) {
+        if exists(&self.ini.path) {
+            self.ini.set("Configurator", "Preset", &self.preset_id(self.base));
+        }
     }
     /// The settings stay; the selection becomes the preset they match, else Recommended.
     pub fn delete_preset(&mut self, p: usize) {
@@ -267,6 +274,7 @@ impl Core {
         } else if self.base > p {
             self.base -= 1;
         }
+        self.remember_preset();
     }
     pub fn rename_preset(&mut self, p: usize, name: &str) -> bool {
         if preset_name_error(name).is_some() || self.find_user(name).is_some_and(|k| k != p) {
@@ -274,6 +282,7 @@ impl Core {
         }
         self.user[p - PR_COUNT].name = name.into();
         self.save_user_presets();
+        self.remember_preset();
         true
     }
 

@@ -318,8 +318,9 @@ impl Core {
         }
         let mode = STACKS[self.stack].mask;
         let ok = self.ini.edit(|t| {
-            if t.is_empty() {
-                *t = LOADER_INI.into();
+            // Enabling a mod before the first Apply makes a file with only [Mods] in it.
+            if !["[Features]", "[FOV]", "[Stack]"].iter().any(|h| t.contains(h)) {
+                t.insert_str(0, LOADER_INI);
             }
             let mut set = |sec: &str, key: &str, v: &str| ini::put(t, sec, key, Some(v), "=");
             for ((id, _), k) in FOV_KEYS.iter().zip(&self.keys) {

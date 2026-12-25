@@ -288,7 +288,7 @@ impl Core {
             if s.state == ScanState::Missing && s.loose.is_empty() {
                 // Another mod's files? Files this mod packs itself don't count: Luma carries Streamline and DLSS.
                 let has = |p: &str| all.iter().any(|r| wild(p, file_part(r)) && !own(r));
-                s.other = (0..MODS.len()).rev().find(|&o| o != m && MODS[o].kind == Kind::Files && has_main(&MODS[o], has));
+                s.other = (0..MODS.len()).find(|&o| o != m && MODS[o].kind == Kind::Files && has_main(&MODS[o], has));
                 if s.other.is_some() {
                     s.state = ScanState::Wrong;
                 } else if s.items.is_empty() && s.unknown.is_empty() && s.archive.is_empty() {
