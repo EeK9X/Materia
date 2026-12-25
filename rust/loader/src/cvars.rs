@@ -502,7 +502,7 @@ mod tests {
     use super::*;
     use crate::tests::alone;
 
-    fn value<'a>(payload: &'a mut Payload, name: &str) -> Option<String> {
+    fn value(payload: &mut Payload, name: &str) -> Option<String> {
         payload.find(&Text::new(name)).map(|e| e.value.to_string())
     }
 
