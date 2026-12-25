@@ -5394,7 +5394,7 @@ static void dlss_indicator_dialog(HWND h) {
     enum { B_HERE = 100, B_ALL, B_OFF };
     if (dlss_indicator_value().empty()) { td_message_box(h, L"NVIDIA driver not found.", APP_TITLE, MB_ICONWARNING); return; }
     const bool all = dlss_indicator_global();
-    TdButton b[] = { { B_HERE, L"Only in this game", L"No admin rights, and nothing in Windows changes.", TD_NORMAL | TD_TAG },
+    TdButton b[] = { { B_HERE, L"Only in this game", all ? L"Other games stop showing it. Asks for admin rights this once." : L"No admin rights, and nothing in Windows changes.", TD_NORMAL | TD_TAG },
                      { B_ALL, L"In every game", L"Changes a Windows setting for all games, with admin rights. Stays on after the game and Materia close.", TD_NORMAL },
                      { B_OFF, L"Off", all ? L"Off in every game again. Asks for admin rights." : L"No label in any game.", TD_NORMAL },
                      { IDCANCEL, L"Cancel", nullptr, TD_NORMAL } };
