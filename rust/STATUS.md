@@ -17,4 +17,6 @@ Not started:
 - The in-game menu (`loader/src/menu/` is empty)
 - Window tests, measurements, `PARITY.md`, `THREAT_MODEL.md`, the preview download
 
+How close to a preview: roughly halfway. The window has to be compiled, finished and tested first, then the in-game menu, or a preview that says it has none. Work is paused for now.
+
 Tests: `cargo test -p materia` and `tests/app_tests.sh` for the app, `cargo test` in `loader/` for the in-game part.
