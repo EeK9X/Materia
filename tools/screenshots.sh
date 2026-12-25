@@ -47,14 +47,15 @@ for c in "Scrollbar 23 26 31" "ButtonFace 43 47 55" "ButtonShadow 30 33 39" "But
     W reg add 'HKCU\Control Panel\Colors' /v "${c%% *}" /t REG_SZ /d "${c#* }" /f >/dev/null 2>&1
 done
 
+W reg add 'HKCU\Control Panel\Desktop' /v LogPixels /t REG_DWORD /d 480 /f >/dev/null 2>&1      # 500%: a new prefix starts at 100%
+env -i PATH=/usr/bin:/bin WINEPREFIX="$PFX" wineserver -k 2>/dev/null || true; sleep 1                   # read when Wine starts
 rm -rf "$T"; mkdir -p "$M/Data" "$G" "$T/Documents" "$T/Shared"
 ln -sfn "$T" "$PFX/dosdevices/d:"
 cp "$B/Materia.exe" "$B/version.dll" "$M/"; cp "$B/ff7remake_.exe" "$G/"
 printf '[Materia]\r\nSettings=Portable\r\n' > "$M/Data/Materia.ini"   # the first-run question, answered
 materia --apply --stack DX11
-L="$MD/Luma/Luma-Final_Fantasy_VII_Remake"; mkdir -p "$L/Luma/Final Fantasy VII Remake"
-printf sample > "$L/Luma-Final Fantasy VII Remake.addon"; printf sample > "$L/dxgi.dll"; printf sample > "$L/nvngx_dlss.dll"
-printf sample > "$L/Luma/Final Fantasy VII Remake/sample.hlsl"
+L="$MD/Luma"; mkdir -p "$L/Luma/Bin/DXC" "$L/Luma/Bin/DLSS"          # Luma 3.x's layout
+printf sample > "$L/dxgi.dll"; printf sample > "$L/Luma/Bin/DXC/dxcompiler.dll"; printf sample > "$L/Luma/Bin/DLSS/nvngx_dlss.dll"
 materia --mod-install Luma --allow-unverified --stack DX11
 mkdir -p "$MD/FF7RemakeFix"; printf sample > "$MD/FF7RemakeFix/FF7RemakeFix.asi"; printf '[Sample]\r\n' > "$MD/FF7RemakeFix/FF7RemakeFix.ini"
 materia --mod-install FF7RemakeFix --allow-unverified --stack DX11

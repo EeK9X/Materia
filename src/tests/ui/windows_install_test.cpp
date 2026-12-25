@@ -6,6 +6,7 @@
 // Presses the real Install... button, picks the file in the real file dialog and waits for Materia's question. Each step
 // must be answered within a minute, with the window responsive all along. Exit code: the number of failed checks.
 #include <windows.h>
+#include <commctrl.h>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -75,6 +76,18 @@ static bool until(HWND main, const wstr& want, bool there, DWORD& slow) {
     }
     return false;
 }
+// The lowest text pixel of a graphics mode's description, from its row's top (a row is 54 high at 100%).
+static double description_bottom(HWND main, const wchar_t* mode) {
+    HWND b = button(main, mode); RECT r = {}; if (!b || !GetWindowRect(b, &r) || r.bottom - r.top < 40) return -1;
+    const double u = (r.bottom - r.top) / 54.0; const int x0 = r.left + (int)(42 * u), x1 = x0 + (int)(300 * u);
+    auto lum = [](COLORREF c) { return (GetRValue(c) * 3 + GetGValue(c) * 6 + GetBValue(c)) / 10; };
+    HDC dc = GetDC(nullptr); const int bg = lum(GetPixel(dc, x0 - 2, r.bottom - (int)(4 * u))); int low = -1;
+    for (int y = r.bottom - 1; y > r.top + (r.bottom - r.top) / 2 && low < 0; --y)
+        for (int x = x0; x < x1 && low < 0; ++x) if (abs(lum(GetPixel(dc, x, y)) - bg) > 40) low = y;
+    ReleaseDC(nullptr, dc);
+    return low < 0 ? -1 : (low - r.top) / u;
+}
+static void tab(HWND main, int i) { SendMessageW(FindWindowExW(main, nullptr, L"MateriaNav", nullptr), TCM_SETCURFOCUS, i, 0); Sleep(500); }
 int wmain(int argc, wchar_t** argv) {
     if (argc < 6) return 99;
     const wstr exe = argv[1], dir = exe.substr(0, exe.find_last_of(L'\\') + 1);
@@ -94,6 +107,11 @@ int wmain(int argc, wchar_t** argv) {
     check(main != nullptr, "opens");
     if (!main) { TerminateProcess(g_proc, 1); return g_fail; }
     Sleep(2000);
+    // Windows' own font needs a taller line than Wine's: "settings." has a letter that reaches below the line, "better tested." has none.
+    tab(main, 0);
+    const double tail = description_bottom(main, L"DX12, no mods"), flat = description_bottom(main, L"DX12 + Luma (experimental)");
+    check(flat > 0 && tail - flat > 2, "Setup: mode descriptions show whole letters", L"tail " + std::to_wstring(tail) + L", line " + std::to_wstring(flat));
+    tab(main, 1);
     struct Step { int file; const wchar_t* expect; int answer; const char* name; } steps[] = {
         { 4, L"Luma", IDCANCEL, "Luma zip, first time" }, { 4, L"You already have", IDCANCEL, "the same Luma zip again: keep mine" },
         { 4, L"You already have", IDOK, "the same Luma zip again: replace anyway" }, { 5, L"ReShade", IDCANCEL, "ReShade's setup" },

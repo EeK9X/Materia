@@ -19,6 +19,7 @@ What "works" means for Materia, one test per line. Started with 4.17.0; older be
 - Install… tells the same version, a newer and an older one apart (T61, UI "Install says when it's the version you already have")
 - Install… keeps only the files the game uses: ReShade64.dll without ReShade's .json files, an SDK's DLLs, Luma without its license texts (T61)
 - Install… of a big download never freezes the window, and the footer says what it does (UI "the window stays responsive")
+- On real Windows, in its own font: the graphics modes' descriptions on Setup show whole letters (CI job "windows")
 - On real Windows: Install… of a Luma zip and of ReShade's setup, Enable, Apply and Disable end, the window answers all along and rests afterwards (CI job "windows")
 - Work that takes more than 10 seconds: X asks, and closes Materia (CI job "windows", "X asks when work takes long")
 - Mods list: "What it does" fits its column at the default size, and the row of column names is 32 px tall (UI "What it does fits its column", "the row of column names isn't squeezed")

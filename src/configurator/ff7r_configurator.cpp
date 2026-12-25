@@ -1671,12 +1671,12 @@ static void draw_button(const DRAWITEMSTRUCT* di) {
             Gfx g(dc);
             if (sel || hot) g.fill(rc, SF(6), sel ? col::selected : col::hover);
             if (sel) { RECT bar = { rc.left, rc.top + S(12), rc.left + S(3), rc.bottom - S(12) }; g.fill(bar, SF(1.5f), col::accent); }
-            float cx = rc.left + SF(22), cy = rc.top + SF(21);
+            float cx = rc.left + SF(22), cy = rc.top + SF(18);
             if (sel) { g.ring(cx, cy, SF(9), col::accent, SF(2)); g.circle(cx, cy, SF(4.5f), col::accent); }
             else g.ring(cx, cy, SF(9), dis ? col::disabled : col::muted, SF(1.5f));
             if (focus) focus_ring(g, rc, SF(6));
         }
-        RECT t = { rc.left + S(42), rc.top + S(10), rc.right - S(12), rc.top + S(32) };
+        RECT t = { rc.left + S(42), rc.top + S(7), rc.right - S(12), rc.top + S(29) };
         int tw = text_width(g_bold, text);
         draw_text(dc, text, t, g_bold, dis ? col::disabled : col::text, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
         int tx = t.left + tw + S(10);
@@ -1693,7 +1693,7 @@ static void draw_button(const DRAWITEMSTRUCT* di) {
             RECT p = { tx, t.top, t.right, t.bottom };
             draw_text(dc, g_mode_tag[s].c_str(), p, g_small, dis ? col::disabled : tone_color(g_mode_tag_tone[s]), DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
         }
-        RECT d = { rc.left + S(42), rc.top + S(32), rc.right - S(12), rc.bottom - S(6) };
+        RECT d = { rc.left + S(42), rc.top + S(29), rc.right - S(12), rc.bottom - S(3) };   // 22: a whole line, letter tails too
         draw_text(dc, s >= 0 && s < ST_COUNT ? STACKS[s].desc : L"", d, g_font, col::muted, DT_SINGLELINE | DT_END_ELLIPSIS);
         return;
     }
