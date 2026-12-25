@@ -400,3 +400,30 @@ fn is_detour(image: &Image, function: usize) -> bool {
         Some([0xE9 | 0xEB, ..] | [0xFF, 0x25, ..] | [0x48, 0xB8, _, _, _, _, _, _, _, _, 0xFF, 0xE0])
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn patterns() {
+        let p = Pattern::compile("48 8B ?? 11 22 33 44 48").unwrap();
+        assert_eq!((p.len(), p.anchor), (8, 3), "anchored on the rarest run");
+        assert!(p.matches(&[0x48, 0x8B, 0xFF, 0x11, 0x22, 0x33, 0x44, 0x48]));
+        assert!(!p.matches(&[0x48, 0x8B, 0xFF, 0x11, 0x22, 0x33, 0x44, 0x49]));
+        for bad in ["", "48 8B ?? 05", "48 8B 05 1", "48 8B 05 XX 11", "123 48 48 48 48"] {
+            assert!(Pattern::compile(bad).is_none(), "{bad}");
+        }
+        assert!(SIGNATURES.iter().all(|s| Pattern::compile(s.pattern).is_some()));
+    }
+
+    #[test]
+    fn finds_every_match() {
+        let patterns = ["11 22 33 44", "?? 11 22 33 44 55", "11 22 AA BB"].map(|p| Pattern::compile(p).unwrap());
+        let code = [0x11, 0x22, 0x33, 0x44, 0x55, 0x11, 0x22, 0x33, 0x44, 0x55, 0x11, 0x22, 0xAA, 0xBB];
+        let mut hits = Vec::new();
+        find_all(&code, &patterns, |i, at| hits.push((i, at)));
+        assert_eq!(hits, [(0, 0), (0, 5), (1, 4), (2, 10)], "also at both ends, and not beyond them");
+        find_all(&code[..3], &patterns, |_, _| panic!("too short for any"));
+    }
+}

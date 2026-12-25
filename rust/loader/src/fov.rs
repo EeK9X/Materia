@@ -212,7 +212,7 @@ pub fn press(key: Key) -> bool {
 }
 
 /// Saves the user's own value.
-fn save() {
+pub fn save() {
     ini().set("FOV", "Value", &G(MANUAL.get().into()).to_string());
 }
 
@@ -270,5 +270,43 @@ pub fn watch_keys() {
                 unsaved = Some(now);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn math() {
+        let scale = scale_for(90.0, 55.0);
+        assert!((scaled(55.0, scale) - 90.0).abs() < 0.01);
+        assert!((scaled(40.0, scale) - 69.92).abs() < 0.01, "a zoomed camera stays narrower");
+        assert!((scaled(70.0, scale_for(55.0, 55.0)) - 70.0).abs() < 0.01, "the game's own value changes nothing");
+        for odd in [0.0, 1.0, 170.0, 175.0, -5.0, f32::INFINITY] {
+            assert_eq!(scaled(odd, scale), odd, "not a camera's FOV: untouched");
+        }
+        assert!(scaled(f32::NAN, scale).is_nan());
+        assert_eq!(scaled(169.0, 50.0), 170.0);
+        assert_eq!(scaled(2.0, 0.1), 5.0);
+    }
+
+    #[test]
+    fn each_value_is_logged_once() {
+        let seen = Seen::new();
+        assert!(seen.is_new(55.0) && !seen.is_new(55.01) && seen.is_new(55.1));
+        let more = (0..40).filter(|i| seen.is_new(60.0 + *i as f32)).count();
+        assert_eq!(more, 14, "sixteen at most");
+    }
+
+    #[test]
+    fn held_keys_repeat() {
+        let fired = |repeats| {
+            let mut hold = Hold::default();
+            let ticks = (0..40).map(|i| 1000 + i * 25);
+            ticks.filter(|&now| hold.fires(now < 1800, repeats, now)).collect::<Vec<u32>>()
+        };
+        assert_eq!(fired(false), [1000]);
+        assert_eq!(fired(true), [1000, 1425, 1550, 1675]);
     }
 }

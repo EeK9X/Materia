@@ -38,6 +38,13 @@ pub struct Image {
 impl Image {
     pub const NONE: Self =
         Self { base: 0, end: 0, stamp: 0, text: 0..0, rdata: 0..0, data: 0..0, functions: 0, function_count: 0 };
+
+    /// Covers all memory, so that objects of the tests count as the engine's.
+    #[cfg(test)]
+    pub fn everything() -> Self {
+        let all = 1..usize::MAX;
+        Self { end: usize::MAX, text: all.clone(), rdata: all.clone(), data: all, ..Self::NONE }
+    }
 }
 
 static NONE: Image = Image::NONE;

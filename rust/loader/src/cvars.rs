@@ -496,3 +496,115 @@ fn apply(manager: Manager) {
          unread, {texts} text"
     );
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::alone;
+
+    fn value<'a>(payload: &'a mut Payload, name: &str) -> Option<String> {
+        payload.find(&Text::new(name)).map(|e| e.value.to_string())
+    }
+
+    #[test]
+    fn lines() {
+        let line = |name, value, once| Line { name, value, once };
+        let text = "r.VSync 0\r\n; comment\r\n\t t.MaxFPS=120 ; inline\nr.SetRes \"3840x2160f\"\ronce: r.Foo 1 // c\n[x]\n\n\
+                    ONCE:r.Bar = 2\t#x\n# c\n// c\n/r.Odd 1\nr.NoValue\nr.Empty \"\"\n=1\nonce:\nr.A a;b\nr.Quote \"";
+        assert_eq!(
+            parse(text),
+            [
+                line("r.VSync", "0", false),
+                line("t.MaxFPS", "120", false),
+                line("r.SetRes", "3840x2160f", false),
+                line("r.Foo", "1", true),
+                line("r.Bar", "2", true),
+                line("/r.Odd", "1", false),
+                line("r.A", "a;b", false),
+                line("r.Quote", "\"", false),
+            ]
+        );
+    }
+
+    #[test]
+    fn numbers() {
+        let number = |value: &str| {
+            let mut p = Payload::default();
+            p.put(Text::new("x"), value, false);
+            p.entries[0].number
+        };
+        for (text, expected) in [("0", 0.0), ("0.40", 0.4), (".5", 0.5), ("-1.", -1.0), ("1e3", 1000.0), ("+2 ", 2.0)] {
+            assert_eq!(number(text), Some(expected), "{text}");
+        }
+        for text in ["3840x2160f", "nan", "inf", "", "-", ".", "1e", "True", "0x10", "1 2"] {
+            assert_eq!(number(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn layers() {
+        let _alone = alone();
+        let write = |name: &str, bytes: &[u8]| std::fs::write(folder().join(name), bytes).unwrap();
+        let delete = |name: &str| std::fs::remove_file(folder().join(name)).unwrap();
+        let base = "\u{feff}r.VSync 0\r\n; comment\r\nt.MaxFPS=120 ; inline\r\nr.SetRes \"3840x2160f\"\r\nonce: r.Foo 1 // c\r\n[x]\r\n";
+        write("ff7_cvars_dx11.txt", base.as_bytes());
+        write("ff7_cvars_user.txt", b"T.MAXFPS 90\nr.Bar 2\n");
+        let mut p = load(Stack::Dx11);
+        assert_eq!(value(&mut p, "r.VSync").as_deref(), Some("0"), "BOM skipped, first line parsed");
+        assert_eq!(value(&mut p, "t.MaxFPS").as_deref(), Some("90"), "the user's file is on top");
+        let resolution = p.find(&Text::new("r.setres")).unwrap();
+        assert!(resolution.number.is_none() && resolution.value.to_string() == "3840x2160f", "quoted text value");
+        assert!(p.find(&Text::new("r.Foo")).unwrap().once);
+        assert_eq!(p.entries.len(), 5);
+        assert_eq!(p.sources, "stack ff7_cvars_dx11.txt (4), user ff7_cvars_user.txt (2)");
+        delete("ff7_cvars_user.txt");
+
+        let utf16 = "\u{feff}r.Tonemapper.Sharpen 0.5\r\nr.VSync 1\r\n".encode_utf16();
+        for bytes in
+            [utf16.clone().flat_map(u16::to_le_bytes).collect::<Vec<_>>(), utf16.flat_map(u16::to_be_bytes).collect()]
+        {
+            write("ff7_cvars_dx11.txt", &bytes);
+            let mut p = load(Stack::Dx11);
+            assert_eq!(p.entries.len(), 2);
+            assert_eq!(p.find(&Text::new("r.Tonemapper.Sharpen")).unwrap().number, Some(0.5));
+        }
+
+        write("ff7_cvars_test.txt", b"t.MaxFPS 60\n");
+        assert!(test_profile_on());
+        let p = load(Stack::Dx11);
+        assert_eq!((p.entries.len(), p.sources.as_str()), (1, "TEST ff7_cvars_test.txt (1)"), "the test file alone");
+        delete("ff7_cvars_test.txt");
+
+        write("ff7_cvars.txt", b"r.Base 1");
+        assert_eq!(load(Stack::Dx12).sources, "base ff7_cvars.txt (1)", "no file for this stack: the base file");
+        assert_eq!(load(Stack::Untouched).sources, "base ff7_cvars.txt (1)");
+        delete("ff7_cvars.txt");
+        delete("ff7_cvars_dx11.txt");
+
+        let mut p = load(Stack::Dx12);
+        assert_eq!(value(&mut p, "r.DynamicRes.OperationMode").as_deref(), Some("0"));
+        assert!(p.find(&Text::new("r.D3D11.UseAllowTearing")).is_none());
+        assert_eq!(p.sources, "built-in DX12/native defaults (13)");
+        let mut p = load(Stack::Dx11);
+        assert_eq!(value(&mut p, "r.DynamicRes.OperationMode").as_deref(), Some("2"));
+        assert_eq!(p.sources, "built-in DX11 defaults (15)");
+    }
+
+    #[test]
+    fn too_many_lines() {
+        let mut p = Payload::default();
+        let many: String = (0..600).map(|i| format!("r.X{i} {i}\n")).collect();
+        assert_eq!(p.add(&many), 600);
+        assert_eq!(p.entries.len(), MAX_ENTRIES);
+        assert_eq!(p.add("r.X0 9"), 1);
+        assert_eq!(value(&mut p, "r.X0").as_deref(), Some("9"), "known ones can still change");
+    }
+
+    #[test]
+    fn render_percent_shown() {
+        assert_eq!(render_percent_of(67.0, 67.0, 67.0, 67.0), 45);
+        assert_eq!(render_percent_of(100.0, 0.0, 50.0, 100.0), 100, "dynamic resolution off");
+        assert_eq!(render_percent_of(100.0, 2.0, 50.0, 50.0), 50);
+        assert_eq!(render_percent_of(100.0, 2.0, 50.0, 100.0), -1, "dynamic");
+    }
+}
