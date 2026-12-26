@@ -197,19 +197,33 @@ int wmain(int argc, wchar_t** argv) {
     // used one would fail. The folder has a % in its name: Uninstall still removes the exe once Materia has exited.
     const wstr odd = dir + L"..\\Materia 100%OS%\\";
     CreateDirectoryW(odd.c_str(), nullptr); CopyFileW(exe.c_str(), (odd + L"Materia.exe").c_str(), FALSE);
-    const wchar_t* const PLANTED[] = { L"bcrypt.dll", L"uxtheme.dll", L"wintrust.dll", L"crypt32.dll", L"gdiplus.dll" };
-    for (const wchar_t* n : PLANTED) {
-        HANDLE f = CreateFileW((odd + n).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr); DWORD w = 0;
-        WriteFile(f, "no DLL", 6, &w, nullptr); CloseHandle(f);
+    auto run_odd = [&](const wchar_t* exe_name, const wchar_t* a) {
+        wstr c = L"\"" + odd + exe_name + L"\" --dir \"" + argv[2] + L"\\.\" --docs \"" + argv[3] + L"\\.\" " + a;
+        STARTUPINFOW s = { sizeof(s) }; PROCESS_INFORMATION p = {}; DWORD code = 1;
+        if (CreateProcessW((odd + exe_name).c_str(), &c[0], nullptr, nullptr, FALSE, 0, nullptr, odd.c_str(), &s, &p)) { WaitForSingleObject(p.hProcess, 60000); GetExitCodeProcess(p.hProcess, &code); CloseHandle(p.hThread); CloseHandle(p.hProcess); }
+        return code;
+    };
+    // The same exe without the setting (load configuration directory emptied): shows that the test would notice.
+    CopyFileW((odd + L"Materia.exe").c_str(), (odd + L"plain.exe").c_str(), FALSE);
+    {
+        HANDLE f = CreateFileW((odd + L"plain.exe").c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr); DWORD w = 0, pe = 0; const BYTE none[8] = {};
+        SetFilePointer(f, 0x3C, nullptr, FILE_BEGIN); ReadFile(f, &pe, 4, &w, nullptr);
+        SetFilePointer(f, (LONG)pe + 24 + 112 + 10 * 8, nullptr, FILE_BEGIN); WriteFile(f, none, 8, &w, nullptr); CloseHandle(f);
     }
     SetErrorMode(SEM_FAILCRITICALERRORS);
-    for (const wchar_t* a : { L"--status", L"--uninstall delete" }) {
-        wstr c = L"\"" + odd + L"Materia.exe\" --dir \"" + argv[2] + L"\\.\" --docs \"" + argv[3] + L"\\.\" " + a;
-        STARTUPINFOW s = { sizeof(s) }; PROCESS_INFORMATION p = {}; DWORD code = 1;
-        if (CreateProcessW((odd + L"Materia.exe").c_str(), &c[0], nullptr, nullptr, FALSE, 0, nullptr, odd.c_str(), &s, &p)) { WaitForSingleObject(p.hProcess, 60000); GetExitCodeProcess(p.hProcess, &code); CloseHandle(p.hThread); CloseHandle(p.hProcess); }
-        check(code == 0, "a DLL lying beside Materia.exe is never loaded", wstr(a) + L" " + std::to_wstring(code));
-        if (!wcscmp(a, L"--status")) for (const wchar_t* n : PLANTED) DeleteFileW((odd + n).c_str());
+    int noticed = 0;
+    for (const wchar_t* n : { L"bcrypt.dll", L"uxtheme.dll", L"wintrust.dll", L"crypt32.dll", L"gdiplus.dll", L"comctl32.dll", L"shlwapi.dll", L"comdlg32.dll" }) {
+        HANDLE f = CreateFileW((odd + n).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr); DWORD w = 0;
+        WriteFile(f, "no DLL", 6, &w, nullptr); CloseHandle(f);
+        DWORD code = run_odd(L"Materia.exe", L"--status"), plain = run_odd(L"plain.exe", L"--status");
+        check(code == 0, "a DLL lying beside Materia.exe is never loaded", n);
+        printf("  %ls: 0x%08lX, without the setting 0x%08lX\n", n, code, plain);
+        noticed += plain != 0;
+        DeleteFileW((odd + n).c_str());
     }
+    check(noticed > 0, "without the setting it would be");
+    DeleteFileW((odd + L"plain.exe").c_str());
+    check(run_odd(L"Materia.exe", L"--uninstall delete") == 0, "Uninstall from the command line");
     for (int t = 0; t < 20000 && exists(odd + L"Materia.exe"); t += 250) Sleep(250);   // the folder keeps the log of command-line runs
     check(!exists(odd + L"Materia.exe"), "Uninstall removes Materia.exe from a folder with a % in its name");
     // Work that never seems to end: the window shows and answers, and X offers a way out.
