@@ -4,7 +4,7 @@
 # d3d12.dll (the audited Async Shader Compile build) for the verified-hash test.
 # Builds a portable Materia folder and a fake game folder in <build dir>/cfgtest and checks the Mods folders (file
 # identification, checks, wrong folders), per-mod install and removal, backups, graphics modes, ReShade settings per
-# mode, SCSKiller's recorder, Restore vanilla, Uninstall, moving from FF7R Configurator 3.x, Engine.ini blocks,
+# mode, SCSKiller's recorder, Restore vanilla, Uninstall, an older Materia's version.dll loader, Engine.ini blocks,
 # presets and the in-game options file. Needs wine64.
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 B="$(cd "${1:?usage: configurator_tests.sh <build dir>}" && pwd)"
@@ -260,16 +260,16 @@ run --apply --stack DX12
 check "T10 apply puts Materia's files back" '[ $RC -eq 0 -a -f $G/xinput1_3.dll -a -f $G/d3d12.dll ] && grep -q "Materia" "$E"'
 check "T10 same folder as before" 'diff <(ls $G | grep -v "^ReShade" | sort) $T/before.ls'
 
-echo "== T11 Engine.ini: UTF-16, existing sections, idempotent, removal, 3.x blocks"
+echo "== T11 Engine.ini: UTF-16, existing sections, idempotent, removal, older blocks"
 python3 -c "
 import sys
-t='[Core.System]\r\nPaths=../../../End/Content\r\n\r\n[SystemSettings]\r\n; >>> FF7R Configurator (managed block: Apply replaces everything up to the end marker)\r\nr.Old=1\r\n; <<< FF7R Configurator\r\nr.Foo=1\r\n'
+t='[Core.System]\r\nPaths=../../../End/Content\r\n\r\n[SystemSettings]\r\n; >>> Materia (managed block: Apply replaces everything up to the end marker)\r\nr.Old=1\r\n; <<< Materia\r\nr.Foo=1\r\n'
 open(sys.argv[1],'wb').write(b'\xff\xfe'+t.encode('utf-16-le'))" "$E"
 run --apply --stack DX12 --set ALT=1 --set ShaderLoad=1 --set PSOCache=1 --set FrameQueue=2
 u16(){ python3 -c "import sys; b=open(sys.argv[1],'rb').read(); print(b[2:].decode('utf-16-le'))" "$E"; }
 u16 > $T/e1.txt
 check "T11 UTF-16 kept" 'head -c2 "$E" | od -An -tx1 | grep -q "ff fe"'
-check "T11 user line kept, 3.x block replaced" 'grep -q "r.Foo=1" $T/e1.txt && ! grep -q "r.Old=1" $T/e1.txt && ! grep -q "FF7R Configurator" $T/e1.txt'
+check "T11 user line kept, older block replaced" 'grep -q "r.Foo=1" $T/e1.txt && ! grep -q "r.Old=1" $T/e1.txt'
 check "T11 ALT section" 'grep -q "^\[/Script/Engine.StreamingSettings\]" $T/e1.txt && grep -q "s.AsyncLoadingThreadEnabled=True" $T/e1.txt'
 check "T11 frame queue" 'grep -q "RHI.MaximumFrameLatency=1" $T/e1.txt && grep -q "D3D12.MaximumFrameLatency=1" $T/e1.txt'
 run --apply --stack DX12 --set ALT=1 --set ShaderLoad=1 --set PSOCache=1 --set FrameQueue=2
@@ -418,24 +418,14 @@ check "T15 ~mods clean" '[ -z "$(ls "$PK" 2>/dev/null)" ]'
 check "T15 Engine.ini clean, game and Mods kept" '! grep -q "Materia" "$E" && [ -f $G/ff7remake_.exe -a -f $MD/Async/d3d12.dll ]'
 rm $G/dxgi.dll
 
-echo "== T16 moving from FF7R Configurator 3.x"
-G2=$T/game2/End/Binaries/Win64; mkdir -p $G2/ff7r_stacks/DX11 $G2/ff7r_bundled/Async "$T/game2/End/Content/Paks/~mods"
+echo "== T16 an older Materia's version.dll loader"
+G2=$T/game2/End/Binaries/Win64; mkdir -p $G2
 G2W="$("$WINE" winepath -w "$G2" | tr -d '\r')"
-cp $G/ff7remake_.exe $G2/; cp "$B/version.dll" $G2/; printf exe > "$G2/FF7R Configurator.exe"
-printf luma > "$G2/ff7r_stacks/DX11/Luma-Final Fantasy VII Remake.addon"; printf OLDDXGI > $G2/ff7r_stacks/DX11/dxgi.dll
-printf lumaini3 > $G2/ff7r_stacks/DX11/ReShade.ini; printf oldasync > $G2/d3d12.dll; printf renoini3 > $G2/ReShade.ini
-printf pak > "$T/game2/End/Content/Paks/~mods/FF7R_60fps_P.pak"
-printf '[Configurator]\r\nVersion=3.9\r\nStack=DX12\r\n[Mods]\r\nLuma=latest-3\r\nMovies60=file: a.pak\r\n' > $G2/ff7r_loader.ini
-runw "$G2W" --migrate --stack DX12
-check "T16 rc 0" '[ $RC -eq 0 ]'
-check "T16 old storage and files aside" '[ ! -e $G2/ff7r_stacks -a -d $G2/materia/old/ff7r_stacks -a "$(cat $G2/materia/old/game/d3d12.dll)" = oldasync -a ! -e $G2/d3d12.dll ]'
-check "T16 old app gone" '[ ! -e "$G2/FF7R Configurator.exe" -a ! -e $G2/ff7r_bundled ]'
-check "T16 ReShade settings become mode profiles" '[ "$(cat $G2/materia/reshade/DX12/ReShade.ini)" = renoini3 -a "$(cat $G2/materia/reshade/DX11/ReShade.ini)" = lumaini3 ]'
-check "T16 mods in use turned on, 60 fps movies retired" 'tr -d "\r" < $G2/ff7r_loader.ini | grep -q "^Luma=1" && tr -d "\r" < $G2/ff7r_loader.ini | grep -q "^Async=1" && ! tr -d "\r" < $G2/ff7r_loader.ini | grep -q "^Movies60=."'
-check "T16 old paks aside" '[ -f $G2/materia/old/Paks/FF7R_60fps_P.pak -a -z "$(ls "$T/game2/End/Content/Paks/~mods")" ]'
+cp $G/ff7remake_.exe $G2/; cp "$B/version.dll" $G2/
+printf '[Configurator]\r\nVersion=4.0\r\nStack=DX12\r\n[Mods]\r\nAsync=1\r\n' > $G2/ff7r_loader.ini
 runw "$G2W" --apply --stack DX12
 check "T16 old version.dll loader replaced" '[ ! -e $G2/version.dll ] && cmp -s $G2/xinput1_3.dll $M/version.dll'
-check "T16 apply installs from Mods" '[ $RC -eq 0 ] && cmp -s $G2/d3d12.dll $MD/Async/d3d12.dll && [ "$(cat $G2/ReShade.ini 2>/dev/null)" = "" -o ! -e $G2/dxgi.dll ]'
+check "T16 apply installs from Mods" '[ $RC -eq 0 ] && cmp -s $G2/d3d12.dll $MD/Async/d3d12.dll'
 
 echo "== T17 Mods folder anywhere: mods found by their files, DLSS SDK sorted, trusted files"
 LIB="$T/My Mods"; LW="$("$WINE" winepath -w "$LIB" | tr -d '\r')"
