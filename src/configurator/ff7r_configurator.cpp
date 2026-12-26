@@ -62,6 +62,7 @@
 #include <gdiplus.h>
 #include <cpuid.h>
 #include <string>
+#include <algorithm>
 #include <vector>
 #include <map>
 #include <cstdio>
@@ -4086,6 +4087,12 @@ static bool uninstall_all(wstr& msg) {
     for (const wchar_t* const* f = CVAR_FILES; *f; ++f) {
         wstr p = g_game + *f;
         for (const wchar_t* t : { L".tmp", L".materia-tmp" }) remove_entry(p + t, failed);
+        // Apply's files and the test go only when Materia wrote them: one the user put there instead stays.
+        if (!ieq(*f, L"ff7_cvars_user.txt") && is_file(p)) {
+            str d;
+            if (!read_file(p, d)) { failed += L"\n" + p; continue; }     // can't tell whose it is
+            if (!is_generated(p) && d.find("FF7R anti-placebo test") == str::npos) continue;
+        }
         if (remove_entry(p, failed) && !ieq(*f, L"ff7_cvars_user.txt") && is_file(p + L".bak")) MoveFileExW((p + L".bak").c_str(), p.c_str(), 0);   // the user's own file from before Materia
     }
     // Mod files changed by hand that waited for their mod: theirs, so they stay, with the other set-aside files.
@@ -5395,10 +5402,26 @@ static void restore_settings(HWND h) {
     g_dirty = false;
     restart_self(false);
 }
+// One command line argument, quoted: a quote can't be in it, and a trailing backslash mustn't take the closing one.
+static wstr quoted(wstr v) {
+    v.erase(std::remove(v.begin(), v.end(), L'"'), v.end());
+    size_t n = v.size();
+    while (n && v[n - 1] == L'\\') --n;
+    return L"\"" + v + wstr(v.size() - n, L'\\') + L"\"";
+}
+// The choices Apply hasn't saved yet, as options for the restarted window: it shows them, still unsaved.
+static wstr unsaved_args() {
+    wstr a = L" --unsaved " + quoted(preset_id(g_base)) + L" --stack " + STACKS[g_stack].id;
+    for (int i = 0; i < OPT_COUNT; ++i) a += L" --set " + wstr(OPTS[i].key) + L"=" + std::to_wstring(g_sel[i]);
+    for (int k = 0; k < 4; ++k) a += L" --key " + quoted(wstr(FOV_KEY_IDS[k]) + L"=" + fov_key(k));
+    wchar_t scale[16] = L""; if (g_scale_edit) GetWindowTextW(g_scale_edit, scale, 16);
+    return a + L" --custom " + quoted(custom_res()) + L" --scale " + quoted(scale);
+}
 static void restart_self(bool elevated) {                                     // elevated: stays open when the user says no to Windows
     if (cache_moving_note(g_main)) return;
     wchar_t self[MAX_PATH]; GetModuleFileNameW(nullptr, self, MAX_PATH);
     wstr args = L"--dir \"" + g_game + L".\" --tab " + std::to_wstring(g_shown) + L" --after " + std::to_wstring(GetCurrentProcessId());
+    if (g_dirty) args += unsaved_args();
     INT_PTR r = (INT_PTR)ShellExecuteW(elevated ? g_main : nullptr, elevated ? L"runas" : nullptr, self, args.c_str(), nullptr, SW_SHOWNORMAL);
     if (!elevated || r > 32) DestroyWindow(g_main);
 }
@@ -6193,6 +6216,14 @@ static bool locate_game(const wstr& given) {
     return is_file(g_game + L"ff7remake_.exe");
 }
 
+static void apply_sets(const std::vector<wstr>& sets) {                 // --set <key>=<choice number>
+    for (const wstr& kv : sets) {
+        size_t eq = kv.find(L'=');
+        int i = eq == wstr::npos ? -1 : opt_index(kv.substr(0, eq).c_str());
+        int c = i < 0 ? -1 : _wtoi(kv.c_str() + eq + 1);
+        if (i >= 0 && c >= 0 && c < nchoices(i)) g_sel[i] = c; else cli_log(L"bad --set " + kv);
+    }
+}
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);       // never load the game folder's proxy DLLs
     g_inst = inst;
@@ -6206,7 +6237,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     bool check_update = false, install_update = false, auto_check_cli = false; wstr copy_arg, restore_from;
     int uninstall_mode = 0;                                   // 1 ask (window), 2 keep settings, 3 delete everything
     std::vector<wstr> adds; wstr dir, docs, preset, stack, mod_add, mod_del, cache_to, save_preset, del_preset, ren_from, ren_to; int tab = 0; bool apply = false, uninstall = false, vanilla = false, migrate = false, status = false, quick = false;
-    std::vector<wstr> sets; wstr mods_arg = L"?", move_to, dlss_arg = L"?";
+    std::vector<wstr> sets; wstr mods_arg = L"?", move_to, dlss_arg = L"?", unsaved;
 #ifdef MATERIA_SCREENSHOTS
     bool demo = false;
 #endif
@@ -6245,6 +6276,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
             for (int k = 0; k < 4 && eq != wstr::npos; ++k) if (ieq(kv.substr(0, eq), FOV_KEY_IDS[k])) g_key_cli[k] = kv.substr(eq + 1);
         }
         else if (a == L"--stack" && i + 1 < argc) stack = argv[++i];
+        else if (a == L"--unsaved" && i + 1 < argc) unsaved = argv[++i];   // a restart with choices not applied yet
         else if (a == L"--set" && i + 1 < argc) sets.push_back(argv[++i]);
         else if (a == L"--custom" && i + 1 < argc) g_custom_cli = argv[++i];
         else if (a == L"--scale" && i + 1 < argc) g_scale_cli = argv[++i];
@@ -6336,12 +6368,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
                 if (k >= 0) { g_base = PR_COUNT + k; load_preset(g_base); for (int s = 0; s < ST_COUNT; ++s) if (ieq(stack, STACKS[s].id)) g_stack = s; }
                 else cli_log(L"unknown preset " + preset);
             }
-            for (const wstr& kv : sets) {
-                size_t eq = kv.find(L'=');
-                int i = eq == wstr::npos ? -1 : opt_index(kv.substr(0, eq).c_str());
-                int c = i < 0 ? -1 : _wtoi(kv.c_str() + eq + 1);
-                if (i >= 0 && c >= 0 && c < nchoices(i)) g_sel[i] = c; else cli_log(L"bad --set " + kv);
-            }
+            apply_sets(sets);
             if (!save_preset.empty()) {
                 wstr e = preset_name_error(trim(save_preset));
                 bool ok = e.empty() && save_as_preset(trim(save_preset));
@@ -6418,6 +6445,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     }
     detect_store();
     load_settings();
+    if (!unsaved.empty()) {                     // the restarted window: the choices from before it, over the saved ones
+        for (int p = 0; p < preset_count(); ++p) if (ieq(unsaved, preset_id(p))) g_base = p;
+        for (int s = 0; s < ST_COUNT; ++s) if (ieq(stack, STACKS[s].id)) g_stack = s;
+        apply_sets(sets);
+    }
     INITCOMMONCONTROLSEX icc = { sizeof(icc), ICC_TAB_CLASSES | ICC_LINK_CLASS | ICC_STANDARD_CLASSES | ICC_BAR_CLASSES | ICC_WIN95_CLASSES | ICC_LISTVIEW_CLASSES };
     InitCommonControlsEx(&icc);
     { wstr t = ini_get(L"Configurator", L"Theme", L"Dark"); for (int i = 0; i < 3; ++i) if (ieq(t, THEME_NAMES[i])) g_theme_pref = i; }
@@ -6443,6 +6475,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     RegisterClassExW(&pc);
     if (!upd_note.empty()) g_startup_note = upd_note; else clean_update_leftovers();
     build_ui(tab);
+    if (!unsaved.empty()) { set_dirty(true); set_status(L"Your choices are still here. Press Apply to save."); }
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
         if (msg.message == WM_KEYDOWN && (msg.wParam == VK_PRIOR || msg.wParam == VK_NEXT) && IsChild(g_main, msg.hwnd)) {

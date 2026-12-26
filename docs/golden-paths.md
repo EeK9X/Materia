@@ -85,3 +85,6 @@ What "works" means for Materia, one test per line. Started with 4.17.0; older be
 - Uninstall sends the mod downloads in Materia's own Mods folder to the Recycle Bin, if you say Yes (UI "are in the Recycle Bin")
 - Materia loads Windows' DLLs from Windows' folder only and starts Windows' programs by full path (Windows test "a DLL lying beside Materia.exe is never loaded", build check, lint)
 - Uninstall also removes Materia.exe from a folder with a % in its name (Windows test)
+- Uninstall keeps a settings file you put in place of one of Materia's (T71)
+- The in-game window never starts a settings file with one option in it: it says to Apply (loader "none is written")
+- Choices not applied yet are still there after Restart as administrator (UI "the new window shows the choices")

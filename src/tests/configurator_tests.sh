@@ -1318,5 +1318,13 @@ rm "$MX/Mods/dl/extra"; luma3 "$OUT"; ln -s "$OUT" "$MX/Mods/dl2"; mx --add "$(d
 check "T70 the folder is itself a link" '[ $RC -ne 0 -a "$(cat "$OUT/keep.txt")" = precious -a -f "$OUT/dxgi.dll" ]'
 mx --add "$(dw "$MX/Mods/dl")"; check "T70 without links it goes in" '[ $RC -eq 0 -a -f "$MX/Mods/Luma/dxgi.dll" ]'
 
+echo "== T71 Uninstall keeps a settings file you put in place of Materia's"
+fresh t71; mx --apply
+for f in ff7_cvars ff7_cvars_dx11 ff7_cvars_dx12 ff7_cvars_test; do printf 'r.Mine 1' > "$GX/$f.txt"; done
+mx --uninstall-game
+check "T71 each one is still there, as it was" '[ $RC -eq 0 -a "$(cat "$GX/ff7_cvars.txt" "$GX/ff7_cvars_dx11.txt" "$GX/ff7_cvars_dx12.txt" "$GX/ff7_cvars_test.txt")" = "r.Mine 1r.Mine 1r.Mine 1r.Mine 1" -a ! -e "$GX/ff7r_loader.ini" ]'
+fresh t71b; mx --apply; printf '; FF7R anti-placebo test. While this file exists\r\nt.MaxFPS 30\r\n' > "$GX/ff7_cvars_test.txt"; mx --uninstall-game
+check "T71 Materia's own settings and test files go" '[ $RC -eq 0 ] && [ -z "$(ls "$GX" | grep "^ff7_cvars")" ]'
+
 echo; echo "TOTAL FAILURES: $FAIL"
 [ $FAIL -eq 0 ]
