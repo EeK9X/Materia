@@ -5,7 +5,6 @@
 // ff7_cvars_user.txt. Nothing is written outside these folders unless the user asks for a settings copy:
 // [Materia] Copy=<folder> (default %APPDATA%\Materia Settings). The copy mirrors Materia.ini, ff7r_loader.ini and
 // ff7_cvars_user.txt on every save (never logs or caches) and is what a new copy restores from.
-// Materia 4.3-4.7 could share settings in %LOCALAPPDATA%\Materia: those are offered once to move into this folder.
 
 static wstr g_restore_game_from;    // a restore picked before the game folder was known: game files come from here
 
@@ -79,47 +78,6 @@ static void restore_pending_game_files() {
     g_restore_game_from.clear();
 }
 
-// ---------------------------------------------------------------- moving from 4.3-4.7
-// Settings in Materia's folder (Materia.ini next to the exe) move into Data\.
-static void move_legacy_ini() {
-    wstr old = g_self_dir + L"Materia.ini";
-    if (!is_file(old) || is_file(app_ini())) return;
-    mkdirs(data_dir());
-    MoveFileExW(old.c_str(), app_ini().c_str(), MOVEFILE_COPY_ALLOWED);
-}
-// Every key of 'from' that 'to' doesn't have yet.
-static void merge_ini(const wstr& from, const wstr& to) {
-    std::vector<wchar_t> names(1 << 16);
-    DWORD n = GetPrivateProfileSectionNamesW(names.data(), (DWORD)names.size(), from.c_str());
-    for (const wchar_t* s = names.data(); s < names.data() + n && *s; s += wcslen(s) + 1) {
-        std::vector<wchar_t> sec(1 << 18);
-        DWORD m = GetPrivateProfileSectionW(s, sec.data(), (DWORD)sec.size(), from.c_str());
-        for (const wchar_t* kv = sec.data(); kv < sec.data() + m && *kv; kv += wcslen(kv) + 1) {
-            const wchar_t* eq = wcschr(kv, L'=');
-            if (!eq || eq == kv) continue;
-            wstr key(kv, eq - kv);
-            if (ini_read(to, s, key.c_str()).empty()) ini_write(to, s, key.c_str(), eq + 1);
-        }
-    }
-}
-// %LOCALAPPDATA%\Materia\Materia.ini from 4.3-4.7. ask=false (command line): move without asking.
-static bool migrate_shared(HWND h, bool ask) {
-    wstr old = shared_ini_path();
-    if (!is_file(old) || (ask && !ini_read(app_ini(), L"Materia", L"SharedAsked").empty())) return false;
-    wstr dir = old.substr(0, old.find_last_of(L'\\'));
-    if (ask && td_message_box(h, (L"Settings from an older Materia are in:\n" + dir + L"\n\nMove them into this folder? "
-                               L"Materia now keeps everything in its own folder.").c_str(), APP_TITLE, MB_YESNO | MB_ICONQUESTION) != IDYES) {
-        mkdirs(data_dir()); WritePrivateProfileStringW(L"Materia", L"SharedAsked", L"1", app_ini().c_str());
-        return false;
-    }
-    mkdirs(data_dir());
-    merge_ini(old, app_ini());
-    WritePrivateProfileStringW(L"Materia", L"SharedAsked", nullptr, app_ini().c_str());
-    DeleteFileW(old.c_str());
-    RemoveDirectoryW(dir.c_str());
-    return true;
-}
-
 // ---------------------------------------------------------------- dialogs
 static void restore_settings(HWND h);
 // A path for dialogs: under the user's folder it starts there ("AppData\Roaming\Materia Settings").
@@ -164,7 +122,6 @@ static void first_run() {
     wstr s = ini_read(app_ini(), L"Materia", L"Settings");
     if (ieq(s, L"Portable")) return;
     mkdirs(data_dir());
-    if (!s.empty()) { WritePrivateProfileStringW(L"Materia", L"Settings", L"Portable", app_ini().c_str()); return; }   // "Shared" (4.3-4.7)
     wstr def = default_copy_dir();
     if (is_file(def + L"Materia.ini") &&
         td_message_box(nullptr, (L"Restore your settings from " + short_path(def) + L"?").c_str(), APP_TITLE, MB_YESNO | MB_ICONQUESTION) == IDYES) {
@@ -268,7 +225,6 @@ static bool close_other_instances() {
 static void remove_own_data() {
     const wstr d = data_dir();
     clean_update_dir();
-    remove_old_token();
     for (const wchar_t* f : { L"Materia.ini", L"Materia.ini.tmp", L"checked.txt", L"settings.pre-update.Materia.ini", L"settings.pre-update.ff7r_loader.ini" }) {
         SetFileAttributesW((d + f).c_str(), FILE_ATTRIBUTE_NORMAL); DeleteFileW((d + f).c_str());
     }
@@ -287,8 +243,6 @@ static bool full_uninstall(const UninstallPlan& p, wstr& summary) {
     wstr msg;
     if (!uninstall_all(msg)) { summary = msg; return false; }
     wstr removed;
-    wstr old = shared_ini_path();
-    if (is_file(old)) { DeleteFileW(old.c_str()); RemoveDirectoryW(old.substr(0, old.find_last_of(L'\\')).c_str()); removed += L"\n" + old; }
     if (!p.keep) { wstr c = copy_dir(); remove_settings_copy(c, removed); if (!ieq(c, default_copy_dir())) remove_settings_copy(default_copy_dir(), removed); }
     if (p.dlss_off) switch_dlss_indicator(nullptr, false);
     wstr mods = mods_dir();

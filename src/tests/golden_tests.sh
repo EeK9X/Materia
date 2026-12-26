@@ -12,8 +12,7 @@ GD="$(cd "$(dirname "$0")" && pwd)/golden"
 export WINEDEBUG=-all
 WINE="${WINE:-wine64}"
 T=$B/golden; M=$T/Materia; MD=$M/Mods; G=$T/game/End/Binaries/Win64; D=$T/docs
-rm -rf "$T"; mkdir -p "$G" "$D" "$M" "$T/shared" "$T/game/.egstore"
-export MATERIA_HOME="$("$WINE" winepath -w "$T/shared" | tr -d '\r')"
+rm -rf "$T"; mkdir -p "$G" "$D" "$M" "$T/game/.egstore"
 GW="$("$WINE" winepath -w "$G" | tr -d '\r')"; DW="$("$WINE" winepath -w "$D" | tr -d '\r')"
 FAIL=0
 ok()   { echo "PASS $*"; }

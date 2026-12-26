@@ -36,7 +36,7 @@ Xvfb "$DISPLAY" -screen 0 6400x5200x24 >/dev/null 2>&1 & XP=$!
 trap 'kill $XP 2>/dev/null; env -i PATH=/usr/bin:/bin WINEPREFIX="$PFX" wineserver -k 2>/dev/null || true' EXIT
 sleep 2
 W() { env -i PATH=/usr/bin:/bin HOME="$HOME" DISPLAY="$DISPLAY" XDG_RUNTIME_DIR=/tmp/xdg WINEPREFIX="$PFX" WINEDEBUG=-all \
-      MATERIA_HOME='D:\Shared' "${WINE:-/usr/bin/wine}" "$@"; }
+      "${WINE:-/usr/bin/wine}" "$@"; }
 materia() { (cd "$M" && W 'D:\Materia\Materia.exe' --dir "$GW" --docs 'D:\Documents' "$@" >/dev/null 2>&1); }
 mkdir -p -m700 /tmp/xdg
 # Windows 11 draws the list and log scroll bars dark; Wine has no dark theme. Turn off Wine's light theme and give the

@@ -163,8 +163,7 @@ Back up settings     Options, Back up settings: copies Materia.ini, ff7r_loader.
 SETTINGS COPY
 Off by default. Options, Settings copy: keep a copy in %APPDATA%\Materia Settings or a folder you choose. It is
 updated on every save (not logs). A new Materia offers to restore it on first start; for
-another folder use Options, Restore settings. Coming from Materia 4.3-4.7: say Yes when Materia offers to move the settings
-from %LOCALAPPDATA%\Materia into its folder.
+another folder use Options, Restore settings.
 
 
 UPDATES

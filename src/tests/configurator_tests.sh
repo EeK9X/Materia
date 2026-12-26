@@ -13,8 +13,7 @@ export MATERIA_TEST_NVDRIVER=61664          # an NVIDIA PC with a current driver
 WINE="${WINE:-wine64}"          # set WINE=/usr/lib/wine/wine64 if wine64 is not on PATH
 T=$B/cfgtest; M=$T/Materia; MD=$M/Mods; G=$T/game/End/Binaries/Win64; D=$T/docs
 E="$D/My Games/FINAL FANTASY VII REMAKE/Saved/Config/WindowsNoEditor/Engine.ini"; PK="$T/game/End/Content/Paks/~mods"
-rm -rf "$T"; mkdir -p "$G" "$D" "$M" "$T/shared"
-export MATERIA_HOME="$("$WINE" winepath -w "$T/shared" | tr -d '\r')"   # the shared Materia.ini, kept out of the real profile
+rm -rf "$T"; mkdir -p "$G" "$D" "$M"
 GW="$("$WINE" winepath -w "$G" | tr -d '\r')"; DW="$("$WINE" winepath -w "$D" | tr -d '\r')"
 FAIL=0
 ok()   { echo "PASS $*"; }
@@ -328,9 +327,6 @@ run --apply --stack DX11 --set DLSSPreset=9
 check "T12b the last model, O, can be picked" '[ $RC -eq 0 -a "$(lt "DlssPreset = \"O\"")" = 1 ] && ! grep -q "bad --set" $T/cli.log'
 run --apply --stack DX11 --set DLSSPreset=0
 rm -rf $G/Luma
-sed -i 's/^Upscale=.*/Upscale=DLSS Performance (49%)\r/' $G/ff7r_loader.ini
-run --apply --stack DX11
-check "T12b 4.1 choice names still load" 'grep -q "r.DynamicRes.MinScreenPercentage 50" $G/ff7_cvars_dx11.txt'
 run --apply --stack DX11 --preset recommended
 
 echo "== T13 hand-made cvar file kept once, presets, notes"
@@ -342,8 +338,6 @@ check "T13 vanilla preset: empty dx11 payload" '[ $(grep -v "^;" $G/ff7_cvars_dx
 run --apply --preset recommended --stack DX11
 check "T13 recommended matched" 'grep -q "preset match 1" $T/cli.log'
 check "T13 recommended shadows" 'grep -q "r.Shadow.MaxResolution 4096" $G/ff7_cvars_dx11.txt'
-run --apply --preset highend --stack DX11
-check "T13 old highend id = recommended" 'grep -q "preset match 1" $T/cli.log'
 check "T13 labels saved" '[ "$(iniget Configurator FrameCap)" = "120 fps (max, for 144 Hz+ VRR)" ]'
 check "T13 no HDR peak option" '[ -z "$(iniget Configurator HDRPeak)" ]'
 check "T13 recommended FOV 90" '[ "$(iniget FOV Enabled)" = 1 -a "$(iniget FOV Value)" = 90 ]'
@@ -541,7 +535,6 @@ runw "$G2W" --mod-install NVIDIA --allow-unverified --stack DX12
 runw "$G2W" --apply --stack DX12 --save-preset "Shared one" --settings-copy appdata
 check "T21 sorted DLSS installed from the library" '[ $RC -eq 0 -a "$(cat $G2/nvngx_dlss.dll)" = SR4 -a "$(cat $G2/nvngx_dlssg.dll)" = FG4 ]'
 check "T21 settings copy written" 'grep -q "^settings copy: .*settings copy" $T/cli.log && tr -d "\r" < "$SC/Materia.ini" | grep -q "^Mods=.*Mod Library" && grep -q "^Game=" "$SC/Materia.ini" && [ -f "$SC/ff7r_loader.ini" ]'
-check "T21 nothing written outside the folder otherwise" '[ ! -e $T/shared/Materia.ini ]'
 M3="$T/Materia 4.4 (new download)"; mkdir -p "$M3"; cp $M/Materia.exe $M/version.dll "$M3/"
 m3(){ ( cd "$M3" && timeout 120 "$WINE" "$M3/Materia.exe" --docs "$DW" "$@" ); RC=$?; tr -d '\r' < "$M3/materia_cli.log" > $T/cli.log; }
 m3 --restore-from "$SCW" --status
@@ -558,18 +551,17 @@ runw "$G2W" --settings-copy "$SCW\\Materia.ini\\copy"
 check "T21 a folder that can't be written to leaves the settings copy where it was" 'grep -q "^settings copy: .*settings copy.$" $T/cli.log && ! tr -d "\r" < $M/Data/Materia.ini | grep -q "^Copy=.*Materia.ini"'
 
 echo "== T22 move the Mods folder, portable copies, scale pins r.ScreenPercentage"
-M4="$T/Materia portable"; mkdir -p "$M4/Mods/Luma" "$M4/Mods/Async"; cp $M/Materia.exe $M/version.dll "$M4/"; printf X > "$M4/Mods/Luma/note.txt"
-printf '[Materia]\r\nSettings=Portable\r\n' > "$M4/Materia.ini"          # 4.7 layout: Materia.ini next to the exe
+M4="$T/Materia portable"; mkdir -p "$M4/Data" "$M4/Mods/Luma" "$M4/Mods/Async"; cp $M/Materia.exe $M/version.dll "$M4/"; printf X > "$M4/Mods/Luma/note.txt"
+printf '[Materia]\r\nSettings=Portable\r\n' > "$M4/Data/Materia.ini"
 m4(){ ( cd "$M4" && timeout 120 "$WINE" "$M4/Materia.exe" --docs "$DW" "$@" ); RC=$?; tr -d '\r' < "$M4/materia_cli.log" > $T/cli.log; }
 NEWM="$T/Moved Mods"
 m4 --dir "$G2W" --move-mods "$("$WINE" winepath -w "$NEWM" | tr -d '\r')"
 check "T22 downloads and empty mod folders moved" '[ -f "$NEWM/Luma/note.txt" -a -d "$NEWM/Async" -a ! -e "$M4/Mods/Luma" ]'
-check "T22 moved folder in use" 'grep -q "^Mods folder: .*Moved Mods" $T/cli.log && tr -d "\r" < "$M4/Data/Materia.ini" | grep -q "^Mods=.*Moved Mods" && [ ! -e "$M4/Materia.ini" ]'
+check "T22 moved folder in use" 'grep -q "^Mods folder: .*Moved Mods" $T/cli.log && tr -d "\r" < "$M4/Data/Materia.ini" | grep -q "^Mods=.*Moved Mods"'
 NEWM2="$T/Moved Mods 2"; mkdir -p "$NEWM/Holiday" "$NEWM/renodx build"; printf photo > "$NEWM/Holiday/a.jpg"; printf tax > "$NEWM/tax.pdf"; printf reno > "$NEWM/renodx build/renodx-ff7remake.addon64"
 m4 --dir "$G2W" --move-mods "$("$WINE" winepath -w "$NEWM2" | tr -d '\r')"
 check "T22 out of a picked folder only the mods move, whatever their folder's name" '[ -f "$NEWM2/Luma/note.txt" -a -d "$NEWM2/Async" -a -f "$NEWM2/renodx build/renodx-ff7remake.addon64" -a ! -e "$NEWM/Luma" ]'
 check "T22 other files in the old folder stay" '[ "$(cat "$NEWM/Holiday/a.jpg")" = photo -a "$(cat "$NEWM/tax.pdf")" = tax -a ! -e "$NEWM2/tax.pdf" -a ! -e "$NEWM2/Holiday" ]'
-check "T22 no shared settings written" '[ ! -e $T/shared/Materia.ini ]'
 runw "$G2W" --apply --stack DX11 --set Upscale=3
 check "T22 fixed DLSS scale pins r.ScreenPercentage 100" 'grep -q "r.DynamicRes.MinScreenPercentage 58" $G2/ff7_cvars_dx11.txt && grep -A1 "CPUBoundScreenPercentage 58" $G2/ff7_cvars_dx11.txt | grep -q "r.ScreenPercentage 100"'
 
@@ -644,9 +636,6 @@ python3 -I "$(dirname "$0")/update_server.py" $U 18431 & S1=$!
 python3 -I "$(dirname "$0")/update_server.py" $UE 18432 & S2=$!
 sleep 1
 B1=http://127.0.0.1:18431/; B2=http://127.0.0.1:18432/
-printf '[Update]\r\nTokenEnc=00ff\r\n' > $M/Data/update.ini
-run --status
-check "T26 access token from a private build deleted on start" '[ ! -e $M/Data/update.ini -a -f $M/Data/Materia.ini ]'
 V=$(grep -o 'define APP_VERSION L"[0-9.]*"' "$(dirname "$0")/../configurator/ff7r_configurator.cpp" | grep -o '[0-9][0-9.]*')
 VMAJ=${V%%.*}; VMIN=$(echo $V | cut -d. -f2)
 latest $U $V Materia-$V-portable.zip ""
@@ -729,26 +718,16 @@ kill $S1 $S2 2>/dev/null; wait $S1 $S2 2>/dev/null
 cp $T/Materia-cur.exe $M/Materia.exe; rm -f $MD/Luma/keep.txt; rm -rf $M/Data/settings.pre-update.*
 fi
 
-echo "== T27 moving from 4.3-4.7: shared settings in %LOCALAPPDATA%"
-M5="$T/Materia old shared"; mkdir -p "$M5"; cp $M/Materia.exe $M/version.dll "$M5/"
-printf '[Materia]\r\nSettings=Shared\r\n' > "$M5/Materia.ini"
-printf '[Materia]\r\nGame=%s\r\nMods=%s\r\n[Approved]\r\nabc123=Luma\r\n' "$G2W\\" "$("$WINE" winepath -w "$LIB2" | tr -d '\r')\\" > $T/shared/Materia.ini
-m5(){ ( cd "$M5" && timeout 120 "$WINE" "$M5/Materia.exe" --docs "$DW" "$@" ); RC=$?; tr -d '\r' < "$M5/materia_cli.log" > $T/cli.log; }
-m5 --migrate-shared --status
-check "T27 shared settings moved into Data" '[ $RC -eq 0 ] && tr -d "\r" < "$M5/Data/Materia.ini" | grep -q "^abc123=Luma" && grep -q "^Mods folder: .*Mod Library" $T/cli.log'
-check "T27 old files gone" '[ ! -e $T/shared/Materia.ini -a ! -e "$M5/Materia.ini" ]'
-
 echo "== T28 full uninstall: keep settings, delete everything"
 G4=$T/game4/End/Binaries/Win64; mkdir -p $G4; cp $G2/ff7remake_.exe $G4/; G4W="$("$WINE" winepath -w $G4 | tr -d '\r')"
 M6="$T/Materia keep"; mkdir -p "$M6"; cp $M/Materia.exe $M/version.dll "$M6/"; printf r > "$M6/Materia README.txt"; cp "$ROOT/LICENSE" "$M6/LICENSE.txt"
 SC6="$T/copy6"; export MATERIA_SETTINGS_COPY="$("$WINE" winepath -w "$SC6" | tr -d '\r')"
 m6(){ ( cd "$M6" && timeout 120 "$WINE" "$M6/Materia.exe" --docs "$DW" "$@" ); RC=$?; tr -d '\r' < "$M6/materia_cli.log" > $T/cli.log; }
 m6 --dir "$G4W" --apply --stack DX11 --save-preset "Keep me"
-printf '[Materia]\r\nGame=x\r\n' > $T/shared/Materia.ini
 m6 --dir "$G4W" --uninstall keep
 check "T28 keep: game cleaned" '[ $RC -eq 0 ] && grep -q "^full-uninstall: OK" $T/cli.log && [ ! -e $G4/ff7r_loader.ini -a ! -e $G4/xinput1_3.dll ]'
 check "T28 keep: settings saved outside" 'grep -q "Keep me" "$SC6/Materia.ini" && [ -f "$SC6/ff7r_loader.ini" ]'
-check "T28 keep: own files and old shared settings gone" '[ ! -e "$M6/Data" -a ! -e "$M6/version.dll" -a ! -e "$M6/Materia README.txt" -a ! -e "$M6/LICENSE.txt" -a ! -e "$M6/Mods" -a ! -e $T/shared/Materia.ini ]'
+check "T28 keep: own files gone" '[ ! -e "$M6/Data" -a ! -e "$M6/version.dll" -a ! -e "$M6/Materia README.txt" -a ! -e "$M6/LICENSE.txt" -a ! -e "$M6/Mods" ]'
 M7="$T/Materia delete"; mkdir -p "$M7"; cp $M/Materia.exe $M/version.dll "$M7/"; printf keep > "$T/unrelated.txt"; printf 'MIT License' > "$M7/LICENSE.txt"
 PM="$T/Picked mods"; mkdir -p "$PM/Holiday" "$PM/empty" "$PM/Async"; printf photo > "$PM/Holiday/a.jpg"; printf tax > "$PM/tax.pdf"; PMW="$("$WINE" winepath -w "$PM" | tr -d '\r')"
 m7(){ ( cd "$M7" && timeout 120 "$WINE" "$M7/Materia.exe" --docs "$DW" "$@" ); RC=$?; tr -d '\r' < "$M7/materia_cli.log" > $T/cli.log; }

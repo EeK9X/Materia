@@ -13,7 +13,7 @@ V=$(grep -o 'define APP_VERSION L"[0-9.]*"' "$(dirname "$0")/../configurator/ff7
 TOTAL=0
 run_at() {   # run_at <WxH> <dpi> <name>
     local geo=$1 dpi=$2 name=$3 disp
-    local T=$B/uitest-$name; rm -rf "$T"; mkdir -p "$T/Materia" "$T/game/End/Binaries/Win64" "$T/docs" "$T/shared"
+    local T=$B/uitest-$name; rm -rf "$T"; mkdir -p "$T/Materia" "$T/game/End/Binaries/Win64" "$T/docs"
     cp "$B/Materia.exe" "$B/version.dll" "$T/Materia/"
     ln "$B/ff7remake_.exe" "$T/game/End/Binaries/Win64/" 2>/dev/null || cp "$B/ff7remake_.exe" "$T/game/End/Binaries/Win64/"
     Xvfb -displayfd 3 -screen 0 ${geo}x24 3>"$T/display" >/dev/null 2>&1 & local XP=$!       # a free display number
@@ -21,7 +21,6 @@ run_at() {   # run_at <WxH> <dpi> <name>
     export DISPLAY=$disp
     "$WINE" reg add 'HKCU\Control Panel\Desktop' /v LogPixels /t REG_DWORD /d $dpi /f >/dev/null 2>&1
     "$WS" -w 2>/dev/null
-    export MATERIA_HOME="$("$WINE" winepath -w "$T/shared" | tr -d '\r')"
     local wexe wgame wdocs; wexe=$("$WINE" winepath -w "$T/Materia/Materia.exe" | tr -d '\r')
     wgame=$("$WINE" winepath -w "$T/game/End/Binaries/Win64" | tr -d '\r'); wdocs=$("$WINE" winepath -w "$T/docs" | tr -d '\r')
     mkdir -p "$T/builds"                                                    # the stand-in update server for the check at startup
