@@ -39,18 +39,18 @@ impl Main {
         let p = ui.colors();
         let y = v.y + 16.0;
         let (text, tone) = self.look.over.summary.clone();
-        ui.text_cut(&text, rect(24.0, y, 470.0, 32.0), Font::Heading, style(p, tone), LEFT);
-        if ui.button(ID_REFRESH, rect(502.0, y, 100.0, 32.0), "Refresh", Kind::Normal) {
+        ui.text_cut(&text, rect(24.0, y, 450.0, 32.0), Font::Heading, style(p, tone), LEFT);
+        if ui.button(ID_REFRESH, rect(484.0, y, 100.0, 32.0), "Refresh", Kind::Normal) {
             self.core.library.replace(None);
             self.refresh();
             self.tell("Mods list refreshed.");
         }
         ui.tip("Looks at the Mods folder again, after you add or remove files.");
-        if ui.button(ID_DLSS, rect(610.0, y, 140.0, 32.0), "DLSS folder\u{2026}", Kind::Normal) {
+        if ui.button(ID_DLSS, rect(592.0, y, 142.0, 32.0), "DLSS folder\u{2026}", Kind::Normal) {
             self.pick_dlss_folder();
         }
         ui.tip("A folder of NVIDIA DLSS files you share between games, like DLSSX's output.");
-        if ui.button(ID_FOLDER, rect(758.0, y, 178.0, 32.0), "Change Mods folder\u{2026}", Kind::Normal) {
+        if ui.button(ID_FOLDER, rect(742.0, y, 194.0, 32.0), "Change Mods folder\u{2026}", Kind::Normal) {
             self.pick_mods_folder();
         }
         ui.tip("Any folder for your mod downloads.");

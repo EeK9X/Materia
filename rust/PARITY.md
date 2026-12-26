@@ -1,6 +1,6 @@
 # Materia 4.17.1 and the Rust preview, side by side
 
-**Same**, **changed** (on purpose) or **left out**. Tests: `cli` = `tests/app_tests.sh`, the C++ version's own scenario tests (T1 to T70) run against the Rust program; `ui` = `app/examples/uitest.rs`, the real window under Wine; `unit` = `cargo test -p materia`; `loader` = `cargo test` in `loader/`; `appkit` = the shared parts' own tests. No test has run in the real game.
+**Same**, **changed** (on purpose) or **left out**. Tests: `cli` = `tests/app_tests.sh`, the C++ version's own scenario tests (T1 to T70) run against the Rust program; `ui` = `app/examples/uitest.rs`, the real window under Wine and on GitHub's Windows; `compare` = `tests/compare.py`, both versions with the same choices in the same made-up game; `unit` = `cargo test -p materia`; `loader` = `cargo test` in `loader/`; `appkit` = the shared parts' own tests. No test has run in the real game.
 
 ## What "Materia works" means (docs/golden-paths.md)
 
@@ -16,12 +16,12 @@
 | Quick setup, held downloads, files changed by hand | same | cli T31, T33, T46, T48, T55 |
 | Mods folder anywhere, moving it, running without downloads | same | cli T17, T19, T22, T47; ui `mods` |
 | A stop in the middle of an install loses no original | same | cli T34 |
-| Every setting writes the same lines to the same files | same | unit (every option and preset), cli T11 to T14, T44 |
+| Every setting writes the same lines to the same files | same | compare (60 sets of choices in each of the five graphics modes); unit; cli T11 to T14, T44 |
 | Engine.ini: UTF-16, existing sections, unreadable or without a backup is left alone | same | cli T11, T54, T68 |
 | Presets: built-in, saved, renamed, deleted, any script | same | cli T13, T13b, T53; ui `setup` |
 | Start through Steam or Epic, `-dx11` only when needed, Windows HDR on and off | same | cli T18; HDR switch: not testable under Wine |
 | After a game update: note from the loader, Apply is the retry | same | cli T37 |
-| Shader cache: move, back, undone when Windows refuses; closing and Uninstall wait | same | cli T20; ui `tools` (Wine can't link folders, so only the undo ran) |
+| Shader cache: move, back, undone when Windows refuses; closing and Uninstall wait | same | cli T20; ui `tools` (moved and back on Windows; Wine can't link folders, there only the undo runs) |
 | DLSS indicator in this game or every game | same | cli T23; ui `tools`; loader |
 | Restore vanilla and Uninstall: only Materia's files, originals back, the user's stay | same | cli T10, T15, T32, T62, T63, T66, T67; ui `uninstall` |
 | Settings copy, backup and restore | same, other names: `Materia-Rust Settings` | ui `options`, `first`; appkit |
@@ -63,6 +63,7 @@
 | Engine.ini block and backups | changed: own marks and own ending, so the two versions can't mix them up |
 | `xinput1_3.dll`, `ff7r_loader.ini`, `ff7_cvars*.txt` | same names, because the game and other mods look for them. When the normal Materia is in the game, the preview changes nothing there (ui `guard`: every file and date unchanged) |
 | `Data\Materia.ini` | same format, in the preview's own folder; the first start offers to read the normal version's |
+| `ff7r_loader.ini` | changed: comments and the loader's own default values are written too |
 | Loader file beside the program | changed: `materia_loader.dll` |
 
 ## Left out
