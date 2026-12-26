@@ -47,7 +47,11 @@ impl Main {
         let links = [
             ("Source code", REPO, "Opens the source code in your browser"),
             ("License", "GNU GPL v3", "Opens the license on GitHub in your browser"),
-            ("Bug or idea", "Send feedback", "Opens a new GitHub issue with your Materia and Windows versions filled in. Nothing is sent until you submit it there."),
+            (
+                "Bug or idea",
+                "Send feedback",
+                "Opens a new GitHub issue with your Materia and Windows versions filled in. Nothing is sent until you submit it there.",
+            ),
             ("Administrator", "When Windows asks, and why", "Materia runs without administrator rights."),
             ("Support", "Buy me a coffee on Ko-fi", "Opens ko-fi.com/eek9x in your browser"),
         ];

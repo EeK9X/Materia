@@ -107,7 +107,8 @@ pub fn recycle(path: &str) -> bool {
 }
 fn file_date(p: &str) -> String {
     let Some(s) = stat(p) else { return String::new() };
-    let ft = windows::Win32::Foundation::FILETIME { dwLowDateTime: s.time as u32, dwHighDateTime: (s.time >> 32) as u32 };
+    let ft =
+        windows::Win32::Foundation::FILETIME { dwLowDateTime: s.time as u32, dwHighDateTime: (s.time >> 32) as u32 };
     let mut t = Default::default();
     let mut b = [0u16; 64];
     let format = Wide::new("MMM d, yyyy");
@@ -143,9 +144,11 @@ impl Core {
         let work = format!("{mods}_adding\\");
         // A run that stopped half way may have left a download there.
         if exists(&work) && !recycle(&work) {
-            return Err("Couldn't clear Mods\\_adding, left from an interrupted Install\u{2026}. Move or delete that folder, \
+            return Err(
+                "Couldn't clear Mods\\_adding, left from an interrupted Install\u{2026}. Move or delete that folder, \
                         then try again."
-                .into());
+                    .into(),
+            );
         }
         let is_folder = is_dir(&path);
         let stem = if is_folder { &name } else { name.rsplit_once('.').map_or(name.as_str(), |s| s.0) };
@@ -162,7 +165,9 @@ impl Core {
                 return Err(format!("{name} holds more than one mod's download. Pick the mod's own folder."));
             }
             if detect_folder(&d).is_none() {
-                return Err(format!("{name} isn't a mod Materia knows. Pick the folder you extracted the download to."));
+                return Err(format!(
+                    "{name} isn't a mod Materia knows. Pick the folder you extracted the download to."
+                ));
             }
             if tree_size(&d) > MAX_DOWNLOAD {
                 return Err(format!("{name} is too big for one mod's download. Pick the mod's own folder."));
@@ -338,7 +343,8 @@ impl Core {
     }
     /// Replace what is there? None: nothing to ask, since nothing is there or NVIDIA files only add to each other.
     pub fn ask_replace(&self, a: &Download) -> Option<Ask> {
-        let ask = |heading: String, text: String, yes, no, yes_default| Some(Ask { heading, text, yes, no, yes_default });
+        let ask =
+            |heading: String, text: String, yes, no, yes_default| Some(Ask { heading, text, yes, no, yes_default });
         let bin = if a.old.is_empty() { "" } else { " The old files go to the Recycle Bin." };
         let name = MODS[a.m].name;
         if a.m == NVIDIA {
@@ -452,11 +458,8 @@ impl Core {
         }
         delete_tree(&a.work);
         self.forget_scans();
-        let extra = if a.dropped.is_empty() {
-            String::new()
-        } else {
-            format!(", not needed: {}", list_text(&a.dropped, 40))
-        };
+        let extra =
+            if a.dropped.is_empty() { String::new() } else { format!(", not needed: {}", list_text(&a.dropped, 40)) };
         self.log(&format!("add download: {} -> Mods\\{} ({}){extra}", a.name, d.id, a.verdict.text()));
         let bin = if a.old.is_empty() { "" } else { " The old files are in the Recycle Bin." };
         Ok(format!("{} added to Mods\\{}.{bin}", d.name, d.id))

@@ -387,12 +387,12 @@ impl Core {
                 .into();
         };
         let mut out = format!("Last game start: {}\r\n", local_time(stat(&p).map_or(0, |s| s.time)));
-        let shown = log
-            .lines()
-            .map(|l| if l.starts_with('[') && l.as_bytes().get(9) == Some(&b']') { l.get(11..).unwrap_or("") } else { l })
-            .filter(|l| {
-                (l.starts_with("sig ") && !l.contains("found  RVA")) || KEYS.iter().any(|k| l.contains(k))
-            });
+        let shown =
+            log.lines()
+                .map(|l| {
+                    if l.starts_with('[') && l.as_bytes().get(9) == Some(&b']') { l.get(11..).unwrap_or("") } else { l }
+                })
+                .filter(|l| (l.starts_with("sig ") && !l.contains("found  RVA")) || KEYS.iter().any(|k| l.contains(k)));
         for l in shown.take(80) {
             out += &format!("{l}\r\n");
         }

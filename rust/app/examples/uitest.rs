@@ -104,7 +104,9 @@ fn is_window(w: HWND) -> bool {
 fn read(p: impl AsRef<Path>) -> String {
     let b = fs::read(p).unwrap_or_default();
     match b.strip_prefix(&[0xFF, 0xFE]) {
-        Some(w) => String::from_utf16_lossy(&w.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>()),
+        Some(w) => {
+            String::from_utf16_lossy(&w.as_chunks().0.iter().map(|c| u16::from_le_bytes(*c)).collect::<Vec<_>>())
+        }
         None => String::from_utf8_lossy(&b).into_owned(),
     }
 }
@@ -377,7 +379,9 @@ fn luma(to: &Path) {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [from, work, what, shots @ ..] = &args[..] else { panic!("uitest <files> <work folder> all|sizes|shots [pictures]") };
+    let [from, work, what, shots @ ..] = &args[..] else {
+        panic!("uitest <files> <work folder> all|sizes|shots [pictures]")
+    };
     let mut t = Test {
         from: from.replace('/', "\\").into(),
         work: work.replace('/', "\\").into(),
@@ -417,8 +421,12 @@ fn title(w: HWND) -> String {
     String::from_utf16_lossy(&t[..n])
 }
 fn names(dir: &Path) -> Vec<String> {
-    let mut v: Vec<String> =
-        fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    let mut v: Vec<String> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
     v.sort();
     v
 }
@@ -447,7 +455,16 @@ fn first_start(t: &mut Test) {
     // there first, so this is for Windows.
     let windows = std::env::var_os("WINEPREFIX").is_none();
     if windows {
-        let planted = ["uxtheme.dll", "dwmapi.dll", "version.dll", "winmm.dll", "comctl32.dll", "bcrypt.dll", "winhttp.dll", "userenv.dll"];
+        let planted = [
+            "uxtheme.dll",
+            "dwmapi.dll",
+            "version.dll",
+            "winmm.dll",
+            "comctl32.dll",
+            "bcrypt.dll",
+            "winhttp.dll",
+            "userenv.dll",
+        ];
         planted.iter().for_each(|f| write(t.dir.join(f), "not a program"));
     }
     let before = picture(&old);
@@ -721,7 +738,10 @@ fn options(t: &mut Test) {
     t.answer("Settings saved", OK, "Back up settings says where");
     let made = names(&outside);
     let dir = outside.join(made.first().cloned().unwrap_or_default());
-    t.check(dir.join("Materia.ini").is_file() && dir.join("ff7r_loader.ini").is_file(), "the backup has both settings files");
+    t.check(
+        dir.join("Materia.ini").is_file() && dir.join("ff7r_loader.ini").is_file(),
+        "the backup has both settings files",
+    );
     t.press(w, THEME, "Dark");
     t.stop();
     t.env.retain(|e| e.0 != "APPKIT_TEST_PICK");
@@ -742,7 +762,10 @@ fn options(t: &mut Test) {
     t.press_later(w, COPY);
     t.answer("Keep a copy of your settings", 101, "Settings copy asks where");
     let copy = dir.join("Materia-Rust Settings");
-    t.check(until(3000, || copy.join("Materia.ini").is_file() && copy.join("ff7r_loader.ini").is_file()), "the copy is there");
+    t.check(
+        until(3000, || copy.join("Materia.ini").is_file() && copy.join("ff7r_loader.ini").is_file()),
+        "the copy is there",
+    );
     t.press(w, THEME, "Dark");
     t.check(until(2000, || read(copy.join("Materia.ini")).contains("Theme=Dark")), "a change goes into the copy too");
     t.shot("options with a copy");
@@ -761,7 +784,10 @@ fn options(t: &mut Test) {
         t.press(w, LINK + i, "a link");
     }
     let l = t.links();
-    t.check(l.contains("Materia/tree/rust") && l.contains("LICENSE") && l.contains("issues/new"), "the links open their pages");
+    t.check(
+        l.contains("Materia/tree/rust") && l.contains("LICENSE") && l.contains("issues/new"),
+        "the links open their pages",
+    );
     t.press_later(w, LINK + 3);
     t.answer("without administrator rights", OK, "About says when Windows asks for administrator rights");
 }
@@ -816,7 +842,8 @@ fn uninstall(t: &mut Test) {
     t.settled("");
     luma(&t.dir.join("Mods/Luma"));
     // Another portable program shares the folder and its Data folder.
-    for (f, text) in [("Data/settings.ini", "s"), ("Data/saves/1.sav", "s"), ("notes.txt", "n"), ("LICENSE.txt", "MIT")] {
+    for (f, text) in [("Data/settings.ini", "s"), ("Data/saves/1.sav", "s"), ("notes.txt", "n"), ("LICENSE.txt", "MIT")]
+    {
         write(t.dir.join(f), text);
     }
     write(t.game.join("dxgi.dll"), "MINE");
@@ -836,8 +863,12 @@ fn uninstall(t: &mut Test) {
     t.answer("has been removed", OK, "it says that it is gone");
     t.check(until(20_000, || !t.dir.join(EXE).exists()), "the exe is gone, from a folder with a % in its name");
     t.app = None;
-    t.check(picture(&t.game).iter().map(|f| (&f.0, &f.1)).eq(before.iter().map(|f| (&f.0, &f.1))), "the game folder is as it was before");
-    let left: Vec<_> = picture(&t.dir).into_iter().map(|f| f.0.strip_prefix(&t.dir).unwrap().display().to_string()).collect();
+    t.check(
+        picture(&t.game).iter().map(|f| (&f.0, &f.1)).eq(before.iter().map(|f| (&f.0, &f.1))),
+        "the game folder is as it was before",
+    );
+    let left: Vec<_> =
+        picture(&t.dir).into_iter().map(|f| f.0.strip_prefix(&t.dir).unwrap().display().to_string()).collect();
     let mods = left.iter().filter(|f| f.starts_with("Mods")).count();
     let rest: Vec<_> = left.iter().filter(|f| !f.starts_with("Mods")).collect();
     t.check(mods == 4, "the mod downloads stay");
@@ -863,7 +894,10 @@ fn uninstall(t: &mut Test) {
     t.check(until(20_000, || !t.dir.exists()), "the app's folder is gone");
     t.app = None;
     let kept = outside.join("Materia-Rust Settings");
-    t.check(kept.join("Materia.ini").is_file() && kept.join("ff7r_loader.ini").is_file(), "both settings files are kept");
+    t.check(
+        kept.join("Materia.ini").is_file() && kept.join("ff7r_loader.ini").is_file(),
+        "both settings files are kept",
+    );
     t.check(names(&t.game) == ["ff7remake_.exe"], "nothing of Materia is left in the game");
 }
 
@@ -896,7 +930,10 @@ fn update(t: &mut Test) {
     let w = t.window();
     t.shot("updated");
     let now = fs::read(t.dir.join(EXE)).unwrap();
-    t.check(now == exe && fs::read(t.dir.join("materia_loader.dll")).unwrap() == new_dll, "the exe and the loader are the new ones");
+    t.check(
+        now == exe && fs::read(t.dir.join("materia_loader.dll")).unwrap() == new_dll,
+        "the exe and the loader are the new ones",
+    );
     t.check(t.settings().contains("Later=5"), "the settings are as they were");
     t.app = None;
     post(w, WM_CLOSE, 0, 0);

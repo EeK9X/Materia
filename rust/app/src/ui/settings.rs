@@ -18,8 +18,9 @@ const FIELD_X: f32 = 226.0;
 const FIELD: f32 = 198.0;
 
 const KEYS: [&str; 31] = [
-    "None", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12", "NumPlus", "NumMinus", "Num0", "Num1",
-    "Num2", "Num3", "Num4", "Num5", "Num6", "Num7", "Num8", "Num9", "PageUp", "PageDown", "Insert", "Delete", "Home", "End",
+    "None", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12", "NumPlus", "NumMinus", "Num0",
+    "Num1", "Num2", "Num3", "Num4", "Num5", "Num6", "Num7", "Num8", "Num9", "PageUp", "PageDown", "Insert", "Delete",
+    "Home", "End",
 ];
 const KEY_TIPS: [&str; 4] = [
     "Narrower FOV in game (saved).",
@@ -39,8 +40,12 @@ enum Row {
 
 fn page_note(p: Page) -> &'static str {
     match p {
-        Page::Image => "Bloom and Vignette also set Luma's and RenoDX's, and Materia's choice wins at each Apply. Sharpness and grain stay in their menus.",
-        Page::Performance => "Stutter: compile shaders with SCSKiller (Tools) before playing. In DX12, Async Shader Compile catches the rest. Don't run SCSKiller's recorder with Async: both use d3d12.dll.",
+        Page::Image => {
+            "Bloom and Vignette also set Luma's and RenoDX's, and Materia's choice wins at each Apply. Sharpness and grain stay in their menus."
+        }
+        Page::Performance => {
+            "Stutter: compile shaders with SCSKiller (Tools) before playing. In DX12, Async Shader Compile catches the rest. Don't run SCSKiller's recorder with Async: both use d3d12.dll."
+        }
         _ => "Point at a setting to see what it does. Grayed out: not used in this graphics mode.",
     }
 }
@@ -133,7 +138,9 @@ impl Main {
         ui.divider(40.0, foot, 880.0);
         let text = match at.map(|k| rows[k]) {
             Some(Row::Opt(i)) => help(i),
-            Some(Row::Resolution) => "Width x height, for example 3440x1440. Used when Resolution override is Custom.".into(),
+            Some(Row::Resolution) => {
+                "Width x height, for example 3440x1440. Used when Resolution override is Custom.".into()
+            }
             Some(Row::Scale) => "Used when a render scale is Custom. DLSS (Luma): 33-67% or 100.".into(),
             _ => page_note(page).into(),
         };
@@ -151,7 +158,13 @@ impl Main {
                 let on = o.modes & STACKS[self.core.stack].mask != 0;
                 let base = self.core.preset_value(self.core.base, i);
                 let off = self.core.sel[i] != base;
-                let ink = if !on { p.text3 } else if off { p.warning } else { p.text };
+                let ink = if !on {
+                    p.text3
+                } else if off {
+                    p.warning
+                } else {
+                    p.text
+                };
                 ui.text(o.label, label, Font::Body, ink, LEFT);
                 if off {
                     let b = rect(r.x + LABEL + 2.0, r.y + 6.0, 28.0, 28.0);
@@ -242,7 +255,9 @@ fn reset_button(ui: &mut Ui, id: u32, r: Rect) -> bool {
             ui.c.fill_round(r, 6.0, p.surface2);
         }
         // Three quarters of a circle and its head, in a box of 16.
-        let arrow = Path::parse("M 3 8 C 3 10.8 5.2 13 8 13 C 10.8 13 13 10.8 13 8 C 13 5.2 10.8 3 8 3 C 6.2 3 4.7 3.9 3.8 5.3 M 3.4 2.4 L 3.4 5.7 L 6.7 5.7");
+        let arrow = Path::parse(
+            "M 3 8 C 3 10.8 5.2 13 8 13 C 10.8 13 13 10.8 13 8 C 13 5.2 10.8 3 8 3 C 6.2 3 4.7 3.9 3.8 5.3 M 3.4 2.4 L 3.4 5.7 L 6.7 5.7",
+        );
         ui.c.stroke_path(&arrow, Place { x: r.x + 6.0, y: r.y + 6.0, scale: 1.0 }, p.warning, 1.5);
         ui.ring(id, r, 6.0);
     }

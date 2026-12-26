@@ -59,7 +59,9 @@ impl Main {
                 .cancel(dialog::CANCEL)
                 .show(self.owner());
             match a.id {
-                dialog::OK if !self.core.set_aside_hook() => return self.failed("Not moved", "Could not move xinput1_3.dll."),
+                dialog::OK if !self.core.set_aside_hook() => {
+                    return self.failed("Not moved", "Could not move xinput1_3.dll.");
+                }
                 dialog::OK | LEAVE => {}
                 _ => return,
             }
@@ -142,10 +144,14 @@ impl Main {
                 if !s.ask(&format!("Move these files into {}?", s.core.mod_label(m)), &text, "Move", "Not now", true) {
                     return then(s, Err(String::new()));
                 }
-                s.run("Moving files\u{2026}", move |c| c.move_loose(m, &files), move |s, r| match r {
-                    Ok(()) => s.enable_step(m, then),
-                    Err(why) => then(s, Err(why)),
-                });
+                s.run(
+                    "Moving files\u{2026}",
+                    move |c| c.move_loose(m, &files),
+                    move |s, r| match r {
+                        Ok(()) => s.enable_step(m, then),
+                        Err(why) => then(s, Err(why)),
+                    },
+                );
             }
             Check::Wrong(o) => {
                 let other = &MODS[o];
@@ -220,21 +226,29 @@ impl Main {
         }
         let path = paths.remove(0);
         let what = format!("Opening {}\u{2026}", file_part(&path));
-        self.run(what, move |c| c.open_download(&path), move |s, r| {
-            let a = match r {
-                Ok(a) => a,
-                Err(why) => return s.added(Err(why), paths),
-            };
-            let Some(q) = s.core.ask_replace(&a) else { return s.place(a, paths) };
-            if s.ask(&q.heading, &q.text, q.yes, q.no, q.yes_default) {
-                return s.place(a, paths);
-            }
-            let kept = format!("{}: kept the one you had.", MODS[a.m].name);
-            s.run("Tidying up\u{2026}", move |c| c.drop_download(&a, String::new()), move |s, _| {
-                s.tell(kept);
-                s.add_downloads(paths);
-            });
-        });
+        self.run(
+            what,
+            move |c| c.open_download(&path),
+            move |s, r| {
+                let a = match r {
+                    Ok(a) => a,
+                    Err(why) => return s.added(Err(why), paths),
+                };
+                let Some(q) = s.core.ask_replace(&a) else { return s.place(a, paths) };
+                if s.ask(&q.heading, &q.text, q.yes, q.no, q.yes_default) {
+                    return s.place(a, paths);
+                }
+                let kept = format!("{}: kept the one you had.", MODS[a.m].name);
+                s.run(
+                    "Tidying up\u{2026}",
+                    move |c| c.drop_download(&a, String::new()),
+                    move |s, _| {
+                        s.tell(kept);
+                        s.add_downloads(paths);
+                    },
+                );
+            },
+        );
     }
     fn place(&mut self, a: Download, rest: Vec<String>) {
         let what = format!("Adding {} to the Mods folder\u{2026}", a.name);
@@ -310,7 +324,8 @@ impl Main {
         if missing.is_empty() {
             return;
         }
-        let list: Vec<String> = missing.iter().map(|&m| format!("\u{2022}  {}: {}", MODS[m].name, MODS[m].get)).collect();
+        let list: Vec<String> =
+            missing.iter().map(|&m| format!("\u{2022}  {}: {}", MODS[m].name, MODS[m].get)).collect();
         let pages = if missing.len() > 1 { "their download pages" } else { "its download page" };
         let text = format!("{}\n\nOpen {pages}? Then use Install\u{2026} with each download.", list.join("\n"));
         if self.ask(&format!("{} still needs", STACKS[self.core.stack].short), &text, "Open", "Not now", true) {

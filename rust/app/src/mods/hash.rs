@@ -41,7 +41,8 @@ impl Hashes {
             let ok = sha.len() == 64 && !path.is_empty();
             // Only a yes is remembered: a no is asked again, since Windows may learn a certificate.
             let nvidia = (nvidia == "1").then_some(true);
-            let e = Entry { size: size.parse().ok()?, time: time.parse().ok()?, sha: sha.into(), nvidia, version: None };
+            let e =
+                Entry { size: size.parse().ok()?, time: time.parse().ok()?, sha: sha.into(), nvidia, version: None };
             ok.then(|| (path.to_string(), e))
         });
         Hashes { file: file.into(), known: known.collect(), changed: false }
@@ -167,8 +168,11 @@ pub const fn version_number(major: u64, minor: u64) -> u64 {
 
 fn nvidia_signature(p: &str) -> bool {
     let w = Wide::new(p);
-    let mut file =
-        WINTRUST_FILE_INFO { cbStruct: size_of::<WINTRUST_FILE_INFO>() as u32, pcwszFilePath: w.p(), ..Default::default() };
+    let mut file = WINTRUST_FILE_INFO {
+        cbStruct: size_of::<WINTRUST_FILE_INFO>() as u32,
+        pcwszFilePath: w.p(),
+        ..Default::default()
+    };
     let mut d = WINTRUST_DATA {
         cbStruct: size_of::<WINTRUST_DATA>() as u32,
         dwUIChoice: WTD_UI_NONE,

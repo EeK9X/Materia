@@ -40,8 +40,18 @@ const fn b(id: u32, label: &'static str, tip: &'static str, act: Act) -> B {
 impl Main {
     pub fn tools_page(&mut self, ui: &mut Ui, v: Rect) {
         let shaders = [
-            b(ID_COMPILE, "Compile shaders", "SCSKiller compiles the game's shaders so they don't stutter. Again after game or driver updates.", Main::compile),
-            b(ID_CACHE, "Shader cache\u{2026}", "Where compiled shaders are saved. Move them to another drive, or raise the size limit.", Main::shader_cache),
+            b(
+                ID_COMPILE,
+                "Compile shaders",
+                "SCSKiller compiles the game's shaders so they don't stutter. Again after game or driver updates.",
+                Main::compile,
+            ),
+            b(
+                ID_CACHE,
+                "Shader cache\u{2026}",
+                "Where compiled shaders are saved. Move them to another drive, or raise the size limit.",
+                Main::shader_cache,
+            ),
             b(ID_FRAMES, "Frame times", "Opens SCSKiller: frame times of the last session.", |s| {
                 if s.find_scskiller() {
                     let d = s.core.scs_folder();
@@ -53,21 +63,42 @@ impl Main {
         let indicator = if self.look.indicator.is_empty() { "DLSS indicator\u{2026}" } else { self.look.indicator };
         let help = [
             b(ID_COPY, "Copy report", "PC details, mods and the loader report, ready to paste.", |s| {
-                s.run("Writing the report\u{2026}", |c| c.full_report(), |s, text| {
-                    appkit::sys::copy_to_clipboard(s.host.hidden_window(), &text);
-                    s.tell("Report copied. Paste it into your message.");
-                });
+                s.run(
+                    "Writing the report\u{2026}",
+                    |c| c.full_report(),
+                    |s, text| {
+                        appkit::sys::copy_to_clipboard(s.host.hidden_window(), &text);
+                        s.tell("Report copied. Paste it into your message.");
+                    },
+                );
             }),
-            b(ID_INGAME, "In-game settings", "What to set once in the game's own menu.", |s| s.say("In-game settings", INGAME)),
-            b(ID_TEST, test, "Next start: 30 fps and a blurry image, to prove settings reach the game.", Main::anti_placebo),
-            b(ID_INDICATOR, indicator, "NVIDIA's on-screen DLSS label: version, preset and real render size.", Main::dlss_indicator),
+            b(ID_INGAME, "In-game settings", "What to set once in the game's own menu.", |s| {
+                s.say("In-game settings", INGAME)
+            }),
+            b(
+                ID_TEST,
+                test,
+                "Next start: 30 fps and a blurry image, to prove settings reach the game.",
+                Main::anti_placebo,
+            ),
+            b(
+                ID_INDICATOR,
+                indicator,
+                "NVIDIA's on-screen DLSS label: version, preset and real render size.",
+                Main::dlss_indicator,
+            ),
         ];
         let files = [
             b(ID_GAME, "Game folder", "", |s| crate::output::open(&s.core.game)),
-            b(ID_ENGINE, "Engine.ini folder", "Documents\\My Games\\FINAL FANTASY VII REMAKE\\Saved\\Config\\WindowsNoEditor", |s| {
-                mkdirs(&s.core.docs);
-                crate::output::open(&s.core.docs);
-            }),
+            b(
+                ID_ENGINE,
+                "Engine.ini folder",
+                "Documents\\My Games\\FINAL FANTASY VII REMAKE\\Saved\\Config\\WindowsNoEditor",
+                |s| {
+                    mkdirs(&s.core.docs);
+                    crate::output::open(&s.core.docs);
+                },
+            ),
             b(ID_MODS, "Mods folder", "Unzip mod downloads here, one folder each.", |s| {
                 let d = s.core.mods_dir();
                 mkdirs(&d);
@@ -80,16 +111,19 @@ impl Main {
                 s.core.make_user_file();
                 s.open_text(&s.core.user_file());
             }),
-            b(ID_FIX, "FF7RemakeFix.ini", "Ultrawide, HUD, movies, vignette. Needs FF7RemakeFix.", |s| match s.core.fix_ini() {
-                Some(f) => s.open_text(&f),
-                None => s.tell("FF7RemakeFix isn't enabled. Set it up on the Mods tab."),
+            b(ID_FIX, "FF7RemakeFix.ini", "Ultrawide, HUD, movies, vignette. Needs FF7RemakeFix.", |s| {
+                match s.core.fix_ini() {
+                    Some(f) => s.open_text(&f),
+                    None => s.tell("FF7RemakeFix isn't enabled. Set it up on the Mods tab."),
+                }
             }),
         ];
         let mut hit: Option<Act> = None;
         let mut grid = |ui: &mut Ui, list: &[B], r: Rect, title: &str, cols: usize, w: f32, off: u32| {
             setup::card(ui, r, title);
             for (i, b) in list.iter().enumerate() {
-                let at = rect(r.x + 16.0 + (i % cols) as f32 * (w + 8.0), r.y + 40.0 + (i / cols) as f32 * 40.0, w, 32.0);
+                let at =
+                    rect(r.x + 16.0 + (i % cols) as f32 * (w + 8.0), r.y + 40.0 + (i / cols) as f32 * 40.0, w, 32.0);
                 if ui.enabled(b.id != off, |ui| ui.button(b.id, at, b.label, Kind::Normal)) {
                     hit = Some(b.act);
                 }
@@ -134,7 +168,9 @@ impl Main {
         let on = !self.core.test_on();
         let t = match (self.core.set_test(on), on) {
             (false, _) => "Could not write ff7_cvars_test.txt.",
-            (true, true) => "Anti-placebo test is on: start the game and look for a 30 fps lock and a blurry image. Turn it off afterwards.",
+            (true, true) => {
+                "Anti-placebo test is on: start the game and look for a 30 fps lock and a blurry image. Turn it off afterwards."
+            }
             (true, false) => "Anti-placebo test is off. Your settings apply again at the next start.",
         };
         self.tell(t);
@@ -161,7 +197,9 @@ impl Main {
         if a.id != PICK {
             return false;
         }
-        let Some(f) = appkit::sys::pick_file(self.owner(), "Find SCSKiller.exe", "SCSKiller", "SCSKiller.exe") else { return false };
+        let Some(f) = appkit::sys::pick_file(self.owner(), "Find SCSKiller.exe", "SCSKiller", "SCSKiller.exe") else {
+            return false;
+        };
         self.core.app_put("Materia", "SCSKillerFolder", Some(parent_of(&crate::util::text(&f))));
         self.save();
         !self.core.scs_folder().is_empty()
@@ -269,11 +307,24 @@ impl Main {
         const EVERYWHERE: i32 = 101;
         const OFF: i32 = 102;
         let all = shaders::indicator_everywhere();
-        let now = if all { "on in every game" } else if self.core.indicator_here() { "on in this game only" } else { "off" };
-        let text = format!("A label in a corner of the screen with the DLSS version, preset and real render size.\n\nNow: {now}.");
-        let here = if all { "Other games stop showing it. Asks for admin rights this once." } else { "No admin rights, no change to Windows." };
+        let now = if all {
+            "on in every game"
+        } else if self.core.indicator_here() {
+            "on in this game only"
+        } else {
+            "off"
+        };
+        let text = format!(
+            "A label in a corner of the screen with the DLSS version, preset and real render size.\n\nNow: {now}."
+        );
+        let here = if all {
+            "Other games stop showing it. Asks for admin rights this once."
+        } else {
+            "No admin rights, no change to Windows."
+        };
         let off = if all { "Off in every game again. Asks for admin rights." } else { "No label in any game." };
-        let every = "Changes a Windows setting for all games, with admin rights. Stays on after the game and Materia close.";
+        let every =
+            "Changes a Windows setting for all games, with admin rights. Stays on after the game and Materia close.";
         let id = Dialog::new(INFO.name, "Where should the DLSS indicator show?", &text)
             .choice(HERE, "Only in this game", here, Kind::Normal)
             .choice(EVERYWHERE, "In every game", every, Kind::Normal)
@@ -287,7 +338,8 @@ impl Main {
             return;
         }
         if id == HERE && !is_file(&self.core.ini.path) {
-            return self.say("Press Apply once first", "It puts Materia's loader in the game, which shows the indicator.");
+            return self
+                .say("Press Apply once first", "It puts Materia's loader in the game, which shows the indicator.");
         }
         if let Some(why) = self.core.other_materia().filter(|_| id == HERE) {
             return self.say("Not turned on", why);

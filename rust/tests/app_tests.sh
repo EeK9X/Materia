@@ -63,6 +63,7 @@ part_a() {
 echo "== T1 first run: no mods"
 run --apply
 check "T1 rc 0" '[ $RC -eq 0 ]'
+check "T1 its own loader isn't taken for FFVIIHook" '! grep -q FFVIIHook $T/cli.log'
 check "T1 mode Off" '[ "$(iniget Stack Mode)" = Off ]'
 check "T1 Mods folders made, one per row" '[ -d $MD/Luma -a -d $MD/RenoDX -a -d $MD/Async -a -d $MD/ReShade -a -d $MD/NVIDIA -a -d $MD/FF7RemakeFix -a -d $MD/SCSKiller -a ! -e $MD/Movies60 ]'
 check "T1 loader installed as xinput1_3.dll and listed" 'cmp -s $G/xinput1_3.dll $M/materia_loader.dll && [ "$(owned xinput1_3.dll)" = Loader -a ! -e $G/materia_loader.dll ]'

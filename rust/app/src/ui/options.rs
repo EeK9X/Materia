@@ -46,7 +46,8 @@ impl Main {
             self.keep_game_settings();
         }
         ui.tip("Keep a copy of your settings outside Materia's folder.");
-        let copy = self.home.copy.as_ref().map_or("No copy".into(), |c| crate::game::compact_path(&crate::util::text(c), 30));
+        let copy =
+            self.home.copy.as_ref().map_or("No copy".into(), |c| crate::game::compact_path(&crate::util::text(c), 30));
         ui.text_cut(&copy, rect(718.0, y + 100.0, 202.0, 32.0), Font::Body, p.text2, LEFT);
 
         let y = v.y + 180.0;
@@ -61,7 +62,9 @@ impl Main {
         ui.text("Uninstall Materia", rect(40.0, y + 110.0, 600.0, 22.0), Font::Bold, p.text, LEFT);
         let text = "Undoes every change, then deletes Materia. You choose whether to keep your settings.";
         ui.text(text, rect(40.0, y + 132.0, 660.0, 22.0), Font::Body, p.text2, LEFT);
-        if ui.button(ID_UNINSTALL, rect(724.0, y + 116.0, 196.0, 32.0), "Uninstall\u{2026}", Kind::Danger) && !self.cache_on_its_way() {
+        if ui.button(ID_UNINSTALL, rect(724.0, y + 116.0, 196.0, 32.0), "Uninstall\u{2026}", Kind::Danger)
+            && !self.cache_on_its_way()
+        {
             self.save();
             self.keep_game_settings();
             if self.home.uninstall(self.owner()) {
@@ -77,10 +80,14 @@ impl Main {
     fn vanilla(&mut self) {
         let text = "Every mod and the loader come out of the game. Materia, your settings and the Mods folder stay. Apply puts everything back.";
         if self.ask("Restore the game to vanilla?", text, "Restore vanilla", "Cancel", false) {
-            self.run("Restoring vanilla\u{2026}", |c| c.restore_vanilla(), |s, r| match r {
-                Ok(t) => s.tell(t),
-                Err(why) => s.mod_result(Err(format!("Not finished: {why}"))),
-            });
+            self.run(
+                "Restoring vanilla\u{2026}",
+                |c| c.restore_vanilla(),
+                |s, r| match r {
+                    Ok(t) => s.tell(t),
+                    Err(why) => s.mod_result(Err(format!("Not finished: {why}"))),
+                },
+            );
         }
     }
 
@@ -101,7 +108,9 @@ impl Main {
         }
     }
     fn restore(&mut self) {
-        let Some(from) = appkit::sys::pick_folder(self.owner(), "Pick a Materia backup or settings copy") else { return };
+        let Some(from) = appkit::sys::pick_folder(self.owner(), "Pick a Materia backup or settings copy") else {
+            return;
+        };
         let Some((dir, new)) = self.home.find_settings(&from) else {
             return self.say("No Materia settings there", "Pick the folder that has Materia.ini in it.");
         };
@@ -165,7 +174,10 @@ pub fn revert(home: &Home) -> Result<(), String> {
     // The questions first, then the work.
     let (full, _) = core.mod_downloads();
     let mods = core.mods_dir();
-    let text = format!("{mods}\n{}\n\nThese folders go to the Recycle Bin. Everything else in there stays.", list_text(&full, 8));
+    let text = format!(
+        "{mods}\n{}\n\nThese folders go to the Recycle Bin. Everything else in there stays.",
+        list_text(&full, 8)
+    );
     let with_mods = !full.is_empty() && ask("Also delete your mod downloads?", &text, "Delete", "Keep them");
     let text = "Materia turned it on in every game. Windows asks for admin rights.";
     let label_off = !core.app_get("Materia", "DlssIndicatorWas").is_empty()

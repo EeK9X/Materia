@@ -210,19 +210,50 @@ pub const RESHADE_PROFILE: &[&str] =
 /// What Restore vanilla sets aside from the game folder: files of mods, also ones Materia doesn't know as a mod of its
 /// own (FFVIIHook, UE4SS, OptiScaler, script loaders). The game's own files all start with "ff7remake".
 pub const MOD_FILES: &[&str] = &[
-    "Luma*", "renodx-dlss5*", "dlss5*", "amd_fidelityfx*.dll", "ffx_*.dll", "d3d11.dll", "d3d12.dll", "d3d12*.ini",
-    "*AsyncShader*", "renodx-ff7*", "dxgi.dll", "dxgi.ini", "dxgi.log", "ReShade*", "reshade-shaders",
-    "reshade-presets", "nvngx_*.dll", "sl.*.dll", "version.dll", "xinput1_3.dll", "FFVIIHook*", "dwmapi.dll", "ue4ss",
-    "UE4SS*", "OptiScaler*", "nvngx.dll", "libxess*.dll", "REMAKE.ini", "scskiller*", "*.scskiller-next.dll",
-    "steam_appid.txt", "dsound.dll", "winmm.dll", "dinput8.dll", "FF7RemakeFix*", "*.asi", "usefullscreen.txt",
+    "Luma*",
+    "renodx-dlss5*",
+    "dlss5*",
+    "amd_fidelityfx*.dll",
+    "ffx_*.dll",
+    "d3d11.dll",
+    "d3d12.dll",
+    "d3d12*.ini",
+    "*AsyncShader*",
+    "renodx-ff7*",
+    "dxgi.dll",
+    "dxgi.ini",
+    "dxgi.log",
+    "ReShade*",
+    "reshade-shaders",
+    "reshade-presets",
+    "nvngx_*.dll",
+    "sl.*.dll",
+    "version.dll",
+    "xinput1_3.dll",
+    "FFVIIHook*",
+    "dwmapi.dll",
+    "ue4ss",
+    "UE4SS*",
+    "OptiScaler*",
+    "nvngx.dll",
+    "libxess*.dll",
+    "REMAKE.ini",
+    "scskiller*",
+    "*.scskiller-next.dll",
+    "steam_appid.txt",
+    "dsound.dll",
+    "winmm.dll",
+    "dinput8.dll",
+    "FF7RemakeFix*",
+    "*.asi",
+    "usefullscreen.txt",
 ];
 /// What Materia and its loader make in the game folder.
 pub const APP_FILES: &[&str] = &["ff7r_*", "ff7_*"];
 /// What Uninstall takes out: only the names this app and its loader create. Another ff7_ file is somebody's own.
 pub const CVAR_FILES: &[&str] =
     &["ff7_cvars.txt", "ff7_cvars_dx11.txt", "ff7_cvars_dx12.txt", "ff7_cvars_user.txt", "ff7_cvars_test.txt"];
-pub const LOADER_FILES: &[&str] =
-    &["ff7r_loader.ini", "ff7r_loader.ini.tmp", "ff7r_loader.log", "ff7r_loader.state"];
+pub const LOADER_FILES: &[&str] = &["ff7r_loader.ini", "ff7r_loader.ini.tmp", "ff7r_loader.log", "ff7r_loader.state"];
 
 /// NVIDIA's runtimes by file name: Super Resolution, Frame Generation, Ray Reconstruction, DLSS 5 (Neural Rendering).
 pub fn ngx_feature(name: &str) -> Option<&'static str> {

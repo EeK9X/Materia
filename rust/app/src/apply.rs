@@ -5,8 +5,8 @@ use windows::Win32::UI::Shell::*;
 use crate::core::*;
 use crate::detect::{self, GAME_EXE};
 use crate::mods::defs::*;
-use crate::options::*;
 use crate::mods::sync::is_config;
+use crate::options::*;
 use crate::output::{BACKUP, USER_FILE_NAME};
 use crate::util::*;
 
@@ -148,7 +148,11 @@ impl Core {
         self.sync_mods(true, true, &mut Notes::default())?;
         let mut failed = Vec::new();
         let mut remove = |p: String| {
-            if is_dir(&p) { delete_tree(&p) } else { _ = delete_file(&p) }
+            if is_dir(&p) {
+                delete_tree(&p)
+            } else {
+                _ = delete_file(&p)
+            }
             if exists(&p) {
                 failed.push(p);
             }

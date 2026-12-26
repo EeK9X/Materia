@@ -91,7 +91,8 @@ impl Main {
             names.push("Custom".into());
         }
         let items: Vec<&str> = names.iter().map(String::as_str).collect();
-        if let Some(i) = ui.dropdown(ID_PRESET, rect(x, r.y + 42.0, w, 32.0), &items, if n > 0 { custom } else { base }) {
+        if let Some(i) = ui.dropdown(ID_PRESET, rect(x, r.y + 42.0, w, 32.0), &items, if n > 0 { custom } else { base })
+        {
             self.choose_preset(i, custom);
         }
         ui.tip("Any change makes it Custom. Save as preset keeps your settings under a name.");
@@ -135,7 +136,13 @@ impl Main {
             }
             if ui.button(ID_DELETE, b.moved(112.0, 0.0), "Delete\u{2026}", Kind::Danger) {
                 let name = self.core.preset_id(base);
-                if self.ask(&format!("Delete preset \u{201C}{name}\u{201D}?"), "Your current settings stay.", "Delete", "Cancel", false) {
+                if self.ask(
+                    &format!("Delete preset \u{201C}{name}\u{201D}?"),
+                    "Your current settings stay.",
+                    "Delete",
+                    "Cancel",
+                    false,
+                ) {
                     self.core.delete_preset(base);
                     self.note = "Settings from the deleted preset. Save as preset to keep them.".into();
                     self.tell(format!("Deleted preset \u{201C}{name}\u{201D}."));
@@ -177,7 +184,13 @@ impl Main {
             return Ok(());
         }
         if self.core.find_user(name).is_some_and(|i| i != base)
-            && !self.ask(&format!("Replace preset \u{201C}{name}\u{201D}?"), "It gets your current settings.", "Replace", "Cancel", false)
+            && !self.ask(
+                &format!("Replace preset \u{201C}{name}\u{201D}?"),
+                "It gets your current settings.",
+                "Replace",
+                "Cancel",
+                false,
+            )
         {
             return Err("Pick another name.");
         }

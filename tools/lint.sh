@@ -4,7 +4,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 fail=0
-files() { git ls-files -- "$@" ':!:third_party/**' ':!:baseline/**' ':!:**/LICENSE*' ':!:tools/lint.sh'; }
+files() { git ls-files -- "$@" ':!:third_party/**' ':!:rust/appkit/**' ':!:baseline/**' ':!:**/LICENSE*' ':!:tools/lint.sh'; }
 report() { if [ -n "$2" ]; then echo "FAIL: $1"; echo "$2" | head -20; fail=1; else echo "ok: $1"; fi; }
 
 # US English in everything we write (APP_RULES "Language"). Third-party code keeps its own spelling; a line that

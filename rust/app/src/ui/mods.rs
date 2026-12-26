@@ -22,7 +22,8 @@ const COLS: [(&str, f32); 5] =
 /// The rows of the list: a group's heading (None) or a mod.
 fn entries() -> impl Iterator<Item = (Group, Option<usize>)> {
     GROUPS.iter().flat_map(|&(g, _)| {
-        std::iter::once((g, None)).chain((0..MODS.len()).filter(move |&m| MODS[m].group == g).map(move |m| (g, Some(m))))
+        std::iter::once((g, None))
+            .chain((0..MODS.len()).filter(move |&m| MODS[m].group == g).map(move |m| (g, Some(m))))
     })
 }
 
@@ -85,7 +86,9 @@ impl Main {
         if ui.button(ID_ADD, rect(168.0, y, 112.0, 32.0), "Install\u{2026}", Kind::Normal) {
             self.pick_downloads();
         }
-        ui.tip("Pick what you downloaded (zip, 7z, file). Materia puts it in the mod's folder. Or drop it on this window.");
+        ui.tip(
+            "Pick what you downloaded (zip, 7z, file). Materia puts it in the mod's folder. Or drop it on this window.",
+        );
         let label = if row.on { "Disable" } else { "Enable" };
         if ui.enabled(files.is_some(), |ui| ui.button(ID_SWITCH, rect(288.0, y, 112.0, 32.0), label, Kind::Normal))
             && let Some(m) = files
@@ -93,7 +96,8 @@ impl Main {
             if row.on { self.disable(m) } else { self.enable(m, Main::mod_result) }
         }
         ui.tip("Enable checks the mod's files and puts them in the game; Disable takes them out. Anything they replace comes back.");
-        if ui.enabled(files.is_some(), |ui| ui.button(ID_OPEN, rect(646.0, y, 130.0, 32.0), "Open folder", Kind::Normal))
+        if ui
+            .enabled(files.is_some(), |ui| ui.button(ID_OPEN, rect(646.0, y, 130.0, 32.0), "Open folder", Kind::Normal))
             && let Some(m) = files
         {
             self.open_mod_folder(m);
@@ -140,7 +144,13 @@ impl Main {
             // A heading passes the selection on, the way it went.
             Some(ListEvent::Select(i)) => {
                 let up = self.row.is_some_and(|was| i < was) && i > 0;
-                self.row = Some(if rows[i].1.is_some() { i } else if up { i - 1 } else { i + 1 });
+                self.row = Some(if rows[i].1.is_some() {
+                    i
+                } else if up {
+                    i - 1
+                } else {
+                    i + 1
+                });
             }
             Some(ListEvent::Open(_)) => {
                 if let Some(m) = self.selected_mod().filter(|&m| m != LOADER) {
@@ -154,7 +164,9 @@ impl Main {
     // ---- folders ----
 
     fn pick_mods_folder(&mut self) {
-        let Some(to) = appkit::sys::pick_folder(self.owner(), "Mods folder: where you unzip mod downloads") else { return };
+        let Some(to) = appkit::sys::pick_folder(self.owner(), "Mods folder: where you unzip mod downloads") else {
+            return;
+        };
         let to = folder(&crate::util::text(&to));
         let from = self.core.mods_dir();
         if ieq(&to, &from) {
@@ -164,28 +176,34 @@ impl Main {
         let moving = self.core.movable_mods(&to);
         if !moving.is_empty() {
             const LEAVE: i32 = 100;
-            let rest = if moving.len() < list_dir(&from).len() { "\n\nOther files in the old folder stay there." } else { "" };
-            let a = Dialog::new(INFO.name, "Move your mods to the new folder?", &format!("{from}\n\u{2192} {to}{rest}"))
-                .button(dialog::OK, "Move", Kind::Primary)
-                .button(LEAVE, "Leave them there", Kind::Normal)
-                .button(dialog::CANCEL, "Cancel", Kind::Normal)
-                .default(dialog::OK)
-                .cancel(dialog::CANCEL)
-                .show(self.owner());
+            let rest =
+                if moving.len() < list_dir(&from).len() { "\n\nOther files in the old folder stay there." } else { "" };
+            let a =
+                Dialog::new(INFO.name, "Move your mods to the new folder?", &format!("{from}\n\u{2192} {to}{rest}"))
+                    .button(dialog::OK, "Move", Kind::Primary)
+                    .button(LEAVE, "Leave them there", Kind::Normal)
+                    .button(dialog::CANCEL, "Cancel", Kind::Normal)
+                    .default(dialog::OK)
+                    .cancel(dialog::CANCEL)
+                    .show(self.owner());
             match a.id {
                 dialog::OK => along = true,
                 LEAVE => {}
                 _ => return,
             }
         }
-        self.run("Moving your mods\u{2026}", move |c| c.move_mods_to(&to, along), |s, r| {
-            match r {
-                Ok(()) => s.core.make_mod_folders(),
-                Err(why) => s.say("Not all files could be moved", &why),
-            }
-            s.save();
-            s.tell(format!("Mods folder: {}", s.core.mods_dir()));
-        });
+        self.run(
+            "Moving your mods\u{2026}",
+            move |c| c.move_mods_to(&to, along),
+            |s, r| {
+                match r {
+                    Ok(()) => s.core.make_mod_folders(),
+                    Err(why) => s.say("Not all files could be moved", &why),
+                }
+                s.save();
+                s.tell(format!("Mods folder: {}", s.core.mods_dir()));
+            },
+        );
     }
     fn pick_dlss_folder(&mut self) {
         if !self.core.dlss_cfg.is_empty() {
@@ -207,7 +225,8 @@ impl Main {
                 return;
             }
         }
-        let picked = appkit::sys::pick_folder(self.owner(), "DLSS folder: NVIDIA DLSS files for all games (e.g. DLSSX output)");
+        let picked =
+            appkit::sys::pick_folder(self.owner(), "DLSS folder: NVIDIA DLSS files for all games (e.g. DLSSX output)");
         if let Some(d) = picked {
             self.core.set_dlss_folder(&crate::util::text(&d));
             self.refresh();

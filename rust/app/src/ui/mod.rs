@@ -23,9 +23,7 @@ use appkit::update::{self, Updater};
 use appkit::window::{App, Event, Host, Options};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, HDROP};
-use windows::Win32::UI::WindowsAndMessaging::{
-    ChangeWindowMessageFilterEx, MSGFLT_ALLOW, WM_COPYDATA, WM_DROPFILES,
-};
+use windows::Win32::UI::WindowsAndMessaging::{ChangeWindowMessageFilterEx, MSGFLT_ALLOW, WM_COPYDATA, WM_DROPFILES};
 
 use crate::cli::Args;
 use crate::core::*;
@@ -173,7 +171,8 @@ impl Main {
         let saved = s.settings.unwrap_or_default();
         let app = if saved.trim().is_empty() { crate::NEW_SETTINGS.to_string() } else { saved.clone() };
         // Restarting with administrator rights passes the tab along, an update doesn't.
-        let status = if s.updated && args.get("--tab").is_empty() { format!("Updated to {VERSION}.") } else { String::new() };
+        let status =
+            if s.updated && args.get("--tab").is_empty() { format!("Updated to {VERSION}.") } else { String::new() };
         let mut m = Main {
             host,
             up: Updater::new(host, &s.home),
@@ -229,7 +228,12 @@ impl Main {
                 for (i, (path, store)) in many.iter().enumerate() {
                     d = d.choice(100 + i as i32, store, path, Kind::Normal);
                 }
-                let id = d.button(dialog::CANCEL, "Cancel", Kind::Normal).default(100).cancel(dialog::CANCEL).show(self.owner()).id;
+                let id = d
+                    .button(dialog::CANCEL, "Cancel", Kind::Normal)
+                    .default(100)
+                    .cancel(dialog::CANCEL)
+                    .show(self.owner())
+                    .id;
                 many.get((id - 100).max(-1) as usize).map(|m| m.0.clone())
             }
         };
@@ -398,14 +402,26 @@ impl Main {
             // Stuck on a bad disk or a blocked file: nobody is trapped in it.
             if appkit::sys::ticks() - j.since > 10_000 {
                 j.since = appkit::sys::ticks();
-                if self.ask("Close Materia now?", "It is still working on your files. Closing stops it halfway.", "Close now", "Keep waiting", false) {
+                if self.ask(
+                    "Close Materia now?",
+                    "It is still working on your files. Closing stops it halfway.",
+                    "Close now",
+                    "Keep waiting",
+                    false,
+                ) {
                     std::process::exit(1);
                 }
             }
             return;
         }
         if self.is_moving
-            && !self.ask("Close Materia now?", "The shader cache is still moving. Closing stops it halfway.", "Close now", "Keep waiting", false)
+            && !self.ask(
+                "Close Materia now?",
+                "The shader cache is still moving. Closing stops it halfway.",
+                "Close now",
+                "Keep waiting",
+                false,
+            )
         {
             return;
         }
@@ -488,10 +504,14 @@ impl App for Main {
     /// For the tests: 0 the tab, plus 10 while something is under way; 1 the row of the mods list; 2 unsaved changes.
     fn query(&mut self, _: &Ui, what: usize) -> Option<isize> {
         let busy = self.busy() || self.is_looking || !self.ready;
-        [self.tab + 10 * usize::from(busy), self.row.map_or(0, |r| r + 1), self.dirty.into()].get(what).map(|&v| v as isize)
+        [self.tab + 10 * usize::from(busy), self.row.map_or(0, |r| r + 1), self.dirty.into()]
+            .get(what)
+            .map(|&v| v as isize)
     }
     fn frame(&mut self, ui: &mut Ui) {
-        if !self.drops && let Some(w) = self.owner() {
+        if !self.drops
+            && let Some(w) = self.owner()
+        {
             self.drops = true;
             accept_drops(w);
         }

@@ -372,7 +372,12 @@ impl Core {
         let last = self.app_get("Materia", "Game");
         let near = [self.home.clone(), format!("{}..\\", self.home)];
         let places = if given.is_empty() { vec![last] } else { vec![given.to_string()] };
-        places.into_iter().filter(|p| !p.is_empty()).chain(near).map(|p| folder(&p)).find(|p| is_file(&format!("{p}{}", detect::GAME_EXE)))
+        places
+            .into_iter()
+            .filter(|p| !p.is_empty())
+            .chain(near)
+            .map(|p| folder(&p))
+            .find(|p| is_file(&format!("{p}{}", detect::GAME_EXE)))
     }
     /// The settings files in the game folder, copied to Data so they go along with the settings.
     pub fn keep_game_settings(&self) {
@@ -396,7 +401,9 @@ impl Core {
             for n in self.movable_mods(to) {
                 if !self.move_any(&format!("{from}{n}"), &format!("{to}{n}")) {
                     self.forget_scans();
-                    return Err(format!("{n} could not be moved, so Materia still uses {from}. What was moved is in {to}."));
+                    return Err(format!(
+                        "{n} could not be moved, so Materia still uses {from}. What was moved is in {to}."
+                    ));
                 }
             }
         }
@@ -419,8 +426,14 @@ impl Core {
         if !is_dir(from) || exists(to) {
             return false;
         }
-        let whole = walk(&with_slash(from)).iter().all(|f| copy(&format!("{}{f}", with_slash(from)), &format!("{}{f}", with_slash(to))));
-        if whole { delete_tree(from) } else { delete_tree(to) }
+        let whole = walk(&with_slash(from))
+            .iter()
+            .all(|f| copy(&format!("{}{f}", with_slash(from)), &format!("{}{f}", with_slash(to))));
+        if whole {
+            delete_tree(from)
+        } else {
+            delete_tree(to)
+        }
         whole
     }
     pub fn quick_text(&self, done: &[usize], bad: &str, missing: &[usize]) -> String {
@@ -456,7 +469,11 @@ impl Core {
         let (full, empty) = self.mod_downloads();
         for n in &empty {
             let p = format!("{dir}{n}");
-            if is_link(&p) { remove_dir(&p); } else { remove_empty_tree(&p); }
+            if is_link(&p) {
+                remove_dir(&p);
+            } else {
+                remove_empty_tree(&p);
+            }
         }
         let mut left = Vec::new();
         for n in full.iter().filter(|_| with_files) {

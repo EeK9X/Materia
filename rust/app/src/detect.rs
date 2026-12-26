@@ -294,7 +294,8 @@ mod tests {
 
     #[test]
     fn the_texture_pool_follows_the_video_memory() {
-        let want = [(0, None), (2048, Some(1536)), (6144, Some(2560)), (8192, Some(4096)), (16376, Some(8000 / 256 * 256))];
+        let want =
+            [(0, None), (2048, Some(1536)), (6144, Some(2560)), (8192, Some(4096)), (16376, Some(8000 / 256 * 256))];
         for (v, p) in want {
             assert_eq!(auto_pool_mb(v), p, "{v} MB");
         }

@@ -10,8 +10,7 @@ use crate::options::*;
 use crate::util::*;
 
 const RES_ERROR: &str = "Custom resolution must look like 3440x1440 (from 640x360 up to 7680x4320).";
-const ENGINE_BEGIN: &str =
-    "; >>> Materia Rust preview (managed block: Apply replaces everything up to the end marker)";
+const ENGINE_BEGIN: &str = "; >>> Materia Rust preview (managed block: Apply replaces everything up to the end marker)";
 const ENGINE_END: &str = "; <<< Materia Rust preview";
 /// The block of the normal Materia.
 const ENGINE_OTHER: &str = "; >>> Materia (managed block";
@@ -75,7 +74,8 @@ Fallbacks=0\r
 SafeMode=1\r
 ";
 
-const USER_FILE: &str = "; Your own CVars for FF7R Loader. Applied after Materia's file, in every graphics mode, at console\r
+const USER_FILE: &str =
+    "; Your own CVars for FF7R Loader. Applied after Materia's file, in every graphics mode, at console\r
 ; priority, and re-applied for 20 s after startup. One per line, for example:\r
 ;   r.Tonemapper.Sharpen 0.4\r
 ;   once: r.SetRes 2560x1440f\r
@@ -85,7 +85,8 @@ const USER_FILE: &str = "; Your own CVars for FF7R Loader. Applied after Materia
 pub const USER_FILE_NAME: &str = "ff7_cvars_user.txt";
 pub const LOADER_INI_NAME: &str = "ff7r_loader.ini";
 
-const TEST_FILE: &str = "; FF7R anti-placebo test. While this file exists the loader applies ONLY these lines, in every graphics mode.\r
+const TEST_FILE: &str =
+    "; FF7R anti-placebo test. While this file exists the loader applies ONLY these lines, in every graphics mode.\r
 ; Expected in game: the frame rate locks to 30 and the image turns clearly blurrier.\r
 ; Without Luma you should also see strong color fringing and over-sharpened edges.\r
 ; If you see that, settings reach the game. Turn the test off in Materia (Tools) or delete this file.\r
@@ -108,8 +109,7 @@ impl Core {
         }
         if s.contains("{CUSTOM}") {
             let r = parse_res(&self.res);
-            let (w, h) =
-                r.filter(|(w, h)| (640..=7680).contains(w) && (360..=4320).contains(h)).ok_or(RES_ERROR)?;
+            let (w, h) = r.filter(|(w, h)| (640..=7680).contains(w) && (360..=4320).contains(h)).ok_or(RES_ERROR)?;
             s = s.replace("{CUSTOM}", &format!("{w}x{h}"));
         }
         if s.contains("{SCALE}") {
@@ -566,12 +566,12 @@ mod tests {
     #[test]
     fn every_choice_expands_in_every_mode() {
         let mut c = Core::new("Z:\\none\\".into(), String::new());
-        for stack in 0..STACKS.len() {
+        for (stack, mode) in STACKS.iter().enumerate() {
             c.stack = stack;
             for (i, o) in OPTS.iter().enumerate() {
                 for s in 0..o.ch.len() {
                     let was = std::mem::replace(&mut c.sel[i], s);
-                    let t = c.expand(i, STACKS[stack].mask).unwrap();
+                    let t = c.expand(i, mode.mask).unwrap();
                     assert!(!t.contains(['{', '}']), "{} {t}", o.key);
                     c.sel[i] = was;
                 }

@@ -479,7 +479,8 @@ mod tests {
     #[test]
     fn the_scale_box_takes_whole_numbers() {
         let mut c = core();
-        for (t, want) in [("67", Some(67)), ("50 %", Some(50)), ("", None), ("6.7", None), ("1000", None), ("-5", None)] {
+        for (t, want) in [("67", Some(67)), ("50 %", Some(50)), ("", None), ("6.7", None), ("1000", None), ("-5", None)]
+        {
             c.scale = t.into();
             assert_eq!(c.render_scale(), want, "{t}");
         }

@@ -31,7 +31,9 @@ impl Core {
             places.push(with_slash(&saved));
         }
         if !local.is_empty() {
-            places.extend(["SCSKiller\\current\\", "SCSKiller\\", "Programs\\SCSKiller\\"].map(|d| format!("{local}{d}")));
+            places.extend(
+                ["SCSKiller\\current\\", "SCSKiller\\", "Programs\\SCSKiller\\"].map(|d| format!("{local}{d}")),
+            );
         }
         for d in places {
             // The portable zip has <folder>\current\cli.
@@ -96,9 +98,11 @@ impl Core {
             }
             // 1. The cache's name out of use. A plain folder can't be renamed while a program holds a file in it.
             if !rename(&c.path, &aside, MOVE_FILE_FLAGS(0)) {
-                return Err("Windows is using the shader cache. Close programs that use the GPU (browsers, Discord, Steam, \
+                return Err(
+                    "Windows is using the shader cache. Close programs that use the GPU (browsers, Discord, Steam, \
                             overlays), or sign out and back in, then try again."
-                    .into());
+                        .into(),
+                );
             }
             let from = if c.moved { c.now.clone() } else { with_slash(&aside) };
             // 2. The files to their new place, then the cache's name to them.

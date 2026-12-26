@@ -119,9 +119,10 @@ impl Core {
         if st.files.is_empty() && st.backups.is_empty() && st.profile.is_empty() {
             return delete_file(&p);
         }
-        let mut t = "# Materia: files it put in the game (F mod dest sha256-of-source), originals it kept (B dest saved), \
+        let mut t =
+            "# Materia: files it put in the game (F mod dest sha256-of-source), originals it kept (B dest saved), \
                      ReShade profile (R)\r\n"
-            .to_string();
+                .to_string();
         for f in &st.files {
             t += &format!("F\t{}\t{}\t{}\r\n", f.id, f.dest, f.sha);
         }
@@ -245,7 +246,8 @@ impl Core {
             };
             match w.iter_mut().find(|x| ieq(&x.dest, &new.dest)) {
                 // Later mods win, but never with an older DLSS.
-                Some(x) if ngx_feature(file_part(&x.dest)).is_some() && self.version(&new.src) < self.version(&x.src) => {}
+                Some(x)
+                    if ngx_feature(file_part(&x.dest)).is_some() && self.version(&new.src) < self.version(&x.src) => {}
                 Some(x) => {
                     let old = std::mem::replace(x, new);
                     x.instead_of = Some((old.src, old.m));
@@ -509,8 +511,7 @@ impl Core {
 
         // 3. ReShade's settings follow the mode.
         let reshade = kept_reshade
-            || w.iter()
-                .any(|x| (ieq(&x.dest, RESHADE_DEST) && x.m != LUMA_MOD) || ieq(&x.dest, LUMA_RESHADE_DEST));
+            || w.iter().any(|x| (ieq(&x.dest, RESHADE_DEST) && x.m != LUMA_MOD) || ieq(&x.dest, LUMA_RESHADE_DEST));
         let profile = STACKS[self.stack].folder.filter(|_| reshade).unwrap_or_default();
         self.sync_profile(&mut st, profile);
         // 4. Originals whose place is free go back. ReShade's own settings wait while one of ours is in the game.

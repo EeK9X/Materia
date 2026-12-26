@@ -150,7 +150,11 @@ impl Core {
             };
         }
         if m == SCSKILLER {
-            return if self.scs_folder().is_empty() { t("Not installed", Tone::Dim) } else { t("Installed", Tone::Good) };
+            return if self.scs_folder().is_empty() {
+                t("Not installed", Tone::Dim)
+            } else {
+                t("Installed", Tone::Good)
+            };
         }
         let on = self.mod_on(m);
         if st.has(m) {
@@ -422,7 +426,9 @@ impl Core {
         s
     }
     pub fn ffviihook(&self) -> bool {
-        has_bytes(&self.in_game(LOADER_FILE), b"FFVIIHook")
+        // Our loader has the name in its texts too.
+        let f = self.in_game(LOADER_FILE);
+        has_bytes(&f, b"FFVIIHook") && !has_bytes(&f, b"FF7R Loader ")
     }
     pub fn ue4ss(&self) -> bool {
         is_file(&self.in_game("dwmapi.dll")) || is_dir(&self.in_game("ue4ss"))

@@ -190,7 +190,8 @@ impl Core {
         let there = |p: &str| is_dir(&format!("{root}{p}"));
         // Luma packs dxgi.dll beside a Luma folder. When that folder's insides lie here on their own, they still go there.
         let inner = m == LUMA_MOD && !there("Luma") && there("Bin") && (there("Shaders") || there("Bin\\DXC"));
-        let beside = |r: &str| ieq(r, "dxgi.dll") || !r.contains('\\') && (matches(r, DOC_EXT) || matches(r, PROGRAM_EXT));
+        let beside =
+            |r: &str| ieq(r, "dxgi.dll") || !r.contains('\\') && (matches(r, DOC_EXT) || matches(r, PROGRAM_EXT));
         let packed = |r: &str| if inner && !beside(r) { format!("Luma\\{r}") } else { r.to_string() };
         let flat = m == NVIDIA; // taken by name from anywhere and installed side by side
         let own = |r: &str| if flat { matches(file_part(r), d.files) } else { matches(&packed(r), d.files) };
@@ -208,7 +209,8 @@ impl Core {
         }
         let mut srcs: Vec<String> = all.iter().map(|r| format!("{root}{r}")).collect();
         if library && flat {
-            let extra = self.library().nvidia.into_iter().chain((!self.dlss_cfg.is_empty()).then(|| self.dlss_cfg.clone()));
+            let extra =
+                self.library().nvidia.into_iter().chain((!self.dlss_cfg.is_empty()).then(|| self.dlss_cfg.clone()));
             for x in extra.filter(|x| !ieq(x, dir) && !ieq(x, &root)) {
                 srcs.extend(walk(&x).iter().map(|r| format!("{x}{r}")));
             }
@@ -311,9 +313,8 @@ impl Core {
             }
             i.checked = true;
             let sha = h.sha256(&i.src).unwrap_or_default();
-            let known = KNOWN
-                .iter()
-                .find(|k| k.m == m && k.sha == sha && ieq(k.file, if m == NVIDIA { name } else { &i.rel }));
+            let known =
+                KNOWN.iter().find(|k| k.m == m && k.sha == sha && ieq(k.file, if m == NVIDIA { name } else { &i.rel }));
             if let Some(k) = known {
                 i.verified = true;
                 if s.build.is_empty() {
@@ -396,7 +397,10 @@ pub mod tests {
         assert_eq!(c.scan(RENODX).state, ScanState::Ready);
         assert_eq!((c.scan(ASYNC).state, c.scan(ASYNC).other), (ScanState::Wrong, Some(RENODX)));
         assert_eq!(c.scan(RESHADE).state, ScanState::Zip);
-        assert_eq!((c.scan(FF7FIX).state, c.scan(FF7FIX).missing[0].as_str()), (ScanState::Missing, "FF7RemakeFix*.asi"));
+        assert_eq!(
+            (c.scan(FF7FIX).state, c.scan(FF7FIX).missing[0].as_str()),
+            (ScanState::Missing, "FF7RemakeFix*.asi")
+        );
         let s = c.scan(RENODX);
         c.trust(RENODX, &s.root, &s.unverified);
         assert_eq!((c.scan(RENODX).unverified.len(), c.scan(RENODX).approved), (0, 1));
