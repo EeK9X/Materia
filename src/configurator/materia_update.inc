@@ -95,10 +95,44 @@ static str hex_of(const BYTE* p, size_t n) {
     for (size_t i = 0; i < n; ++i) { s += d[p[i] >> 4]; s += d[p[i] & 15]; }
     return s;
 }
-// Builds before the public release kept an encrypted access token in Data\update.ini. Public builds need none:
-// the file is deleted on start, and Data with it when nothing else is in it.
-static void remove_legacy_token() {
-    if (is_file(update_ini())) { DeleteFileW(update_ini().c_str()); RemoveDirectoryW(data_dir().c_str()); }
+// Builds before the public release kept an encrypted access token in Data\update.ini. Public builds need none: that file
+// is deleted on start. An update.ini without one belongs to another program in the same folder.
+static void remove_old_token() {
+    if (!ini_read(update_ini(), L"Update", L"TokenEnc").empty()) { DeleteFileW(update_ini().c_str()); RemoveDirectoryW(data_dir().c_str()); }
+}
+// A file with a name Materia uses beside Materia.exe that another program put there: not replaced, not deleted.
+static bool others_file(const wstr& name) {
+    const wstr p = g_self_dir + name; str d;
+    if (!is_file(p) || !read_file(p, d) || d.empty()) return false;
+    if (ieq(name, L"version.dll")) return !is_our_loader(p);
+    return ieq(name, L"LICENSE.txt") && d.find("GNU GENERAL PUBLIC LICENSE") == str::npos;
+}
+// Data\update\materia.txt: the version that started the update. An update folder without it, or without the zip that 4.17.0
+// and older kept there, is another program's.
+static wstr update_mark() { return update_dir() + L"materia.txt"; }
+// What an update leaves in Data\update goes. If this is still the version that started it (the power went, say), the files it
+// had moved out go back first, over the new ones. False: one of them couldn't go back, so it is kept for the next try.
+static bool clean_update_dir() {
+    const wstr u = update_dir();
+    const std::vector<wstr> zips = list_dir(u, L"Materia*.zip", false);
+    str from;
+    if (!read_file(update_mark(), from) && zips.empty()) { RemoveDirectoryW(u.c_str()); return true; }
+    const bool unfinished = widen(from) == APP_VERSION;
+    std::vector<wstr> out; bool ok = true;
+    if (is_dir(u + L"old") && !is_link(u + L"old")) walk(u + L"old\\", L"", out, 0);
+    for (const wstr& r : out) {
+        const wstr dst = g_self_dir + r;
+        if (exists(dst) && !unfinished) continue;
+        SetFileAttributesW(dst.c_str(), FILE_ATTRIBUTE_NORMAL);
+        ok = mkdirs(parent_of(dst)) && MoveFileExW((u + L"old\\" + r).c_str(), dst.c_str(), MOVEFILE_REPLACE_EXISTING) && ok;
+    }
+    if (exists(u + L"new")) delete_tree(u + L"new");
+    for (const wstr& z : zips) DeleteFileW((u + z).c_str());
+    if (!ok) return false;
+    if (exists(u + L"old")) delete_tree(u + L"old");
+    DeleteFileW(update_mark().c_str());
+    RemoveDirectoryW(u.c_str());
+    return true;
 }
 
 // ---------------------------------------------------------------- HTTP (WinHTTP from System32)
@@ -416,9 +450,8 @@ static bool update_download(const UpdInfo& u, Staged& st, wstr& err) {
     if (github_limited(h.status)) { err = LIMITED_TEXT; return false; }
     if (h.status != 200) { err = fmt(L"The download failed (GitHub answered %lu).", h.status); return false; }
     if (sha256_hex(h.body) != u.sha) { err = L"The download doesn't match its checksum. Nothing was changed."; return false; }
-    delete_tree(update_dir().substr(0, update_dir().size() - 1));
-    if (!mkdirs(update_dir())) { err = L"Materia's folder is read-only, so it can't update itself here. Move Materia to a folder you can write to."; return false; }
-    if (!write_file(update_dir() + u.zip, h.body)) { err = L"Could not save the download in " + update_dir() + L"."; return false; }
+    if (!clean_update_dir()) { err = L"Could not put back the files of an update that was cut short (is one of them open?). Nothing else was changed. Try again."; return false; }
+    if (!mkdirs(update_dir()) || !write_file(update_mark(), narrow(APP_VERSION))) { err = L"Materia's folder is read-only, so it can't update itself here. Move Materia to a folder you can write to."; return false; }
     wstr nd = update_dir() + L"new\\";
     mkdirs(nd);
     std::vector<wstr> files;
@@ -452,17 +485,21 @@ static bool update_swap_and_start(const Staged& st, const wstr& extra_args, wstr
         for (size_t i = placed.size(); i-- > 0;) { SetFileAttributesW(placed[i].c_str(), FILE_ATTRIBUTE_NORMAL); DeleteFileW(placed[i].c_str()); }
         for (size_t i = undo.size(); i-- > 0;) MoveFileExW(undo[i].to.c_str(), undo[i].from.c_str(), MOVEFILE_REPLACE_EXISTING);
     };
-    SetFileAttributesW(old_exe.c_str(), FILE_ATTRIBUTE_NORMAL); DeleteFileW(old_exe.c_str());
-    if (!MoveFileExW(self.c_str(), old_exe.c_str(), MOVEFILE_REPLACE_EXISTING)) { err = L"Could not rename Materia.exe. Nothing was changed."; return false; }
-    undo.push_back({ self, old_exe });
-    for (const wstr& f : st.files) {
-        wstr dst = g_self_dir + f;
-        if (!ieq(f, L"Materia.exe") && is_file(dst)) {
-            wstr bk = keep + f; mkdirs(bk.substr(0, bk.find_last_of(L'\\') + 1));
-            SetFileAttributesW(dst.c_str(), FILE_ATTRIBUTE_NORMAL);
+    // The exe goes last: a run that stops in here (the power goes) leaves a Materia.exe that starts and puts the rest right.
+    std::vector<wstr> order;
+    for (const wstr& f : st.files) if (!ieq(f, L"Materia.exe") && !others_file(f)) order.push_back(f);
+    order.push_back(L"Materia.exe");
+    for (const wstr& f : order) {
+        const bool exe = ieq(f, L"Materia.exe");
+        wstr dst = g_self_dir + f, bk = exe ? old_exe : keep + f;
+        if (exe && test_stop(L"before-exe")) ExitProcess(99);
+        if (is_file(dst)) {
+            mkdirs(bk.substr(0, bk.find_last_of(L'\\') + 1));
+            SetFileAttributesW(dst.c_str(), FILE_ATTRIBUTE_NORMAL); SetFileAttributesW(bk.c_str(), FILE_ATTRIBUTE_NORMAL);
             if (!MoveFileExW(dst.c_str(), bk.c_str(), MOVEFILE_REPLACE_EXISTING)) { rollback(); err = L"Could not replace " + f + L" (is it open?). Nothing was changed."; return false; }
             undo.push_back({ dst, bk });
         }
+        if (test_stop(L"after-first-move")) ExitProcess(99);
         mkdirs(dst.substr(0, dst.find_last_of(L'\\') + 1));
         if (!MoveFileExW((st.new_dir + f).c_str(), dst.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED)) {
             rollback(); err = L"Could not copy " + f + L". Nothing was changed."; return false;
@@ -496,14 +533,14 @@ static wstr finish_update(DWORD old_pid, const wstr& version) {
     if (old) { WaitForSingleObject(old, 15000); CloseHandle(old); }
     wstr old_exe = g_self_dir + L"Materia.old.exe";
     for (int i = 0; i < 20 && is_file(old_exe); ++i) { SetFileAttributesW(old_exe.c_str(), FILE_ATTRIBUTE_NORMAL); if (!DeleteFileW(old_exe.c_str())) Sleep(250); }
-    delete_tree(update_dir().substr(0, update_dir().size() - 1));
+    clean_update_dir();
     if (version_cmp(version, APP_VERSION) != 0) return L"Update finished, but this is Materia " APP_VERSION L".";
     return L"Updated to " APP_VERSION L".";
 }
 // Leftovers of an update that stopped half way (power cut): an old exe next to a working one, a staging folder.
 static void clean_update_leftovers() {
     if (is_file(g_self_dir + L"Materia.old.exe")) { SetFileAttributesW((g_self_dir + L"Materia.old.exe").c_str(), FILE_ATTRIBUTE_NORMAL); DeleteFileW((g_self_dir + L"Materia.old.exe").c_str()); }
-    if (is_dir(update_dir())) delete_tree(update_dir().substr(0, update_dir().size() - 1));
+    clean_update_dir();
 }
 
 // ---------------------------------------------------------------- UI: About, check, install
@@ -630,7 +667,7 @@ static void on_update_msg(HWND h, UpdMsg* m) {
             wstr args = L"--dir \"" + g_game + L".\" --tab " + std::to_wstring(g_shown);
             if (update_swap_and_start(m->st, args, err)) { g_dirty = false; DestroyWindow(h); delete m; return; }
         }
-        delete_tree(update_dir().substr(0, update_dir().size() - 1));
+        clean_update_dir();
         set_status(L"Update failed: " + err);
         task_dialog(h, L"The update didn't install.", err, nullptr, 0, TDCBF_OK_BUTTON, TD_WARNING_ICON);
     }
@@ -646,7 +683,7 @@ static int cli_update(bool install, bool& started) {
     if (!install) return 0;
     Staged st; wstr err;
     if (!update_download(u, st, err) || !update_swap_and_start(st, L"--dir \"" + g_game + L".\" --status", err)) {
-        delete_tree(update_dir().substr(0, update_dir().size() - 1));
+        clean_update_dir();
         cli_log(L"install-update: FAILED: " + err); return 1;
     }
     cli_log(L"install-update: OK, started " + st.version);

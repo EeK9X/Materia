@@ -2,7 +2,6 @@
 #include <windows.h>
 #include <commctrl.h>
 #include <shellapi.h>
-#include <uxtheme.h>
 #include "tdialog.h"
 
 #include <string.h>
@@ -524,6 +523,18 @@ static void move_focus(TdDlg *d, int step)
     InvalidateRect(d->hwnd, NULL, FALSE);
 }
 
+/* uxtheme.dll is not linked, so that Windows can't load one lying beside the exe before the app runs. */
+static void set_window_theme(HWND h, LPCWSTR app, LPCWSTR ids)
+{
+    typedef HRESULT(WINAPI * SetThemeFn)(HWND, LPCWSTR, LPCWSTR);
+    static SetThemeFn fn = (SetThemeFn)-1;
+    if (fn == (SetThemeFn)-1) {
+        HMODULE m = LoadLibraryExW(L"uxtheme.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        fn = m ? (SetThemeFn)(void *)GetProcAddress(m, "SetWindowTheme") : NULL;
+    }
+    if (fn) fn(h, app, ids);
+}
+
 static void set_dark_frame(HWND h, int dark)
 {
     typedef HRESULT(WINAPI * DwmSetFn)(HWND, DWORD, LPCVOID, DWORD);
@@ -550,7 +561,7 @@ static void add_link_tips(TdDlg *d)
             d->tip = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, NULL, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX, 0, 0, 0, 0,
                                      d->hwnd, NULL, GetModuleHandleW(NULL), NULL);
             if (!d->tip) return;
-            SetWindowTheme(d->tip, L"", L"");
+            set_window_theme(d->tip, L"", L"");
             SendMessageW(d->tip, TTM_SETTIPBKCOLOR, d->p.surface, 0);
             SendMessageW(d->tip, TTM_SETTIPTEXTCOLOR, d->p.text, 0);
             SetRect(&mg, px(d, 8), px(d, 5), px(d, 8), px(d, 5));

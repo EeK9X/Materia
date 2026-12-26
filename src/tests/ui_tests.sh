@@ -27,6 +27,7 @@ run_at() {   # run_at <WxH> <dpi> <name>
     mkdir -p "$T/builds"                                                    # the stand-in update server for the check at startup
     printf '{"version":"9.9.9","notes":"n","zip":"Materia-9.9.9-portable.zip","sha256":"%064d"}' 0 > "$T/builds/latest.json"
     python3 -I "$(dirname "$0")/update_server.py" "$T/builds" $((18440 + dpi)) & local SRV=$!
+    export MATERIA_UI_MARK=own-mods-$name-$$.dat
     export MATERIA_UI_UPDATE_BASE=http://127.0.0.1:$((18440 + dpi))/
     echo "== UI tests at $geo, $dpi dpi"
     timeout 600 "$WINE" "$B/materia_ui_test.exe" "$wexe" "$wgame" "$wdocs" "$V" ${SHOTS:+shots} | while IFS= read -r line; do
@@ -36,6 +37,8 @@ run_at() {   # run_at <WxH> <dpi> <name>
             *) echo "$line" ;;
         esac
     done | tee "$T/ui.log"
+    if [ -n "$(find "${XDG_DATA_HOME:-$HOME/.local/share}/Trash/files" -name "$MATERIA_UI_MARK" 2>/dev/null)" ]; then echo "PASS the downloads in Materia's own Mods folder are in the Recycle Bin"
+    else echo "FAIL the downloads in Materia's own Mods folder are in the Recycle Bin"; fi | tee -a "$T/ui.log"
     local f; f=$(grep -c '^FAIL' "$T/ui.log"); grep -q '^UI TESTS:' "$T/ui.log" || f=$((f + 1))
     TOTAL=$((TOTAL + f))
     "$WINE" reg add 'HKCU\Control Panel\Desktop' /v LogPixels /t REG_DWORD /d 96 /f >/dev/null 2>&1

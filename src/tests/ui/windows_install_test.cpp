@@ -193,6 +193,26 @@ int wmain(int argc, wchar_t** argv) {
         check(code == 0 && exists(picked + L"\\Luma\\dxgi.dll"), "a linked mod folder is in use and stays", wstr(a) + L" " + std::to_wstring(code));
     }
     check(!exists(picked + L"\\Async"), "the empty mod folders are gone");
+    // DLLs beside Materia.exe with the names of Windows' own: not even looked at. These are no DLLs at all, so a start that
+    // used one would fail. The folder has a % in its name: Uninstall still removes the exe once Materia has exited.
+    const wstr odd = dir + L"..\\Materia 100%OS%\\";
+    CreateDirectoryW(odd.c_str(), nullptr); CopyFileW(exe.c_str(), (odd + L"Materia.exe").c_str(), FALSE);
+    auto run_odd = [&](const wchar_t* a) {
+        wstr c = L"\"" + odd + L"Materia.exe\" --dir \"" + argv[2] + L"\\.\" --docs \"" + argv[3] + L"\\.\" " + a;
+        STARTUPINFOW s = { sizeof(s) }; PROCESS_INFORMATION p = {}; DWORD code = 1;
+        if (CreateProcessW((odd + L"Materia.exe").c_str(), &c[0], nullptr, nullptr, FALSE, 0, nullptr, odd.c_str(), &s, &p)) { WaitForSingleObject(p.hProcess, 60000); GetExitCodeProcess(p.hProcess, &code); CloseHandle(p.hThread); CloseHandle(p.hProcess); }
+        return code;
+    };
+    SetErrorMode(SEM_FAILCRITICALERRORS);
+    for (const wchar_t* n : { L"bcrypt.dll", L"uxtheme.dll", L"wintrust.dll", L"crypt32.dll", L"gdiplus.dll", L"comctl32.dll", L"dwmapi.dll", L"version.dll" }) {
+        HANDLE f = CreateFileW((odd + n).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr); DWORD w = 0;
+        WriteFile(f, "no DLL", 6, &w, nullptr); CloseHandle(f);
+        check(run_odd(L"--status") == 0, "a DLL lying beside Materia.exe is never loaded", n);
+        DeleteFileW((odd + n).c_str());
+    }
+    check(run_odd(L"--uninstall delete") == 0, "Uninstall from the command line");
+    for (int t = 0; t < 20000 && exists(odd + L"Materia.exe"); t += 250) Sleep(250);   // the folder keeps the log of command-line runs
+    check(!exists(odd + L"Materia.exe"), "Uninstall removes Materia.exe from a folder with a % in its name");
     // Work that never seems to end: the window shows and answers, and X offers a way out.
     SetEnvironmentVariableW(L"MATERIA_TEST_SLOW_MS", L"60000"); cmd = cmd0;
     if (CreateProcessW(exe.c_str(), &cmd[0], nullptr, nullptr, FALSE, 0, nullptr, dir.c_str(), &si, &pi)) {

@@ -67,10 +67,12 @@ printf '#define VER_STR "%s"\n#define VER_NUM %s,0\n' "$V" "${V//./,}" > "$OUT/o
 $WINDRES -I"$C" -I"$OUT/obj" "$C/ff7r_configurator.rc" -O coff -o "$OUT/obj/configurator_res.o"
 $CXX -O2 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -municode -mwindows -static ${SCREENSHOTS:+-DMATERIA_SCREENSHOTS} \
     -static-libgcc -static-libstdc++ -Wl,--dynamicbase,--nxcompat,--high-entropy-va,--strip-debug -o "$OUT/Materia.exe" "$C/ff7r_configurator.cpp" "$C/tdialog.c" \
-    "$OUT/obj/configurator_res.o" -lcomctl32 -lshell32 -lole32 -luuid -lcomdlg32 -lshlwapi -luxtheme -lbcrypt -lwintrust -lcrypt32 -lgdiplus & PIDS+=($!)
+    "$OUT/obj/configurator_res.o" -lcomctl32 -lshell32 -lole32 -luuid -lcomdlg32 -lshlwapi -lbcrypt -lwintrust -lcrypt32 -lgdiplus & PIDS+=($!)
 built
 # Antivirus ML models (Defender's "!ml") weigh stripped, checksum-less, unsigned MinGW programs against a file: keep
 # the symbol table (debug info only is dropped) and write the PE checksum.
+# Windows looks for this one beside Materia.exe first, so it's loaded by code, never linked.
+if x86_64-w64-mingw32-objdump -p "$OUT/Materia.exe" | grep -qi 'DLL Name: uxtheme'; then echo "Materia.exe links uxtheme.dll"; exit 1; fi
 python3 -I "$SRC/tests/set_pe_checksum.py" "$OUT/Materia.exe"
 python3 -I "$SRC/tests/set_pe_checksum.py" --check "$OUT/Materia.exe"
 # README pictures (dev-rules APP_RULES "README screenshots"): SCREENSHOTS=1 builds a copy with --screenshot-demo, which
@@ -99,7 +101,7 @@ if [ "${2:-}" = "test" ]; then
     # A newer Materia (9.9.9) for the update tests
     mkdir -p "$OUT/fixtures/update"
     $CXX -O2 -municode -mwindows -static -static-libgcc -static-libstdc++ -s -DAPP_VERSION='L"9.9.9"' -o "$OUT/fixtures/update/Materia.exe" \
-        "$C/ff7r_configurator.cpp" "$C/tdialog.c" "$OUT/obj/configurator_res.o" -lcomctl32 -lshell32 -lole32 -luuid -lcomdlg32 -lshlwapi -luxtheme -lbcrypt -lwintrust -lcrypt32 -lgdiplus
+        "$C/ff7r_configurator.cpp" "$C/tdialog.c" "$OUT/obj/configurator_res.o" -lcomctl32 -lshell32 -lole32 -luuid -lcomdlg32 -lshlwapi -lbcrypt -lwintrust -lcrypt32 -lgdiplus
     export WINEDEBUG=-all
     WINE="${WINE:-wine64}"; export WINE                # set WINE=/usr/lib/wine/wine64 if wine64 is not on PATH
     WOUT="$("$WINE" winepath -w "$OUT" | tr -d '\r')"
