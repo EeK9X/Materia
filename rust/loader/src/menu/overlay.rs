@@ -211,6 +211,14 @@ pub enum Target {
     },
 }
 
+/// The game's back buffer.
+#[derive(Clone, Copy)]
+struct Back {
+    width: u32,
+    height: u32,
+    format: DXGI_FORMAT,
+}
+
 pub struct Menu {
     pub open: bool,
     key_down: bool,
@@ -323,32 +331,37 @@ impl Menu {
 
     fn draw(&mut self, swap_chain: &IDXGISwapChain, window: HWND) {
         // SAFETY: a live swap chain.
-        if let Ok(device) = unsafe { swap_chain.GetDevice::<ID3D11Device>() } {
-            let _ = self.draw11(swap_chain, window, &device); // an error: no menu in this frame
+        let drawn = if let Ok(device) = unsafe { swap_chain.GetDevice::<ID3D11Device>() } {
+            self.draw11(swap_chain, window, &device)
         } else if let Some(queue) = dxgi::kept_queue(swap_chain) {
-            let _ = self.draw12(swap_chain, window, &queue);
+            self.draw12(swap_chain, window, &queue)
         } else {
             logln!("menu: a swap chain the menu cannot draw on (no DX11 device, no DX12 queue known)");
-            self.close();
+            return self.close();
+        };
+        // An open menu that isn't there would only keep the keys and the mouse from the game.
+        if let Err(e) = drawn {
+            self.turn_off(&format!("could not draw ({e})"));
         }
     }
 
     /// Dear ImGui on this device or queue: built again when the game has another one, or another format (HDR switched).
-    fn gui_on(&mut self, target: Target, start: impl FnOnce() -> Option<Gui>) -> Option<&mut Gui> {
+    fn gui_on(&mut self, target: Target, back: Back, start: impl FnOnce() -> Option<Gui>) -> bool {
         if self.gui.as_ref().is_none_or(|(on, _)| *on != target) {
             self.gui = None; // ends the old one first: there can only be one
             let Some(gui) = start() else {
                 self.turn_off("could not start Dear ImGui");
-                return None;
+                return false;
             };
             self.gui = Some((target, gui));
-            logln!("menu: ready on {}", if matches!(target, Target::Dx11 { .. }) { "DX11" } else { "DX12" });
+            let api = if matches!(target, Target::Dx11 { .. }) { "DX11" } else { "DX12" };
+            logln!("menu: ready on {api} ({}x{}, back buffer format {})", back.width, back.height, back.format.0);
         }
-        self.gui.as_mut().map(|(_, gui)| gui)
+        true
     }
 
     /// One Dear ImGui frame. False: nothing to draw (the window is too small, or the menu was closed with its [x]).
-    fn build(&mut self, swap_chain: &IDXGISwapChain, window: HWND, back: (u32, u32), format: DXGI_FORMAT) -> bool {
+    fn build(&mut self, swap_chain: &IDXGISwapChain, window: HWND, back: Back) -> bool {
         let mut area = RECT::default();
         // SAFETY: the call only fills in the rectangle.
         let known = unsafe { GetClientRect(window, &mut area) }.is_ok();
@@ -363,13 +376,13 @@ impl Menu {
             self.output_is_hdr = output_is_hdr(swap_chain);
         }
         let Some((_, gui)) = &mut self.gui else { return false };
-        gui.configure(text_height(self.text_percent, area.bottom), color_mode(format, self.output_is_hdr), WHITE);
+        gui.configure(text_height(self.text_percent, area.bottom), color_mode(back.format, self.output_is_hdr), WHITE);
         for Message(window, message, w, l) in std::mem::take(&mut *lock(&MESSAGES)) {
             gui.message(window, message, w, l);
         }
-        let back = (back.0 as i32, back.1 as i32);
+        let size = (back.width as i32, back.height as i32);
         let open =
-            window::show(&window::PAGES, |view, changes| gui.frame((area.right, area.bottom), back, view, changes));
+            window::show(&window::PAGES, |view, changes| gui.frame((area.right, area.bottom), size, view, changes));
         if !open {
             self.close();
         }
@@ -396,9 +409,10 @@ impl Menu {
             device.CreateRenderTargetView(&buffer, Some(&description), Some(&mut view))?;
             device.GetImmediateContext()?
         };
+        let back = Back { width: size.Width, height: size.Height, format: size.Format };
         let target = Target::Dx11 { device: device.as_raw() as usize };
-        if self.gui_on(target, || Gui::on_dx11(window, device, &context)).is_some()
-            && self.build(swap_chain, window, (size.Width, size.Height), size.Format)
+        if self.gui_on(target, back, || Gui::on_dx11(window, device, &context))
+            && self.build(swap_chain, window, back)
             && let (Some((_, gui)), Some(view)) = (&mut self.gui, &view)
         {
             gui.render11(&context, view);
@@ -421,9 +435,10 @@ impl Menu {
             (buffer, size)
         };
         let format = view_format(size.Format);
+        let back = Back { width: size.Width as u32, height: size.Height, format: size.Format };
         let target = Target::Dx12 { queue: queue.as_raw() as usize, format };
-        if self.gui_on(target, || Gui::on_dx12(window, queue, format)).is_some()
-            && self.build(swap_chain, window, (size.Width as u32, size.Height), size.Format)
+        if self.gui_on(target, back, || Gui::on_dx12(window, queue, format))
+            && self.build(swap_chain, window, back)
             && let Some((_, gui)) = &mut self.gui
             && gui.render12(&buffer)
         {
