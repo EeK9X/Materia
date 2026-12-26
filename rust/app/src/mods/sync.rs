@@ -198,13 +198,13 @@ impl Core {
     /// gone but whose files are in the game counts too: they stay, so what it loads has to stay as well.
     pub fn decide_use(&self, st: &Installed, assume: Option<usize>, notes: Option<&mut Notes>) -> Use {
         let mut u = Use::default();
-        for m in 0..MODS.len() {
+        for (m, on) in u.on.iter_mut().enumerate() {
             let there = || match self.scan(m).state {
                 ScanState::Ready => true,
                 ScanState::OldLuma => false,
                 _ => st.has(m),
             };
-            u.on[m] = active_in(m, self.stack) && (Some(m) == assume || (self.mod_on(m) && there()));
+            *on = active_in(m, self.stack) && (Some(m) == assume || (self.mod_on(m) && there()));
         }
         let mut say = Notes::default();
         let mut out = |m: usize, needs: usize, why: &'static str, note: &str| {

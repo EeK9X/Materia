@@ -3,7 +3,7 @@
 use super::*;
 
 const ID_MODE: u32 = 100;
-const ID_PRESET: u32 = 110;
+const ID_PRESET: u32 = 1000;
 const ID_SAVE: u32 = 111;
 const ID_RESET: u32 = 112;
 const ID_RENAME: u32 = 113;

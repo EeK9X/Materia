@@ -7,8 +7,8 @@ const ID_PAGE_RESET: u32 = 206;
 const ID_RES: u32 = 207;
 const ID_SCALE: u32 = 208;
 const ID_SCALE_BOX: u32 = 209;
-const ID_KEY: u32 = 210;
-const ID_OPT: u32 = 300;
+const ID_KEY: u32 = 1100; // + 40 for each key
+const ID_OPT: u32 = 2000; // + 40 for each option
 const ID_OPT_RESET: u32 = 500;
 
 const ROW: f32 = 40.0;
@@ -146,7 +146,7 @@ impl Main {
                     .map(|(k, c)| if k == base { format!("{}  (preset)", c.label) } else { c.label.into() })
                     .collect();
                 let items: Vec<&str> = marked.iter().map(String::as_str).collect();
-                let id = ID_OPT + i as u32;
+                let id = ID_OPT + i as u32 * 40;
                 if let Some(k) = ui.enabled(on, |ui| ui.dropdown(id, field, &items, self.core.sel[i])) {
                     self.core.sel[i] = k;
                     self.changed("Changed. Press Apply to save.");
@@ -192,7 +192,7 @@ impl Main {
                         items.len() - 1
                     });
                     let b = rect(field.x + (k - first) as f32 * 99.0, field.y, 91.0, 32.0);
-                    if let Some(i) = ui.dropdown(ID_KEY + k as u32, b, &items, sel) {
+                    if let Some(i) = ui.dropdown(ID_KEY + k as u32 * 40, b, &items, sel) {
                         self.core.keys[k] = items[i].to_string();
                         self.changed("Changed. Press Apply to save.");
                     }

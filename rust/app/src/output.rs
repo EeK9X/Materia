@@ -1,7 +1,5 @@
 //! Turns the choices into the files the game and the loader read.
 
-use std::collections::BTreeMap;
-
 use appkit::sys;
 use windows::Win32::Graphics::Gdi::*;
 
@@ -501,11 +499,6 @@ pub fn open(target: &str) {
         }
         None => sys::open(target),
     }
-}
-
-/// CVars a mode writes, for comparisons in tests.
-pub fn cvar_lines(text: &str) -> BTreeMap<String, String> {
-    text.lines().filter(|l| !l.starts_with(';')).filter_map(|l| l.split_once(' ')).map(|(a, b)| (a.into(), b.into())).collect()
 }
 
 #[cfg(test)]

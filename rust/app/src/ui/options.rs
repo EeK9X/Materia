@@ -40,7 +40,9 @@ impl Main {
         ui.divider(508.0, y + 88.0, 412.0);
         if ui.button(ID_COPY, rect(508.0, y + 100.0, 202.0, 32.0), "Settings copy\u{2026}", Kind::Normal) {
             self.home.ask_copy(ui.host().main_window());
-            _ = self.store.set_copy(self.home.copy.clone());
+            if self.store.set_copy(self.home.copy.clone()).is_err() {
+                self.say("Couldn't keep a copy there", "Your settings are saved in Materia's own folder only.");
+            }
             self.keep_game_settings();
         }
         ui.tip("Keep a copy of your settings outside Materia's folder.");
@@ -114,7 +116,7 @@ impl Main {
         self.core.app_put("Materia", "Game", Some(&self.core.game.clone()));
         if !is_dir(&self.core.app_get("Materia", "ModsFolder")) {
             let v = crate::ini::get(&old, "Materia", "ModsFolder").filter(|v| !v.is_empty());
-            self.core.app_put("Materia", "ModsFolder", v.as_deref());
+            self.core.app_put("Materia", "ModsFolder", v);
         }
         self.save();
         let mut ok = true;

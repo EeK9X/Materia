@@ -42,6 +42,12 @@ windows = { version = "=0.101.0", default-features = false, features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+# More of the same package for examples/uitest.rs; the app is built without.
+[dev-dependencies.windows]
+version = "=0.101.0"
+default-features = false
+features = ["Win32_System_DataExchange", "Win32_System_Memory"]
+
 [lints.clippy]
 undocumented_unsafe_blocks = "deny"
 too_many_arguments = "allow"

@@ -8,9 +8,11 @@ mod settings;
 mod setup;
 mod tools;
 
+pub use options::revert;
+
 use std::sync::{Arc, Mutex};
 
-use appkit::canvas::{CENTER, Font, LEFT, RIGHT, WRAP};
+use appkit::canvas::{CENTER, Canvas, Font, LEFT, RIGHT, WRAP};
 use appkit::dialog::{self, Dialog};
 use appkit::geom::{Rect, rect};
 use appkit::portable::{Home, Started};
@@ -19,7 +21,7 @@ use appkit::theme::{self, Color, Palette};
 use appkit::ui::{Kind, TextBox, TextEvent, Ui};
 use appkit::update::{self, Updater};
 use appkit::window::{App, Event, Host, Options};
-use windows::Win32::Foundation::{HWND, POINT};
+use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::{
     ChangeWindowMessageFilterEx, MSGFLT_ALLOW, WM_COPYDATA, WM_DROPFILES,
@@ -30,7 +32,6 @@ use crate::core::*;
 use crate::detect;
 use crate::mods::defs::*;
 use crate::mods::list::{Overview, Tone};
-use crate::mods::scan::ModScan;
 use crate::options::*;
 use crate::util::*;
 use crate::{INFO, tools as shaders};
@@ -86,24 +87,25 @@ pub fn style(p: &Palette, t: Tone) -> Color {
 #[derive(Clone, Default)]
 struct Look {
     over: Overview,
-    scans: Vec<ModScan>,
     pc: String,
     report: String,
     indicator: &'static str,
     test_on: bool,
     has_fix: bool,
+    /// Materia started the game and the loader didn't run.
+    missed: bool,
 }
 impl Look {
     fn at(c: &Core) -> Look {
         c.forget_scans();
         Look {
             over: c.overview(),
-            scans: c.scan_all(),
             pc: c.sys_text().replace("\r\n", "\n"),
             report: c.log_report().replace("\r\n", "\n"),
             indicator: c.indicator_label(),
             test_on: c.test_on(),
             has_fix: c.fix_ini().is_some(),
+            missed: c.loader_missed(),
         }
     }
 }
@@ -116,13 +118,13 @@ struct Job {
     then: Then,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum After {
+pub enum After {
     Stay,
     Play,
     Close,
 }
 /// The panel that asks for a preset's name.
-struct Naming {
+pub struct Naming {
     rename: bool,
     name: String,
     error: &'static str,
@@ -131,6 +133,8 @@ struct Naming {
 pub struct Main {
     host: &'static Host,
     home: Home,
+    /// `--docs`: another Documents folder, for the tests.
+    docs: Option<String>,
     store: Store,
     /// Data\Materia.ini as last saved.
     saved: String,
@@ -140,6 +144,8 @@ pub struct Main {
     page: usize,
     /// False until the game's folder is known.
     ready: bool,
+    /// The first look since the start isn't in yet.
+    starting: bool,
     look: Look,
     looking: Slot<(Core, Look)>,
     /// A look is under way; `again`: something changed since it began.
@@ -170,12 +176,14 @@ impl Main {
             host,
             up: Updater::new(host, &s.home),
             home: s.home,
+            docs: Some(args.get("--docs")).filter(|d| !d.is_empty()),
             store: s.store,
             saved,
             core: Core::new(home, app),
             tab: args.get("--tab").parse().ok().filter(|&t: &usize| t < TABS.len()).unwrap_or(0),
             page: 0,
             ready: false,
+            starting: true,
             look: Look::default(),
             looking: Slot::default(),
             is_looking: false,
@@ -199,7 +207,7 @@ impl Main {
         m
     }
     fn open_game(&mut self, game: &str) {
-        self.core.set_game(game, None);
+        self.core.set_game(game, self.docs.as_deref());
         self.core.app_put("Materia", "Game", Some(game));
         self.core.make_mod_folders();
         self.core.load_settings();
@@ -307,8 +315,15 @@ impl Main {
             return self.refresh();
         }
         self.look = l;
-        if self.status.is_empty() {
-            self.status = self.look.over.loader_note.clone();
+        if std::mem::take(&mut self.starting) && self.status.is_empty() {
+            self.status = match () {
+                _ if self.look.missed => {
+                    "At the last launch the game didn't load FF7R Loader, so DX11 and the settings didn't apply. Tools: Copy report.".into()
+                }
+                _ if !self.look.over.loader_note.is_empty() => self.look.over.loader_note.clone(),
+                _ if self.core.cfg("Version").is_empty() => "First run: Recommended settings selected. Press Apply.".into(),
+                _ => "Loaded your saved choices.".into(),
+            };
         }
         self.host.repaint();
     }
@@ -468,6 +483,11 @@ impl Main {
 }
 
 impl App for Main {
+    /// For the tests: 0 the tab, plus 10 while something is under way; 1 the row of the mods list; 2 unsaved changes.
+    fn query(&mut self, _: &Ui, what: usize) -> Option<isize> {
+        let busy = self.busy() || self.is_looking || !self.ready;
+        [self.tab + 10 * usize::from(busy), self.row.map_or(0, |r| r + 1), self.dirty.into()].get(what).map(|&v| v as isize)
+    }
     fn frame(&mut self, ui: &mut Ui) {
         if !self.drops && let Some(w) = self.owner() {
             self.drops = true;

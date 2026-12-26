@@ -75,10 +75,6 @@ pub fn wild(pattern: &str, s: &str) -> bool {
 pub fn matches(name: &str, patterns: &[&str]) -> bool {
     patterns.iter().any(|p| wild(p, name))
 }
-/// Like [`matches`], for a list with `;` between the patterns.
-pub fn wild_any(list: &str, s: &str) -> bool {
-    list.split(';').any(|p| !p.is_empty() && wild(p, s))
-}
 /// `a, b, c and 2 more`.
 pub fn list_text<S: AsRef<str>>(v: &[S], most: usize) -> String {
     let mut t = v.iter().take(most).map(AsRef::as_ref).collect::<Vec<_>>().join(", ");
@@ -202,12 +198,6 @@ pub fn stat(p: &str) -> Option<Stat> {
         size: two(d.nFileSizeHigh, d.nFileSizeLow),
         time: two(d.ftLastWriteTime.dwHighDateTime, d.ftLastWriteTime.dwLowDateTime),
     })
-}
-/// Now, as a Windows file time.
-pub fn file_time_now() -> u64 {
-    // SAFETY: no arguments.
-    let t = unsafe { windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime() };
-    (t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64
 }
 pub fn exists(p: &str) -> bool {
     stat(p).is_some()
@@ -432,7 +422,6 @@ mod tests {
         assert!(wild("a*b*c", "axxbxxbc"));
         assert!(!wild("a*b", "axxbx"));
         assert!(wild("ff7r_?.txt", "FF7R_1.txt"));
-        assert!(wild_any("dxgi.dll;Luma\\*", "Luma\\x"));
         assert!(!wild("", "a") && wild("*", ""));
     }
 

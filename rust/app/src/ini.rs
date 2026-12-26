@@ -137,10 +137,6 @@ impl Ini {
             self.seen.replace(Seen { size: s.size, time: s.time, text, wide: enc == Enc::Utf16 });
         }
     }
-    pub fn text(&self) -> String {
-        self.look();
-        self.seen.borrow().text.clone()
-    }
     pub fn get(&self, sec: &str, key: &str) -> String {
         self.look();
         get(&self.seen.borrow().text, sec, key).unwrap_or_default().to_string()

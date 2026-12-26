@@ -7,6 +7,7 @@ use crate::mods::scan::ScanState;
 use crate::mods::sync::Held;
 
 type Outcome = Result<String, String>;
+type AndThen = Box<dyn FnOnce(&mut Main, Outcome)>;
 
 impl Main {
     /// Files that aren't on the audited list: the user decides.
@@ -128,7 +129,7 @@ impl Main {
     pub fn enable(&mut self, m: usize, then: impl FnOnce(&mut Main, Outcome) + 'static) {
         self.enable_step(m, Box::new(then));
     }
-    fn enable_step(&mut self, m: usize, then: Box<dyn FnOnce(&mut Main, Outcome)>) {
+    fn enable_step(&mut self, m: usize, then: AndThen) {
         let name = MODS[m].name;
         let check = move |c: &mut Core| {
             c.forget_scans();
@@ -164,7 +165,7 @@ impl Main {
             Check::Ready => s.put_in(m, then),
         });
     }
-    fn put_in(&mut self, m: usize, then: Box<dyn FnOnce(&mut Main, Outcome)>) {
+    fn put_in(&mut self, m: usize, then: AndThen) {
         let name = MODS[m].name;
         if m == SCSKILLER {
             let r = match self.core.setup_program(m) {

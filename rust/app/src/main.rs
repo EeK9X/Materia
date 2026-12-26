@@ -1,6 +1,5 @@
 //! Settings and mod manager for FINAL FANTASY VII REMAKE INTERGRADE.
 #![windows_subsystem = "windows"]
-#![allow(dead_code)]
 
 mod apply;
 mod cli;
@@ -12,9 +11,13 @@ mod mods;
 mod options;
 mod output;
 mod tools;
+mod ui;
 mod util;
 
 use appkit::AppInfo;
+use appkit::portable::{self, Hooks};
+use appkit::theme::Mode;
+use appkit::window;
 
 pub static INFO: AppInfo = AppInfo {
     name: "Materia (Rust preview)",
@@ -37,6 +40,14 @@ pub const GAME_SETTINGS: [&str; 2] = [output::LOADER_INI_NAME, output::USER_FILE
 /// Data\Materia.ini at the first start.
 pub const NEW_SETTINGS: &str = "[Materia]\r\n";
 
+/// On the About tab.
+pub const PREVIEW: &str = "Materia rewritten in Rust, to compare with the normal Materia. It hasn't been tried on many PCs yet. It has its own settings and updates, and it won't touch a game folder the normal Materia manages.";
+
+/// The look saved in the settings.
+pub fn look(text: &str) -> (Mode, u32) {
+    let get = |key| ini::get(text, "Materia", key).unwrap_or_default();
+    (Mode::parse(get("Theme")).unwrap_or_default(), get("TextSize").parse().unwrap_or(100))
+}
 pub fn valid(text: &str) -> bool {
     text.lines().any(|l| l.trim().eq_ignore_ascii_case("[Materia]"))
 }
@@ -59,4 +70,9 @@ fn main() {
         let home = util::folder(&util::text(appkit::sys::exe_path().parent().unwrap_or(std::path::Path::new(""))));
         std::process::exit(cli::run(&home, &args));
     }
+    let Some(started) = portable::start(&INFO, Hooks { valid, look, revert: ui::revert }) else { return };
+    window::run(&INFO, ui::OPTIONS, |host| {
+        host.show();
+        ui::Main::new(host, started, &args)
+    });
 }

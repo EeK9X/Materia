@@ -7,7 +7,7 @@ use windows::Win32::UI::Shell::*;
 
 use crate::detect::{self, Sys};
 use crate::ini::{self, Ini};
-use crate::mods::defs::{mod_index, *};
+use crate::mods::defs::*;
 use crate::mods::hash::Hashes;
 use crate::mods::scan::{Library, ModScan, ScanState};
 use crate::options::*;
@@ -375,9 +375,6 @@ impl Core {
     }
     pub fn mod_ready(&self, m: usize) -> bool {
         self.scan(m).state == ScanState::Ready
-    }
-    pub fn mod_id(&self, id: &str) -> Option<usize> {
-        mod_index(id)
     }
 
     // ---- the loader ----
