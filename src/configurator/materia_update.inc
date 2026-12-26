@@ -608,9 +608,7 @@ static int task_dialog(HWND h, const wchar_t* main, const wstr& content, const T
     tc.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW;
     tc.pszWindowTitle = APP_TITLE; tc.pszMainInstruction = main; tc.pszContent = content.c_str();
     tc.pButtons = b; tc.cButtons = nb; tc.dwCommonButtons = common; tc.pszMainIcon = icon; tc.nDefaultButton = def;
-    int btn = 0;
-    td_task_dialog(&tc, &btn, nullptr, nullptr);
-    return btn;
+    return td_task_dialog(&tc);
 }
 // Results of the worker threads, on the UI thread.
 static void on_update_msg(HWND h, UpdMsg* m) {

@@ -96,7 +96,7 @@ static void ask_settings_copy(HWND h) {
                      { 503, L"Restore from a folder...", L"A settings copy or backup.", TD_NORMAL },
                      { IDCANCEL, L"Cancel", nullptr, TD_NORMAL } };
     wstr content = L"Now: " + (cur.empty() ? wstr(L"no copy") : short_path(cur));
-    int btn = td_show(h, APP_TITLE, L"Keep a copy of your settings outside Materia's folder?", content.c_str(), b, 5, 500, IDCANCEL, nullptr, nullptr);
+    int btn = td_show(h, APP_TITLE, L"Keep a copy of your settings outside Materia's folder?", content.c_str(), b, 5, 500, IDCANCEL);
     wstr to;
     if (btn == 500) to = def;
     else if (btn == 501) { to = pick_folder(h, L"Settings copy folder", cur.empty() ? known_folder(FOLDERID_Documents) : cur); if (to.empty()) return; }
@@ -144,7 +144,7 @@ static void first_run() {
     for (const TdButton& x : b)
         if (!((x.id == 200 || x.id == 201) && had_mods) && !((x.id == 300 || x.id == 301) && had_dlss)) shown[n++] = x;
     td_set_picker(first_run_pick);
-    td_show(nullptr, APP_TITLE, L"Set up Materia", L"Change any of this later on the Mods and Options tabs.", shown, n, IDOK, IDOK, nullptr, nullptr);
+    td_show(nullptr, APP_TITLE, L"Set up Materia", L"Change any of this later on the Mods and Options tabs.", shown, n, IDOK, IDOK);
     td_set_picker(nullptr);
     auto chosen = [](int id) { for (int g = 0; g < 3; g++) if (td_option_chosen(g) == id) return true; return false; };
     wstr copy_to = chosen(500) ? def : chosen(501) ? g_first_pick[0] : wstr();
@@ -277,8 +277,8 @@ static bool uninstall_ui(HWND h) {
     tc.pszContent = L"Undoes every change to the game: mods, loader, settings files and shortcuts. Files it replaced go back. Saves stay.\n"
                     L"Close the game and any tool using its files first.";
     tc.pButtons = b; tc.cButtons = 3; tc.dwCommonButtons = TDCBF_CANCEL_BUTTON; tc.nDefaultButton = IDCANCEL;
-    int btn = 0;
-    if (FAILED(td_task_dialog(&tc, &btn, nullptr, nullptr)) || (btn != 600 && btn != 601 && btn != 602)) return false;
+    int btn = td_task_dialog(&tc);
+    if (btn != 600 && btn != 601 && btn != 602) return false;
     UninstallPlan p;
     p.keep = btn != 602;
     if (btn == 601) { p.keep_to = pick_folder(h, L"Keep my settings in", known_folder(FOLDERID_Documents)); if (p.keep_to.empty()) return false; }

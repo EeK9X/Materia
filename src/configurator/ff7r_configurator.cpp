@@ -2917,8 +2917,7 @@ static void shader_cache_dialog(HWND h) {
     tc.cbSize = sizeof(tc); tc.hwndParent = h; tc.dwFlags = TDF_USE_COMMAND_LINKS | TDF_ALLOW_DIALOG_CANCELLATION;
     tc.dwCommonButtons = TDCBF_CLOSE_BUTTON; tc.pszWindowTitle = L"Shader cache"; tc.pszMainInstruction = L"Where shaders are saved";
     tc.pszContent = body.c_str(); tc.pButtons = btn; tc.cButtons = nb;
-    int r = 0;
-    if (FAILED(td_task_dialog(&tc, &r, nullptr, nullptr))) return;
+    int r = td_task_dialog(&tc);
     if (r == B_SIZE) {
         if (scs_run(h, L"cache set 100", true)) set_status(L"SCSKiller is setting the shader cache size in its own window.");
         return;
@@ -5395,7 +5394,7 @@ static void dlss_indicator_dialog(HWND h) {
                      { IDCANCEL, L"Cancel", nullptr, TD_NORMAL } };
     wstr text = wstr(L"A label in a corner of the screen with the DLSS version, preset and real render size.\n\nNow: ") +
                 (all ? L"on in every game." : dlss_indicator_here() ? L"on in this game only." : L"off.");
-    int r = td_show(h, APP_TITLE, L"Where should the DLSS indicator show?", text.c_str(), b, 4, all ? B_ALL : B_HERE, IDCANCEL, nullptr, nullptr);
+    int r = td_show(h, APP_TITLE, L"Where should the DLSS indicator show?", text.c_str(), b, 4, all ? B_ALL : B_HERE, IDCANCEL);
     if (r != B_HERE && r != B_ALL && r != B_OFF) return;
     if (r == B_HERE && !is_file(g_ini)) { td_message_box(h, L"Press Apply once first: it puts Materia's loader in the game, which shows the indicator.", APP_TITLE, MB_ICONINFORMATION); return; }
     if (!switch_dlss_indicator(h, r == B_ALL)) set_status(L"Windows didn't allow the change: the DLSS indicator stays as it was.");
