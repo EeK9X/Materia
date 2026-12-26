@@ -33,15 +33,15 @@ pub fn alone() -> MutexGuard<'static, ()> {
     guard
 }
 
-fn file(name: &str) -> PathBuf {
+pub fn file(name: &str) -> PathBuf {
     config::folder().join(name)
 }
 
-fn write(name: &str, contents: impl AsRef<[u8]>) {
+pub fn write(name: &str, contents: impl AsRef<[u8]>) {
     std::fs::write(file(name), contents).unwrap();
 }
 
-fn delete(names: &[&str]) {
+pub fn delete(names: &[&str]) {
     for name in names {
         std::fs::remove_file(file(name)).unwrap();
     }

@@ -3,9 +3,12 @@
 set -e
 cd "$(dirname "$0")"
 sep=$'\x1f'
-flags="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo"
+# The last match counts, so the widest folder comes first. Slim errors: no error texts from oleaut32.dll, which the game
+# would have to load for them.
+flags="--cfg=windows_slim_errors"
+flags+="${sep}--remap-path-prefix=$HOME=home"
+flags+="${sep}--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo"
 flags+="${sep}--remap-path-prefix=$(rustc --print sysroot)=rust"
 flags+="${sep}--remap-path-prefix=$PWD=."
-flags+="${sep}--remap-path-prefix=$HOME=home"
 export CARGO_ENCODED_RUSTFLAGS="$flags"
 cargo build --profile ingame --locked "$@"

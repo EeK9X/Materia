@@ -1,58 +1,15 @@
 //! The finished DLL in a program: as a plain forwarder, and in a program with the game's name. Every DLL is tested as
-//! version.dll and as xinput1_3.dll. LOADER_TEST_DLL names the DLL file to test; without it, the one of this build.
-//! Under Wine, WINEDLLOVERRIDES="version,xinput1_3=n,b" makes it take these files rather than its own.
+//! version.dll and as xinput1_3.dll. What it needs to run: common/mod.rs.
 
+mod common;
+
+use common::{Folder, dll, load, wide};
 use std::ffi::{CStr, c_void};
-use std::os::windows::ffi::OsStrExt;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::PathBuf;
 use std::time::Duration;
 use windows::Win32::Foundation::{FreeLibrary, HMODULE};
-use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::core::{PCSTR, PCWSTR};
-
-fn wide(path: &Path) -> Vec<u16> {
-    path.as_os_str().encode_wide().chain([0]).collect()
-}
-
-fn dll() -> PathBuf {
-    if let Some(path) = std::env::var_os("LOADER_TEST_DLL") {
-        return path.into();
-    }
-    let program = std::env::current_exe().unwrap();
-    let mut places = program.ancestors().map(|folder| folder.join("materia_loader.dll"));
-    places.find(|p| p.exists()).expect("build the DLL first, or name it in LOADER_TEST_DLL")
-}
-
-/// A new folder with our DLL in it, deleted at the end.
-struct Folder(PathBuf);
-
-impl Folder {
-    fn new(name: &str) -> Self {
-        let folder = std::env::temp_dir().join(format!("materia-loader-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).unwrap();
-        Self(folder)
-    }
-    fn add_dll(&self, name: &str) -> PathBuf {
-        let path = self.0.join(name);
-        std::fs::copy(dll(), &path).unwrap();
-        path
-    }
-    fn text(&self, name: &str) -> String {
-        std::fs::read_to_string(self.0.join(name)).unwrap_or_default()
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-fn load(path: &Path) -> HMODULE {
-    // SAFETY: a NUL-terminated path of our own DLL or the system's.
-    unsafe { LoadLibraryW(PCWSTR(wide(path).as_ptr())) }.unwrap()
-}
 
 /// An export by name or ordinal.
 fn export(module: HMODULE, name: Result<&CStr, usize>) -> Option<usize> {
@@ -164,16 +121,8 @@ fn as_the_game() {
     println!("command line: {}", std::env::args_os().map(|a| a.into_string().unwrap()).collect::<Vec<_>>().join("|"));
 }
 
-/// Runs a copy of this program as ff7remake_.exe in `folder`.
 fn play(folder: &Folder, plan: &str) -> bool {
-    let game = folder.0.join("ff7remake_.exe");
-    if !game.exists() {
-        std::fs::copy(std::env::current_exe().unwrap(), &game).unwrap();
-    }
-    let mut run = Command::new(&game);
-    run.args(["as_the_game", "--exact", "--nocapture"]).env("LOADER_TEST_PLAN", plan);
-    run.env("LOCALAPPDATA", folder.0.join("Local"));
-    run.output().unwrap().status.success()
+    common::play(folder, "as_the_game", plan)
 }
 
 #[test]

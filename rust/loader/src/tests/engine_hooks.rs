@@ -261,10 +261,11 @@ fn field_of_view_keys() {
 
 #[test]
 fn a_panic_switches_its_part_off() {
-    use safety::{Part, is_off, shielded};
-    // `Window` is no part of the other tests here.
+    use safety::{Part, is_off, shielded, switch_on};
+    let _alone = alone();
     assert_eq!(shielded(Part::Window, || 5), Some(5));
     assert_eq!(shielded(Part::Window, || -> i32 { panic!("on purpose") }), None);
     assert!(is_off(Part::Window) && !is_off(Part::Fov));
     assert_eq!(shielded(Part::Window, || 5), None, "it stays off");
+    switch_on(Part::Window);
 }
