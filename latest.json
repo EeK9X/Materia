@@ -1,0 +1,6 @@
+{
+  "version": "4.17.1-rust.1",
+  "notes": "The first preview of Materia rewritten in Rust. It has everything Materia 4.17.1 has.",
+  "zip": "Materia-Rust-4.17.1-rust.1-portable.zip",
+  "sha256": "921ebda332d77301cbb154e9da9316b138bb3dbed870c50345e5e3753088d565"
+}
