@@ -12,6 +12,7 @@
 #include <dwmapi.h>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include "imgui.h"
 #include "imgui_impl_win32.h"
@@ -28,6 +29,10 @@ HRESULT WINAPI DwmIsCompositionEnabled(WINBOOL*) { return E_NOTIMPL; }
 HRESULT WINAPI DwmGetColorizationColor(DWORD*, WINBOOL*) { return E_NOTIMPL; }
 HRESULT WINAPI DwmEnableBlurBehindWindow(HWND, const DWM_BLURBEHIND*) { return E_NOTIMPL; }
 }
+
+// The DX12 backend has two small arrays; the rest of Dear ImGui uses malloc. These keep libstdc++ out of the DLL.
+void* operator new[](size_t size) { return malloc(size); }
+void operator delete[](void* memory) noexcept { free(memory); }
 
 enum ColorMode { SDR, SCRGB, HDR10 };  // swap chain: 8 bit, FP16 linear (scRGB), 10 bit PQ (HDR10); also in overlay.rs
 

@@ -123,7 +123,7 @@ type Present = unsafe extern "system" fn(Ptr, u32, u32) -> HRESULT;
 type Present1 = unsafe extern "system" fn(Ptr, u32, u32, *const DXGI_PRESENT_PARAMETERS) -> HRESULT;
 
 /// The hooks on one method of the swap chains.
-struct Hooked {
+pub struct Hooked {
     what: &'static str,
     originals: [Original; KINDS],
     /// The system's own code, not a stand-in's.
@@ -169,7 +169,7 @@ impl Hooked {
     }
 }
 
-static PRESENT: Hooked = Hooked::new("Present", || {
+pub static PRESENT: Hooked = Hooked::new("Present", || {
     [
         present::<0> as *const () as usize,
         present::<1> as *const () as usize,
@@ -177,7 +177,7 @@ static PRESENT: Hooked = Hooked::new("Present", || {
         present::<3> as *const () as usize,
     ]
 });
-static PRESENT1: Hooked = Hooked::new("Present1", || {
+pub static PRESENT1: Hooked = Hooked::new("Present1", || {
     [
         present1::<0> as *const () as usize,
         present1::<1> as *const () as usize,
@@ -368,6 +368,11 @@ pub fn install() {
     let Some((system, made)) = system.and_then(|dll| Some((dll, factory(dll)?))) else {
         return logln!("menu: no DXGI factory; menu off");
     };
+    hook_creation(system, made);
+}
+
+/// `made`: what the system's dxgi.dll answered when asked for a factory, maybe through another mod.
+pub fn hook_creation(system: HMODULE, made: IDXGIFactory1) {
     SYSTEM.store(system.0, Relaxed);
     // SAFETY: a live factory.
     let real = unsafe { system_object::<IDXGIFactory1>(made.as_raw()) };

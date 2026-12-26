@@ -97,7 +97,7 @@ pub const WHITE: f32 = 203.0;
 /// Read by the input hooks on the game's threads.
 static OPEN: AtomicBool = AtomicBool::new(false);
 
-fn takes_input() -> bool {
+pub fn takes_input() -> bool {
     OPEN.load(Relaxed) && !is_off(Part::Menu)
 }
 
@@ -200,7 +200,7 @@ pub fn hook_cursor() {
 
 /// What the menu was built on. Compared only: Dear ImGui holds the references.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Target {
+pub enum Target {
     Dx11 {
         device: usize,
     },
@@ -215,7 +215,7 @@ pub struct Menu {
     pub open: bool,
     key_down: bool,
     insert_down: bool,
-    gui: Option<(Target, Gui)>,
+    pub gui: Option<(Target, Gui)>,
     /// Text size (%) and the output's HDR state are read again a second after this.
     checked: Option<u64>,
     text_percent: i32,
@@ -227,7 +227,7 @@ pub struct Menu {
     pub frames: u32,
 }
 
-static MENU: Mutex<Menu> = Mutex::new(Menu::new());
+pub static MENU: Mutex<Menu> = Mutex::new(Menu::new());
 
 /// The game presents a frame. Present and Present1 can nest: the inner one finds the menu busy.
 pub fn on_present(swap_chain: &IDXGISwapChain) {
