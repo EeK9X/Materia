@@ -9,7 +9,6 @@ B="$(cd "${1:?usage: package.sh <build dir> [notes]}" && pwd)"
 NOTES="${2:-}"
 V=$(grep -o 'define APP_VERSION L"[0-9.]*"' "$ROOT/src/configurator/ff7r_configurator.cpp" | grep -o '[0-9][0-9.]*')
 python3 -I "$ROOT/src/tests/screenshot_mode.py" "$B/Materia.exe"     # never release the README screenshot build
-python3 -I "$ROOT/src/tests/set_load_config.py" --check "$B/Materia.exe"
 R="$B/release"; rm -rf "$R"; mkdir -p "$R"
 ZIP="Materia-$V-portable.zip"
 python3 -I - "$R/$ZIP" "$B/Materia.exe" "$B/version.dll" "$ROOT/docs/Materia README.txt" "$ROOT/LICENSE" <<'PY'

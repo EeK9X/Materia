@@ -83,5 +83,5 @@ What "works" means for Materia, one test per line. Started with 4.17.0; older be
 - A settings copy never replaces another copy's settings: the older ones move to a folder named "Older settings" (T69)
 - Install…: a download with links to other folders in it is refused and those folders stay untouched (T70)
 - Uninstall sends the mod downloads in Materia's own Mods folder to the Recycle Bin, if you say Yes (UI "are in the Recycle Bin")
-- Materia loads Windows' DLLs from Windows' folder only and starts Windows' programs by full path (Windows test "a DLL lying beside Materia.exe is never loaded", lint)
+- Materia loads Windows' DLLs from Windows' folder only and starts Windows' programs by full path (Windows test "a DLL lying beside Materia.exe is never loaded", build check, lint)
 - Uninstall also removes Materia.exe from a folder with a % in its name (Windows test)

@@ -52,7 +52,6 @@
 #include <commdlg.h>
 #include <commctrl.h>
 #include "tdialog.h"
-#include <uxtheme.h>
 #include <vssym32.h>
 #include <bcrypt.h>
 #include <wintrust.h>
@@ -95,13 +94,6 @@ static const wchar_t* const NVIDIA_FILES[] = { L"nvngx_*.dll", L"sl.*.dll", null
 static const wchar_t* const DX12_FILES[]   = { L"d3d12.dll", L"d3d12*.ini", L"*AsyncShader*", L"renodx-ff7*", nullptr };
 static const wchar_t* const SHARED_FILES[] = { L"dxgi.dll", L"dxgi.ini", L"dxgi.log", L"ReShade*.ini", L"ReShade*.log",
                                                L"ReShade*.json", L"reshade-shaders", L"reshade-presets", nullptr };
-
-// The exe's load configuration (IMAGE_LOAD_CONFIG_DIRECTORY64): Windows loads the DLLs it is linked to from System32 only,
-// never one lying beside Materia.exe. Word 0: its size; word 39, DependentLoadFlags: LOAD_LIBRARY_SEARCH_SYSTEM32.
-// tests/set_load_config.py finds it by its name and points the exe's header at it.
-struct LoadConfig { char name[16]; unsigned short w[56]; };
-extern "C" __attribute__((used)) const LoadConfig g_load_config = { "MateriaLoadConf",
-    { 112, 0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0, LOAD_LIBRARY_SEARCH_SYSTEM32 } };
 
 // ---------------------------------------------------------------- globals
 static HINSTANCE g_inst;
@@ -1242,6 +1234,14 @@ static bool windows_dark() {
     return v == 0;
 }
 static bool want_dark() { return !high_contrast() && (g_theme_pref == TH_DARK || (g_theme_pref == TH_SYSTEM && windows_dark())); }
+// uxtheme.dll is not linked: Windows would load one lying beside Materia.exe before Materia runs. After the start,
+// SetDefaultDllDirectories sees to it that it comes from System32. (tdialog.c does the same.)
+static void set_window_theme(HWND h, const wchar_t* app, const wchar_t* ids) {
+    typedef HRESULT (WINAPI *Set_t)(HWND, LPCWSTR, LPCWSTR);
+    static HMODULE ux = LoadLibraryExW(L"uxtheme.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    static Set_t f = ux ? (Set_t)(void*)GetProcAddress(ux, "SetWindowTheme") : nullptr;
+    if (f) f(h, app, ids);
+}
 // uxtheme's unnamed exports (ordinals) that let menus and scrollbars of this process go dark.
 static void set_app_dark(bool dark) {
     HMODULE ux = GetModuleHandleW(L"uxtheme.dll");
@@ -1349,13 +1349,13 @@ static BOOL CALLBACK theme_child(HWND c, LPARAM) {
     else return TRUE;
     allow_dark_window(c, g_dark);
     wstr name = wstr(L"DarkMode_") + th;
-    SetWindowTheme(c, g_dark ? name.c_str() : nullptr, nullptr);
+    set_window_theme(c, g_dark ? name.c_str() : nullptr, nullptr);
     if (!_wcsicmp(cls, WC_LISTVIEWW)) {
         ListView_SetBkColor(c, col::field);
         ListView_SetTextBkColor(c, col::field);
         ListView_SetTextColor(c, col::text);
         HWND hd = ListView_GetHeader(c);
-        if (hd) { allow_dark_window(hd, g_dark); SetWindowTheme(hd, g_dark ? L"DarkMode_ItemsView" : nullptr, nullptr); }
+        if (hd) { allow_dark_window(hd, g_dark); set_window_theme(hd, g_dark ? L"DarkMode_ItemsView" : nullptr, nullptr); }
         SetWindowSubclass(c, list_header_proc, 7, 0);
     }
     SendMessageW(c, WM_THEMECHANGED, 0, 0);
@@ -1394,8 +1394,8 @@ static void style_tip(HWND t) {
     SendMessageW(t, TTM_SETDELAYTIME, TTDT_INITIAL, 500);
     SendMessageW(t, TTM_SETDELAYTIME, TTDT_AUTOPOP, 6000);
     if (g_font) SendMessageW(t, WM_SETFONT, (WPARAM)g_font, FALSE);
-    if (high_contrast()) { SetWindowTheme(t, nullptr, nullptr); return; }  // Windows' own tooltip
-    SetWindowTheme(t, L"", L"");
+    if (high_contrast()) { set_window_theme(t, nullptr, nullptr); return; }  // Windows' own tooltip
+    set_window_theme(t, L"", L"");
     SendMessageW(t, TTM_SETTIPBKCOLOR, col::surface, 0);
     SendMessageW(t, TTM_SETTIPTEXTCOLOR, col::text, 0);
     RECT mg = { S(8), S(6), S(8), S(6) }; SendMessageW(t, TTM_SETMARGIN, 0, (LPARAM)&mg);

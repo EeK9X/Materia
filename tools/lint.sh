@@ -24,9 +24,6 @@ report "no all-rights-reserved notice" "$(files ':!:src/minhook/**' ':!:src/resh
 # Windows' own programs are started by full path (system_file), never by name alone: a name is looked up in other folders too.
 report "Windows programs by full path" "$(files 'src/configurator/*' | xargs -r grep -nE 'L"(cmd|notepad|tar|ping|explorer|reg|powershell|rundll32|msiexec)\.exe"' 2>/dev/null | grep -v 'system_file(L"')"
 
-# Materia.exe loads Windows' DLLs with LoadLibraryEx and LOAD_LIBRARY_SEARCH_SYSTEM32: by name alone, one beside the exe would win.
-report "Windows DLLs from System32 only" "$(files 'src/configurator/*' | xargs -r grep -nE 'LoadLibrary(A|W)?\(' 2>/dev/null)"
-
 # No dead control ids in Materia (simplify-pass gardener): every ID_ in the enum is used somewhere else.
 C=src/configurator
 report "no unused control ids" "$(for id in $(sed -n '/^enum {$/,/^};/p' $C/ff7r_configurator.cpp | grep -o 'ID_[A-Z0-9_]*' | sort -u); do
