@@ -8,6 +8,7 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, ShowWindow};
 
 use crate::AppInfo;
+use crate::crash;
 use crate::dialog::{self, CANCEL, Dialog, OK};
 use crate::fsx;
 use crate::settings::{self, Loaded, SIDE_FILES, Store, side_name};
@@ -25,6 +26,10 @@ const COPY_NOTE: &str = "backup.txt";
 /// Shows that a folder named Data belongs to this app and not to another program.
 const OWNER_NOTE: &str = "about this folder.txt";
 const RUN_NOTE: &str = "startup.txt";
+// Texts only our files with these names have. Another program that shares the folder may use the names too.
+const OWNER_MARK: &str = "Uninstall in the app removes them.";
+const COPY_MARK: &str = "is kept in this folder each";
+const RUN_MARK: &str = "Start with Windows is on";
 /// Commands every app's hidden window understands.
 pub const CMD_EXIT: u32 = 105;
 
@@ -74,7 +79,7 @@ pub fn start(info: &'static AppInfo, hooks: Hooks) -> Option<Started> {
     let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
     let has = |a: &str| args.iter().any(|x| x.eq_ignore_ascii_case(a));
     let mut home = Home::new(info, sys::exe_path(), hooks);
-    crate::crash::install(info.title(), home.data.clone());
+    crash::install(info.title(), home.data.clone());
     home.read_copy_note();
     let mut store = home.store();
     if let Loaded::Text(t) = store.load() {
@@ -176,7 +181,7 @@ impl Home {
     }
 
     fn owner_note(&self) -> String {
-        format!("Settings and data of {}. Uninstall in the app removes them.\r\n", self.info.id)
+        format!("Settings and data of {}. {OWNER_MARK}\r\n", self.info.id)
     }
 
     /// Never use, change or later delete another program's files because its folder has the same name.
@@ -350,7 +355,10 @@ impl Home {
             100 => own,
             101 => self.pick_copy_folder(owner, "Choose where to keep the copy. An app folder is created inside."),
             // What is in the old copy stays there; it is only no longer updated.
-            102 => return self.write_copy_note(None),
+            102 => {
+                self.write_copy_note(None);
+                return;
+            }
             _ => None,
         };
         let Some(to) = to else { return };
@@ -362,7 +370,10 @@ impl Home {
                 if let Err(e) = self.start_extras(&to) {
                     self.tell(owner, "The copy isn't complete", &format!("{}\n{e}", to.display()));
                 }
-                self.write_copy_note(Some(to));
+                if !self.write_copy_note(Some(to)) {
+                    let text = format!("Couldn't write {}", self.data.join(COPY_NOTE).display());
+                    self.tell(owner, "The copy is only updated until the app closes", &text);
+                }
             }
             Err(_) => self.tell(owner, "Couldn't keep a copy there", &format!("{}", to.display())),
         }
@@ -399,28 +410,38 @@ impl Home {
 
     /// `backup.txt` is a text file anyone can change, so a folder with another name is not believed.
     fn read_copy_note(&mut self) {
-        let text = fsx::read_limited(&self.data.join(COPY_NOTE), 64 << 10).map(|b| fsx::decode_text(&b));
-        self.copy = text.ok().and_then(|t| {
-            let path = t.lines().filter_map(settings::split_line).find(|(k, _)| *k == "Path")?.1;
-            Some(PathBuf::from(path)).filter(|p| self.is_copy_folder(p))
-        });
+        self.copy = self.noted_copy();
+    }
+    fn noted_copy(&self) -> Option<PathBuf> {
+        let b = fsx::read_limited(&self.data.join(COPY_NOTE), 64 << 10).ok()?;
+        let t = fsx::decode_text(&b);
+        let path = t.lines().filter_map(settings::split_line).find(|(k, _)| *k == "Path")?.1;
+        Some(PathBuf::from(path)).filter(|p| self.is_copy_folder(p))
     }
 
-    fn write_copy_note(&mut self, dir: Option<PathBuf>) {
+    /// Ours too when someone shortened it to the line with our folder.
+    fn copy_note_is_own(&self) -> bool {
+        self.noted_copy().is_some() || fsx::is_own(&self.data.join(COPY_NOTE), COPY_MARK)
+    }
+
+    /// False when it couldn't be written: the next start then doesn't know about the copy.
+    fn write_copy_note(&mut self, dir: Option<PathBuf>) -> bool {
         let note = self.data.join(COPY_NOTE);
-        match &dir {
+        let own = self.copy_note_is_own();
+        let done = match &dir {
             Some(d) => {
                 let text = format!(
-                    "A copy of {} is kept in this folder each time settings change.\r\nDelete this file to stop that. \
+                    "A copy of {} {COPY_MARK} time settings change.\r\nDelete this file to stop that. \
                      Uninstall removes the copy if you pick \"delete everything\".\r\n\r\nPath = {}\r\n",
                     self.info.settings_file,
                     d.display()
                 );
-                _ = fsx::write_replace(&note, text.as_bytes());
+                own && fsx::write_replace(&note, text.as_bytes()).is_ok()
             }
-            None => _ = fsx::delete_file(&note),
-        }
+            None => !own || fsx::delete_file(&note).is_ok(),
+        };
         self.copy = dir;
+        done
     }
 
     // ---- Start with Windows ----
@@ -452,7 +473,7 @@ impl Home {
                 sys::reg_delete(RUN, self.info.id);
             }
             // Uninstall may run where Data is another program's.
-            if fsx::holds_text(&note, "Start with Windows is on") {
+            if fsx::holds_text(&note, RUN_MARK) {
                 _ = fsx::delete_file(&note);
             }
             return true;
@@ -462,12 +483,14 @@ impl Home {
             return false;
         }
         let text = format!(
-            "Start with Windows is on. This is the only change made outside this folder:\r\n  \
+            "{RUN_MARK}. This is the only change made outside this folder:\r\n  \
              Registry value: HKEY_CURRENT_USER\\{RUN}\\{}\r\n  Command: {command}\r\nTurn it off in the app, in \
              Windows Settings > Apps > Startup, or with Uninstall.\r\n",
             self.info.id
         );
-        _ = fsx::write_replace(&note, text.as_bytes());
+        if fsx::is_own(&note, RUN_MARK) {
+            _ = fsx::write_replace(&note, text.as_bytes());
+        }
         true
     }
 
@@ -514,7 +537,7 @@ impl Home {
 
     /// At every start: follows a moved folder and removes the entry of a deleted one.
     fn sync_autostart(&self) {
-        let noted = self.data.join(RUN_NOTE).is_file();
+        let noted = fsx::holds_text(&self.data.join(RUN_NOTE), RUN_MARK);
         match self.run_exe() {
             None if noted => _ = fsx::delete_file(&self.data.join(RUN_NOTE)),
             None => {}
@@ -560,10 +583,23 @@ impl Home {
         for what in ["unreadable", "previous"] {
             out.extend((1..=SIDE_FILES).map(|n| side_name(&file, what, n)));
         }
-        for f in [OWNER_NOTE, COPY_NOTE, RUN_NOTE, crate::crash::FILE, update::FILE, "write-test.tmp"] {
-            out.push(self.data.join(f));
-            out.push(self.data.join(format!("{f}.tmp")));
+        for (name, mark) in [
+            (OWNER_NOTE, OWNER_MARK),
+            (COPY_NOTE, COPY_MARK),
+            (RUN_NOTE, RUN_MARK),
+            (crash::FILE, crash::MARK),
+            (update::FILE, update::MARK),
+        ] {
+            let all = [self.data.join(name), self.data.join(format!("{name}.tmp"))];
+            out.extend(all.into_iter().filter(|p| fsx::is_own(p, mark)));
         }
+        if self.copy_note_is_own() && !out.contains(&self.data.join(COPY_NOTE)) {
+            out.push(self.data.join(COPY_NOTE));
+        }
+        if !update::is_own_file(&self.data) {
+            out.retain(|p| *p != self.data.join(update::FILE));
+        }
+        out.push(self.data.join("write-test.tmp"));
         for f in self.info.data_files.iter().map(|f| Pattern::new(f)) {
             out.extend(matching(&self.data, f.files));
             out.extend(matching(&self.data, &format!("{}.tmp", f.files)));
@@ -797,7 +833,9 @@ impl Home {
     fn delete_files(&self, owner: Option<HWND>, our_data: bool) -> Vec<PathBuf> {
         let mut left = Vec::new();
         if our_data {
-            fsx::remove_work_folder(&self.data.join(update::FOLDER));
+            for work in update::work_folders(self.info, &self.data) {
+                fsx::remove_work_folder(&work);
+            }
         }
         for p in self.own_files(our_data) {
             while fsx::delete_file(&p).is_err() {
@@ -1020,13 +1058,13 @@ mod tests {
         let h = home(&d);
         let (data, app) = (h.data.clone(), h.dir.clone());
         fs::create_dir(data.join("profiles")).unwrap();
-        fs::create_dir_all(data.join("update").join("x")).unwrap();
+        fs::create_dir_all(data.join("Appkit-Test update").join("x")).unwrap();
         let own = [
             data.join("settings.ini"),
             data.join("settings (unreadable 2).ini"),
             data.join("cache.bin"),
             data.join("profiles\\a.json"),
-            data.join("update\\x\\new.exe"),
+            data.join("Appkit-Test update\\x\\new.exe"),
             app.join("LICENSE.txt"),
         ];
         let theirs = [
@@ -1198,6 +1236,34 @@ mod tests {
         // Damaged later: still ours.
         fs::write(h.data.join("settings.ini"), "").unwrap();
         assert!(h.prepare(true));
+        fsx::remove_work_folder(&d);
+    }
+
+    #[test]
+    fn files_of_another_program_in_data_stay() {
+        let d = test_dir("shared-data");
+        let mut h = home(&d);
+        fs::write(h.settings_file(), "a = 1").unwrap();
+        assert!(h.prepare(true));
+        let theirs = [COPY_NOTE, RUN_NOTE, crash::FILE, update::FILE];
+        for n in theirs {
+            fs::write(h.data.join(n), "[Theirs]\r\nLastCheck = 1\r\n").unwrap();
+        }
+        assert!(!h.write_copy_note(Some(d.join(INFO.copy_folder()))) && h.write_copy_note(None));
+        assert!(h.own_files(true).iter().all(|p| !theirs.iter().any(|n| p.ends_with(n))));
+        for n in theirs {
+            assert!(fs::read_to_string(h.data.join(n)).unwrap().starts_with("[Theirs]"), "{n}");
+            fs::remove_file(h.data.join(n)).unwrap();
+        }
+        // Ours with these names go.
+        assert!(h.write_copy_note(Some(d.join(INFO.copy_folder()))));
+        fs::write(h.data.join(crash::FILE), format!("x\r\n{}y\r\n", crash::MARK)).unwrap();
+        fs::write(h.data.join(update::FILE), "AutoCheck=1\r\nLastCheck=5\r\n").unwrap();
+        fs::write(h.data.join("backup.txt.tmp"), [0; 5]).unwrap();
+        let own = h.own_files(true);
+        for n in [OWNER_NOTE, COPY_NOTE, "backup.txt.tmp", crash::FILE, update::FILE] {
+            assert!(own.contains(&h.data.join(n)), "{n}");
+        }
         fsx::remove_work_folder(&d);
     }
 

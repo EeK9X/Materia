@@ -41,6 +41,7 @@
 | A crash in one feature | changed: that feature turns itself off and the log says so |
 | CVar files in UTF-16 | changed: read, saved back as UTF-8 |
 | Order of saving from the menu | changed: the CVar file first, so Materia never shows a choice that wasn't saved |
+| Changing an option in the menu while the test profile is on | changed: also goes into the CVar file, so it's there when the test ends |
 
 ## Window
 

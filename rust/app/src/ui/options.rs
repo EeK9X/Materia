@@ -2,6 +2,10 @@
 
 use std::path::Path;
 
+use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
 use super::*;
 
 const ID_THEME: u32 = 150;
@@ -72,6 +76,7 @@ impl Main {
                 self.host.exit();
             } else {
                 // Stopped half way: what is still there?
+                self.core.read_kept();
                 self.refresh();
             }
         }
@@ -123,20 +128,13 @@ impl Main {
         // The folders of this PC stay: a backup can come from another one.
         let old = std::mem::replace(&mut self.core.app, new);
         self.core.app_put("Materia", "Game", Some(&self.core.game.clone()));
-        if !is_dir(&self.core.app_get("Materia", "ModsFolder")) {
-            let v = crate::ini::get(&old, "Materia", "ModsFolder").filter(|v| !v.is_empty());
-            self.core.app_put("Materia", "ModsFolder", v);
-        }
-        self.save();
-        let mut ok = true;
-        // Never into the folder of a game that the normal Materia manages.
-        if self.core.other_materia().is_none() {
-            for f in crate::GAME_SETTINGS {
-                let p = format!("{}{f}", folder(&text(&dir)));
-                ok &= !is_file(&p) || copy(&p, &self.core.in_game(f));
+        for key in ["Mods", "DLSS"] {
+            if !is_dir(&self.core.app_get("Materia", key)) {
+                self.core.app_put("Materia", key, crate::ini::get(&old, "Materia", key).filter(|v| !v.is_empty()));
             }
         }
-        if !ok {
+        self.save();
+        if !self.core.restore_game_settings(&folder(&text(&dir))) {
             self.say("Some files could not be restored", "Your other settings are back.");
         }
         let game = self.core.game.clone();
@@ -184,26 +182,67 @@ pub fn revert(home: &Home) -> Result<(), String> {
         && shaders::indicator_everywhere()
         && ask("Turn NVIDIA's DLSS indicator back off?", text, "Turn off", "Leave it");
     let text = "To its default place. This can take a few minutes.";
-    let cache_back = core.app_get("Materia", "ShaderCacheMoved") == "1"
+    let cache_back = core.app_get("Materia", tools::MOVED) == "1"
         && shaders::shader_caches().iter().any(|c| c.moved)
         && ask("Move the shader cache back?", text, "Move back", "Leave it");
 
-    if there {
-        core.set_game(&game, None);
-        core.keep_game_settings();
-        core.uninstall_game()?;
-    }
-    if label_off {
-        core.switch_indicator(false);
-    }
-    if cache_back {
-        core.move_shader_cache("").map_err(|e| format!("Shader cache: {e}"))?;
-    }
-    let left = core.clean_mods(with_mods);
+    let left = responsive(owner, || {
+        // What can stop comes first, while everything else is still as it was.
+        if cache_back {
+            core.move_shader_cache("").map_err(|e| format!("Shader cache: {e}"))?;
+        }
+        if there {
+            core.set_game(&game, None);
+            core.keep_game_settings();
+            core.uninstall_game()?;
+        }
+        if label_off {
+            core.switch_indicator(false);
+        }
+        Ok::<_, String>(core.clean_mods(with_mods))
+    })?;
     if !left.is_empty() {
         dialog::info(owner, INFO.name, "Some mod downloads stay", &left.join("\n"));
     }
     Ok(())
+}
+
+/// Runs `work` on another thread. Until it's done the window can't be used, but it moves and paints.
+fn responsive<T: Send>(owner: Option<HWND>, work: impl FnOnce() -> T + Send) -> T {
+    // SAFETY: a window that is gone has no thread.
+    let owner = owner.filter(|&w| unsafe { GetWindowThreadProcessId(w, None) == GetCurrentThreadId() });
+    let usable = |on: bool| {
+        if let Some(w) = owner {
+            // SAFETY: a window of this thread.
+            _ = unsafe { EnableWindow(w, on) };
+        }
+    };
+    let mut quit = None;
+    usable(false);
+    let done = std::thread::scope(|s| {
+        let t = s.spawn(work);
+        while !t.is_finished() {
+            let mut m = MSG::default();
+            // SAFETY: the usual loop of a thread with windows; `m` outlives the calls.
+            unsafe {
+                MsgWaitForMultipleObjectsEx(None, 30, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+                while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                    if m.message == WM_QUIT {
+                        quit = Some(m.wParam.0 as i32);
+                    }
+                    _ = TranslateMessage(&m);
+                    DispatchMessageW(&m);
+                }
+            }
+        }
+        t.join()
+    });
+    usable(true);
+    if let Some(code) = quit {
+        // SAFETY: no pointers. For the loop this one stood in for.
+        unsafe { PostQuitMessage(code) };
+    }
+    done.unwrap_or_else(|e| std::panic::resume_unwind(e))
 }
 
 fn local_time() -> String {

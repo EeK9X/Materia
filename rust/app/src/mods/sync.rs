@@ -137,7 +137,8 @@ impl Core {
     /// One line in `materia-rust\materia.log`, which keeps its newest half when it gets long.
     pub fn log(&self, line: &str) {
         let p = format!("{}materia.log", self.state_dir());
-        if !mkdirs(&self.state_dir()) {
+        // Nothing goes into the folder of a game that Materia hasn't changed, or that the normal one manages.
+        if !is_dir(&self.state_dir()) || self.other_materia().is_some() {
             return;
         }
         if stat(&p).is_some_and(|s| s.size > 512 * 1024)

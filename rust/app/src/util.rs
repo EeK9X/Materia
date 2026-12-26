@@ -295,7 +295,7 @@ pub fn walk(dir: &str) -> Vec<String> {
             let n = e.file_name().to_string_lossy().into_owned();
             let r = if rel.is_empty() { n.clone() } else { format!("{rel}\\{n}") };
             match e.file_type() {
-                Ok(t) if t.is_dir() && depth < 8 => go(&format!("{}{n}", with_slash(dir)), &r, out, depth + 1),
+                Ok(t) if t.is_dir() && depth < 100 => go(&format!("{}{n}", with_slash(dir)), &r, out, depth + 1),
                 Ok(t) if t.is_file() => out.push(r),
                 _ => {}
             }
@@ -347,6 +347,23 @@ pub fn copy(from: &str, to: &str) -> bool {
         _ = fsx::make_writable(Path::new(to));
         worked(std::fs::copy(from, to))
     }
+}
+/// Copies a folder with everything in it. False when any of it can't be copied, a link too.
+pub fn copy_tree(from: &str, to: &str) -> bool {
+    let (from, to) = (with_slash(from), with_slash(to));
+    let Ok(items) = std::fs::read_dir(&from) else { return false };
+    mkdirs(&to)
+        && items.into_iter().all(|e| {
+            let Ok(e) = e else { return false };
+            let n = e.file_name().to_string_lossy().into_owned();
+            let (f, t) = (format!("{from}{n}"), format!("{to}{n}"));
+            match e.file_type() {
+                _ if is_link(&f) => false,
+                Ok(k) if k.is_dir() => copy_tree(&f, &t),
+                Ok(k) if k.is_file() => copy(&f, &t),
+                _ => false,
+            }
+        })
 }
 /// Moves a file or folder, making the folder it goes to. Files can go to another drive.
 pub fn move_to(from: &str, to: &str) -> bool {

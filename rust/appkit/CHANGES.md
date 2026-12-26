@@ -1,5 +1,12 @@
 # Changes
 
+## 0.4.9
+
+Nothing to do in the app code.
+
+- When another program shares the `Data` folder, its `update.ini`, `backup.txt`, `startup.txt`, `crash.txt` and `update` folder are neither changed nor deleted. Uninstall deleted them, saving our own replaced them, and every start emptied the folder. The app tells its own files by their text, and its work folder in `Data` is now "<id> update": change that name in your tests if they look for it.
+- "Install from .zip file..." fits at 70% text size with Segoe UI.
+
 ## 0.4.8
 
 Look at this in your app: a button that calls `Home::ask_copy` calls `Home::change_copy(owner, &mut store)` now. With `ask_copy` alone the open store went on updating the old place, unless the app called `store.set_copy` itself.

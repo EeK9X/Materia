@@ -62,6 +62,16 @@ pub struct Core {
     pub library: RefCell<Option<Library>>,
 }
 
+/// More than anybody saves: a damaged count can't keep Materia busy.
+const MAX_PRESETS: usize = 9999;
+
+/// Settings that came from the normal Materia are used without its version, which would mark the game as its own.
+pub fn not_theirs(loader_ini: &mut String) {
+    if ini::get(loader_ini, "Configurator", "Version").is_some_and(|v| !v.contains("rust")) {
+        ini::put(loader_ini, "Configurator", "Version", None, "=");
+    }
+}
+
 impl Core {
     pub fn new(home: String, app: String) -> Core {
         let hashes = Hashes::load(&format!("{home}Data\\checked.txt"));
@@ -103,9 +113,16 @@ impl Core {
         let d = documents.map_or_else(|| known(&FOLDERID_Documents), folder);
         self.docs = format!("{d}My Games\\FINAL FANTASY VII REMAKE\\Saved\\Config\\WindowsNoEditor\\");
         self.ini = Ini::new(self.in_game(LOADER_INI_NAME));
-        self.ini.start = read_text(&self.kept(LOADER_INI_NAME)).map_or(String::new(), |t| t.0);
+        self.read_kept();
         self.sys = Sys::detect(&self.game);
         self.sys.loader = self.installed_loader();
+    }
+
+    /// What a game without a settings file starts with: the one kept in Data.
+    pub fn read_kept(&mut self) {
+        let mut t = read_text(&self.kept(LOADER_INI_NAME)).map_or(String::new(), |t| t.0);
+        not_theirs(&mut t);
+        self.ini.start = t;
     }
 
     // ---- the app's own settings, Data\Materia.ini ----
@@ -207,7 +224,7 @@ impl Core {
 
     fn load_user_presets(&mut self) {
         let n: usize = self.app_get("Presets", "Count").parse().unwrap_or(0);
-        self.user = (1..=n.min(99))
+        self.user = (1..=n.min(MAX_PRESETS))
             .filter_map(|k| {
                 let get = |key: &str| self.app_get(&format!("Preset{k}"), key);
                 let name = get("Name");
@@ -223,7 +240,7 @@ impl Core {
     }
     fn save_user_presets(&mut self) {
         let old: usize = self.app_get("Presets", "Count").parse().unwrap_or(0);
-        for k in 1..=old.clamp(self.user.len(), 99) {
+        for k in 1..=old.min(MAX_PRESETS).max(self.user.len()) {
             ini::drop_section(&mut self.app, &format!("Preset{k}"));
         }
         let count = self.user.len().to_string();
@@ -434,6 +451,18 @@ mod tests {
 
     fn core() -> Core {
         Core::new("Z:\\none\\".into(), "[Materia]\r\nTheme=Dark\r\n".into())
+    }
+
+    #[test]
+    fn more_than_a_hundred_presets() {
+        let mut c = core();
+        for i in 0..101 {
+            c.user.push(c.current_as(&format!("P{i}")));
+        }
+        c.save_user_presets();
+        let mut d = Core::new(c.home.clone(), c.app.clone());
+        d.load_user_presets();
+        assert_eq!(d.user.len(), 101);
     }
 
     #[test]

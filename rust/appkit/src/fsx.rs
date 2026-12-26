@@ -150,6 +150,15 @@ pub fn holds_text(path: &Path, text: &str) -> bool {
     ok && !text.is_empty() && String::from_utf8_lossy(&head).contains(text)
 }
 
+/// Whether the app may write or delete this file of its own: it isn't there, is empty, or holds `mark`. Another program
+/// that shares the folder may have one with the same name.
+pub fn is_own(path: &Path, mark: &str) -> bool {
+    match is_empty(path) {
+        Err(e) => e.kind() == io::ErrorKind::NotFound,
+        Ok(empty) => empty || holds_text(path, mark),
+    }
+}
+
 /// Text of a file people may have saved with Notepad: UTF-8 with or without a mark, UTF-16 with a mark, or an
 /// old single-byte encoding.
 pub fn decode_text(b: &[u8]) -> String {

@@ -37,6 +37,11 @@ const fn b(id: u32, label: &'static str, tip: &'static str, act: Act) -> B {
     B { id, label, tip, act }
 }
 
+/// In Data\Materia.ini: this program moved the shader cache.
+pub const MOVED: &str = "ShaderCacheMoved";
+/// Whether more of the caches are elsewhere than before, and what to tell.
+pub type CacheMoved = (bool, Result<String, String>);
+
 impl Main {
     pub fn tools_page(&mut self, ui: &mut Ui, v: Rect) {
         let shaders = [
@@ -273,16 +278,18 @@ impl Main {
         self.tell("Moving the shader cache. Keep games closed until it's done.");
         let (out, sender, c) = (self.moving.clone(), self.host.sender(), self.core.clone());
         std::thread::spawn(move || {
+            let count = || shaders::shader_caches().iter().filter(|c| c.moved).count();
+            let before = count();
             let r = c.move_shader_cache(&dest);
-            *out.lock().unwrap() = Some(r);
+            *out.lock().unwrap() = Some((count() > before, r));
             sender.send(CACHE_MOVED, 0);
         });
     }
-    pub fn cache_moved(&mut self, r: Result<String, String>) {
-        // For Uninstall: only what this program moved goes back.
-        let moved = shaders::shader_caches().iter().any(|c| c.moved);
-        if r.is_ok() {
-            self.core.app_put("Materia", "ShaderCacheMoved", moved.then_some("1"));
+    pub fn cache_moved(&mut self, (more, r): CacheMoved) {
+        // For Uninstall: only what this program moved goes back. After an error some of it may have.
+        if r.is_ok() || more {
+            let moved = shaders::shader_caches().iter().any(|c| c.moved);
+            self.core.app_put("Materia", MOVED, moved.then_some("1"));
             self.save();
         }
         match r {

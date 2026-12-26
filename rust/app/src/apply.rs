@@ -7,7 +7,7 @@ use crate::detect::{self, GAME_EXE};
 use crate::mods::defs::*;
 use crate::mods::sync::is_config;
 use crate::options::*;
-use crate::output::{BACKUP, USER_FILE_NAME};
+use crate::output::{BACKUP, GENERATED, USER_FILE_NAME};
 use crate::util::*;
 
 /// What Apply did: the first line, and points worth reading after it.
@@ -170,6 +170,10 @@ impl Core {
             for f in CVAR_FILES {
                 let p = self.in_game(f);
                 remove(format!("{p}.tmp"));
+                // Somebody's own file in the place of Materia's stays.
+                if *f != USER_FILE_NAME && is_file(&p) && !has_bytes(&p, GENERATED.as_bytes()) {
+                    continue;
+                }
                 remove(p.clone());
                 let mine = format!("{p}.bak");
                 if *f != USER_FILE_NAME && !exists(&p) && is_file(&mine) {

@@ -650,6 +650,13 @@ fn mods(t: &mut Test) {
     t.answer("You already have", CANCEL, "the same download again: Keep mine");
     t.idle(w, 10_000);
     t.check(!to.join("_adding").exists(), "nothing is left in Mods\\_adding");
+    write(t.at("downloads/renodx-ff7remake.addon64"), "another build");
+    t.press_later(w, INSTALL);
+    t.answer("Recycle Bin", OK, "another build asks, and says where the old one goes");
+    t.answer("is ready to use", CANCEL, "and takes its place");
+    t.idle(w, 10_000);
+    t.check(read(to.join("RenoDX/renodx-ff7remake.addon64")) == "another build", "the new build is there");
+    t.check(!to.join("_adding").exists(), "and nothing else stays in the Mods folder");
 }
 
 fn tools(t: &mut Test) {
@@ -758,7 +765,36 @@ fn options(t: &mut Test) {
     t.check(picture(&dir) == before, "the backup is only read");
     t.press(w, APPLY, "Apply");
     t.dismiss(w);
-
+    // Settings of the normal Materia, from a PC with other folders.
+    t.stop();
+    let theirs = t.at("normal/Data");
+    write(theirs.join("Materia.ini"), "[Materia]\r\nTheme=Light\r\nMods=Q:\\Mods\\\r\n");
+    write(theirs.join("ff7r_loader.ini"), "[Configurator]\r\nVersion=4.17.1\r\nx=1\r\n[Stack]\r\nMode=DX12\r\n");
+    t.env.retain(|e| e.0 != "APPKIT_TEST_PICK");
+    t.env.push(("APPKIT_TEST_PICK", theirs.display().to_string()));
+    let mine = t.settings().replacen("[Materia]", &format!("[Materia]\r\nMods={}", outside.display()), 1);
+    write(t.data("Materia.ini"), mine);
+    t.run(&[]);
+    let w = t.window();
+    let before = picture(&theirs);
+    t.go(w, OPTIONS);
+    t.press_later(w, RESTORE);
+    t.answer("Replace your current settings?", OK, "Restore takes the normal Materia's settings");
+    t.idle(w, 10_000);
+    t.check(picture(&theirs) == before, "they are only read");
+    t.check(
+        t.settings().contains(&format!("Mods={}", outside.display())),
+        "a Mods folder that isn't here is not taken",
+    );
+    t.press(w, APPLY, "Apply");
+    t.dismiss(w);
+    t.check(t.loader_ini().contains(&format!("Version={VERSION}")), "and Apply works with them");
+    t.stop();
+    t.env.retain(|e| e.0 != "APPKIT_TEST_PICK");
+    t.env.push(("APPKIT_TEST_PICK", dir.display().to_string()));
+    t.run(&[]);
+    let w = t.window();
+    t.go(w, OPTIONS);
     t.press_later(w, COPY);
     t.answer("Keep a copy of your settings", 101, "Settings copy asks where");
     let copy = dir.join("Materia-Rust Settings");
@@ -808,12 +844,18 @@ fn guard(t: &mut Test) {
     write(&engine, "[SystemSettings]\r\nr.Mine=1\r\n");
     let (game, docs) = (t.game.clone(), t.docs.clone());
     let before = (picture(&game), picture(&docs));
+    write(t.at("downloads/renodx-ff7remake.addon64"), "reno");
+    t.env.push(("APPKIT_TEST_PICK", t.at("downloads/renodx-ff7remake.addon64").display().to_string()));
     t.run(&[]);
     let w = t.window();
     t.press(w, MODE + 2, "DX12, no mods");
     t.press_later(w, APPLY);
     t.answer("Not saved", OK, "Apply refuses a game the normal Materia manages");
     t.shot("guard");
+    t.go(w, MODS);
+    t.press_later(w, INSTALL);
+    t.answer("is ready to use", CANCEL, "a download can be added");
+    t.idle(w, 10_000);
     t.go(w, OPTIONS);
     t.press_later(w, VANILLA);
     t.answer("Restore the game to vanilla?", OK, "Restore vanilla");
@@ -830,6 +872,7 @@ fn guard(t: &mut Test) {
     t.go(w, OPTIONS);
     t.press_later(w, UNINSTALL);
     t.answer("Uninstall?", 101, "Uninstall");
+    t.answer("Also delete your mod downloads?", CANCEL, "keeps the download");
     t.answer("has been removed", OK, "it says that it is gone");
     t.check(until(20_000, || !t.dir.join(EXE).exists()), "Uninstall works beside the normal Materia");
     t.app = None;
@@ -929,7 +972,14 @@ fn update(t: &mut Test) {
     t.check(until(8000, || t.drawn(w, UPDATE + 3)), "a newer version shows, with its notes");
     t.shot("about update");
     t.fits(w, "About with an update");
-    t.press(w, UPDATE, "Install the update");
+    t.go(w, SETUP);
+    t.press(w, MODE + 2, "DX12, no mods");
+    t.go(w, ABOUT);
+    t.press_later(w, UPDATE);
+    t.answer("Save your changes before updating?", CANCEL, "asks about choices that aren't in the game yet");
+    t.idle(w, 5000);
+    t.press_later(w, UPDATE);
+    t.answer("Save your changes before updating?", 100, "asks again");
     t.check(until(20_000, || !is_window(w)), "the old version closes");
     let w = t.window();
     t.shot("updated");

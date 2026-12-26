@@ -26,7 +26,9 @@ impl Main {
     /// A failed change: says why, or offers administrator rights when Windows refused.
     fn failed(&mut self, heading: &str, why: &str) {
         if denied() && !detect::elevated() {
-            let text = format!("{why}\n\nWindows refused access to the game folder. Restart Materia as administrator?");
+            let again = if self.dirty { " Choices you haven't applied have to be made again." } else { "" };
+            let text =
+                format!("{why}\n\nWindows refused access to the game folder. Restart Materia as administrator?{again}");
             if self.ask(heading, &text, "Restart as administrator", "Not now", true) {
                 self.restart_elevated();
             }
@@ -103,6 +105,7 @@ impl Main {
                     After::Stay => {}
                     After::Play => self.play(),
                     After::Close => self.host.exit(),
+                    After::Update => self.install_update(),
                 }
             }
         }

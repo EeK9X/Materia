@@ -381,6 +381,9 @@ impl Core {
     }
     /// The settings files in the game folder, copied to Data so they go along with the settings.
     pub fn keep_game_settings(&self) {
+        if self.other_materia().is_some() {
+            return; // not ours
+        }
         for f in crate::GAME_SETTINGS {
             let (from, to) = (self.in_game(f), self.kept(f));
             if let Some(d) = read(&from)
@@ -389,6 +392,19 @@ impl Core {
                 write(&to, d);
             }
         }
+    }
+    /// Puts the game's settings of a backup into the game. False when some could not be copied.
+    pub fn restore_game_settings(&self, from: &str) -> bool {
+        // Never into the folder of a game that the normal Materia manages.
+        self.other_materia().is_some()
+            || crate::GAME_SETTINGS.iter().all(|f| {
+                let p = format!("{from}{f}");
+                let Some((mut t, enc)) = read_text(&p) else { return !is_file(&p) };
+                if *f == crate::output::LOADER_INI_NAME {
+                    not_theirs(&mut t);
+                }
+                write(&self.in_game(f), encode(&t, enc))
+            })
     }
     /// Uses another Mods folder. `along`: the downloads move there. Out of a folder the user picked only the mods go: it
     /// can hold their own files too.
@@ -426,9 +442,7 @@ impl Core {
         if !is_dir(from) || exists(to) {
             return false;
         }
-        let whole = walk(&with_slash(from))
-            .iter()
-            .all(|f| copy(&format!("{}{f}", with_slash(from)), &format!("{}{f}", with_slash(to))));
+        let whole = copy_tree(from, to);
         if whole {
             delete_tree(from)
         } else {

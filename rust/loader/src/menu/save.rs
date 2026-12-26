@@ -114,13 +114,13 @@ pub fn rewrite(file: &[u8], option: &Opt, choice: &Choice, lines: &str) -> Vec<u
     out
 }
 
-/// Puts the option's block into a CVar file, which is made when it is missing. One that is there but can't be read is
+/// Puts the option's block into a CVar file. A missing one starts as `base`. One that is there but can't be read is
 /// never replaced: this option's lines would be all that is left in it.
-pub fn update_file(path: &Path, option: &Opt, choice: &Choice, lines: &str) -> io::Result<()> {
+pub fn update_file(path: &Path, base: impl FnOnce() -> String, option: &Opt, choice: &Choice, lines: &str) -> io::Result<()> {
     let old = match std::fs::metadata(path) {
         Ok(file) if file.len() > LARGEST_FILE as u64 => return Err(ErrorKind::FileTooLarge.into()),
         Ok(_) => std::fs::read(path)?,
-        Err(e) if e.kind() == ErrorKind::NotFound => Vec::new(),
+        Err(e) if e.kind() == ErrorKind::NotFound => base().into_bytes(),
         Err(e) => return Err(e),
     };
     let new = rewrite(&old, option, choice, lines);
@@ -151,7 +151,8 @@ pub fn commit(option: &'static Opt, choice: &'static Choice, scale: i32, live: b
     }
     // The CVar file first: when that fails, Materia goes on showing the choice that is in it.
     let path = cvars::payload_path(stack);
-    let saved = update_file(&path, option, choice, &lines).map_err(|e| e.to_string()).and_then(|()| {
+    let saved = update_file(&path, || cvars::base_text(stack), option, choice, &lines);
+    let saved = saved.map_err(|e| e.to_string()).and_then(|()| {
         let scale_too = !choice.lines.contains("{SCALE}") || set("Configurator", "RenderScale", &scale.to_string());
         (scale_too && set("Configurator", option.key, choice.label)).then_some(()).ok_or("ff7r_loader.ini".into())
     });

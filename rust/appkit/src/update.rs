@@ -24,10 +24,15 @@ use crate::window::{Host, Sender};
 use crate::zip::{self, Limits};
 use crate::{AppInfo, fsx, sys};
 
+/// Name of the work folder until 0.4.8. Another program that shares `Data` may have one too.
+const EARLIER_FOLDER: &str = "update";
 /// Work folder inside `Data`: `new` holds the files to install, `old` the ones they replaced.
-pub const FOLDER: &str = "update";
+fn work_folder(info: &AppInfo, data: &Path) -> PathBuf {
+    data.join(format!("{} update", info.id))
+}
 /// File in `Data` with the switch and the time of the last check.
 pub const FILE: &str = "update.ini";
+pub(crate) const MARK: &str = "AutoCheck=";
 /// [`crate::window::Event::Posted`] with this: call [`Updater::changed`].
 pub const CHANGED: u32 = RESERVED_IDS;
 
@@ -122,7 +127,7 @@ struct Place {
 
 impl Place {
     fn work(&self) -> PathBuf {
-        self.data.join(FOLDER)
+        work_folder(self.info, &self.data)
     }
 }
 
@@ -310,20 +315,45 @@ impl Updater {
 /// Finishes or undoes what an update left behind. Called at every start, before the settings are read.
 /// `exe`: name of the running exe.
 pub(crate) fn clean_up(info: &AppInfo, dir: &Path, data: &Path, exe: &str) {
-    let work = data.join(FOLDER);
-    if fs::symlink_metadata(&work).is_err() || fsx::is_link(&work) {
-        return;
+    for work in work_folders(info, data) {
+        clean_up_one(info, dir, &work, exe);
     }
+}
+
+/// The work folders that are there and this app's: an earlier version's holds the app's exe.
+pub(crate) fn work_folders(info: &AppInfo, data: &Path) -> Vec<PathBuf> {
+    let earlier = data.join(EARLIER_FOLDER);
+    let parts = std::iter::once("new".into()).chain((0..100).map(|n| format!("old{n}")));
+    let ours = !fsx::is_link(&earlier) && parts.into_iter().any(|p| earlier.join(p).join(info.exe()).is_file());
+    let mut out = vec![work_folder(info, data)];
+    out.extend(ours.then_some(earlier));
+    out.retain(|w| fs::symlink_metadata(w).is_ok() && !fsx::is_link(w));
+    out
+}
+
+fn clean_up_one(info: &AppInfo, dir: &Path, work: &Path, exe: &str) {
     // The exe goes last. If it wasn't swapped yet, the PC went off in the middle: bring the other files back.
     if let Some(old) = fs::read_to_string(work.join(SWAPPING)).ok().filter(|t| t.starts_with("old"))
         && !work.join(&old).join(info.exe()).is_file()
     {
-        Swap { dir, work: &work, exe: &info.exe(), here: exe, old }.undo();
+        Swap { dir, work, exe: &info.exe(), here: exe, old }.undo();
     }
-    fsx::remove_work_folder(&work);
+    fsx::remove_work_folder(work);
 }
 
 // ---- the switch and the time of the last check ----
+
+/// Whether [`FILE`] in `data` is this app's or not there. Another program that shares the folder may have an
+/// `update.ini` too; one with nothing but the two lines written here is ours.
+pub(crate) fn is_own_file(data: &Path) -> bool {
+    let file = data.join(FILE);
+    fsx::is_own(&file, MARK)
+        && fsx::read_limited(&file, 4096).map_or(!file.exists(), |b| {
+            let text = fsx::decode_text(&b);
+            let known = |l: &str| split_line(l).is_some_and(|(k, _)| matches!(k, "AutoCheck" | "LastCheck"));
+            text.lines().all(|l| l.trim_matches(['\0', ' ']).is_empty() || known(l))
+        })
+}
 
 #[derive(Debug, PartialEq)]
 struct Notes {
@@ -333,13 +363,17 @@ struct Notes {
 
 impl Notes {
     fn read(data: &Path) -> Notes {
+        // Another program's: the time can't be noted, so no checks by itself.
+        if !is_own_file(data) {
+            return Notes { daily: false, last: 0 };
+        }
         let text = fsx::read_limited(&data.join(FILE), 64 << 10).map(|b| fsx::decode_text(&b)).unwrap_or_default();
         let get = |k: &str| text.lines().filter_map(split_line).rfind(|l| l.0 == k).map(|l| l.1);
         Notes { daily: get("AutoCheck") != Some("0"), last: get("LastCheck").and_then(|v| v.parse().ok()).unwrap_or(0) }
     }
     fn write(&self, data: &Path) -> bool {
-        let text = format!("AutoCheck={}\r\nLastCheck={}\r\n", self.daily as u8, self.last);
-        fsx::write_replace(&data.join(FILE), text.as_bytes()).is_ok()
+        let text = format!("{MARK}{}\r\nLastCheck={}\r\n", self.daily as u8, self.last);
+        is_own_file(data) && fsx::write_replace(&data.join(FILE), text.as_bytes()).is_ok()
     }
     /// A time in the future (the clock was wrong once) counts as long ago.
     fn due(&self, now: u64) -> bool {
@@ -586,7 +620,7 @@ pub const UPDATE_ROW_H: f32 = 96.0;
 
 /// The updates part of an options page: what is known, the two buttons and the daily switch. Uses `id` to `id + 3`.
 pub fn row(ui: &mut Ui, id: Id, r: Rect, up: &mut Updater) {
-    const BUTTON_W: f32 = 176.0;
+    const BUTTON_W: f32 = 192.0;
     let p = ui.colors();
     let s = up.state();
     let busy = up.busy();
@@ -733,6 +767,16 @@ mod tests {
         assert!(Notes { daily: true, last: 9 * DAY }.due(6 * DAY));
         fs::write(d.join(FILE), "AutoCheck=0\r\nLastCheck=99999999999999999999999\r\n").unwrap();
         assert_eq!(Notes::read(&d), Notes { daily: false, last: 0 });
+        // Another program's file is neither changed nor deleted, and there is no check at every start.
+        for text in ["[Update]\r\nLastCheck=5\r\n", "AutoCheck=1\r\nLastCheck=5\r\nServer=x\r\n"] {
+            fs::write(d.join(FILE), text).unwrap();
+            assert!(!is_own_file(&d) && !Notes::read(&d).due(5 * DAY));
+            assert!(!Notes { daily: true, last: 1 }.write(&d));
+            assert_eq!(fs::read_to_string(d.join(FILE)).unwrap(), text);
+        }
+        // Emptied by a power cut: ours again.
+        fs::write(d.join(FILE), [0; 9]).unwrap();
+        assert!(Notes { daily: true, last: 1 }.write(&d) && is_own_file(&d));
     }
 
     fn put(dir: &Path, files: &[(&str, &str)]) {
@@ -753,7 +797,7 @@ mod tests {
     /// An app folder and an unpacked update.
     fn rig(name: &str) -> (PathBuf, PathBuf) {
         let d = test_dir(name);
-        let work = d.join("Data").join(FOLDER);
+        let work = work_folder(&INFO, &d.join("Data"));
         put(
             &d,
             &[("Appkit-Test.exe", "old"), ("README.txt", "Test app readme 1"), ("NOTES.txt", "user"), ("Data\\s", "s")],
@@ -850,6 +894,23 @@ mod tests {
         assert_eq!(text(d.join("README.txt")), "Test app readme 1");
         assert_eq!(text(d.join("Appkit-Test.exe")), "old");
         assert!(!work.exists());
+    }
+
+    #[test]
+    fn an_update_folder_of_another_program_stays() {
+        let (d, work) = rig("earlier-folder");
+        let data = d.join("Data");
+        let earlier = data.join(EARLIER_FOLDER);
+        put(&earlier, &[("new\\Theirs.exe", "x"), ("old0\\list.txt", "x")]);
+        clean_up(&INFO, &d, &data, "Appkit-Test.exe");
+        assert!(
+            !work.exists() && earlier.join("new\\Theirs.exe").is_file() && earlier.join("old0\\list.txt").is_file()
+        );
+        // What the update by an earlier version of this app left goes.
+        put(&earlier, &[("old0\\Appkit-Test.exe", "x")]);
+        clean_up(&INFO, &d, &data, "Appkit-Test.exe");
+        assert!(!earlier.exists() && data.join("s").is_file());
+        fsx::remove_work_folder(&d);
     }
 
     /// One test for everything that needs the server's address, because the environment is shared.

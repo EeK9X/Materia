@@ -226,6 +226,8 @@ pub struct Menu {
     pub gui: Option<(Target, Gui)>,
     /// Text size (%) and the output's HDR state are read again a second after this.
     checked: Option<u64>,
+    /// Frames in a row that could not be drawn.
+    failed: u32,
     text_percent: i32,
     output_is_hdr: bool,
     /// The keys and overlays of the next frames, and the frames that were drawn.
@@ -252,6 +254,7 @@ impl Menu {
             insert_down: false,
             gui: None,
             checked: None,
+            failed: 0,
             text_percent: 100,
             output_is_hdr: false,
             #[cfg(test)]
@@ -339,9 +342,16 @@ impl Menu {
             logln!("menu: a swap chain the menu cannot draw on (no DX11 device, no DX12 queue known)");
             return self.close();
         };
-        // An open menu that isn't there would only keep the keys and the mouse from the game.
-        if let Err(e) = drawn {
-            self.turn_off(&format!("could not draw ({e})"));
+        match drawn {
+            Ok(()) => self.failed = 0,
+            // A resize or a mode switch can cost a frame. An open menu that never shows would only keep the keys and
+            // the mouse from the game.
+            Err(e) => {
+                self.failed += 1;
+                if self.failed == 60 {
+                    self.turn_off(&format!("could not draw ({e})"));
+                }
+            }
         }
     }
 
@@ -377,7 +387,9 @@ impl Menu {
         }
         let Some((_, gui)) = &mut self.gui else { return false };
         gui.configure(text_height(self.text_percent, area.bottom), color_mode(back.format, self.output_is_hdr), WHITE);
-        for Message(window, message, w, l) in std::mem::take(&mut *lock(&MESSAGES)) {
+        // On its own line: the game's thread doesn't wait for the lock while they are handled.
+        let messages = std::mem::take(&mut *lock(&MESSAGES));
+        for Message(window, message, w, l) in messages {
             gui.message(window, message, w, l);
         }
         let size = (back.width as i32, back.height as i32);

@@ -11,6 +11,7 @@ use std::process::Command;
 
 use appkit::sys::{Wide, system_folder};
 use windows::Win32::Globalization::GetDateFormatEx;
+use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::Time::FileTimeToSystemTime;
 use windows::Win32::UI::Shell::*;
 use windows::core::{PCWSTR, w};
@@ -22,6 +23,9 @@ use crate::util::*;
 
 /// NVIDIA's SDKs, the largest downloads, are about 1 GB.
 const MAX_DOWNLOAD: u64 = 4 << 30;
+/// Files the game has no use for, out of a folder that was moved here: the user's only copy, so they go to the Recycle
+/// Bin with the old files.
+const EXTRA: &str = "_old\\_extra\\";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// What a download is beside the one already there.
@@ -101,8 +105,16 @@ pub fn recycle(path: &str) -> bool {
         fFlags: flags.0 as u16,
         ..Default::default()
     };
-    // SAFETY: the list of names ends with two zeros and outlives the call.
-    let r = unsafe { SHFileOperationW(&mut op) };
+    // SAFETY: the list of names ends with two zeros and outlives the call. The shell wants COM on the thread; it is
+    // undone only when it was done here.
+    let r = unsafe {
+        let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let r = SHFileOperationW(&mut op);
+        if com.is_ok() {
+            CoUninitialize();
+        }
+        r
+    };
     r == 0 && !op.fAnyOperationsAborted.as_bool() && !exists(path)
 }
 fn file_date(p: &str) -> String {
@@ -227,7 +239,7 @@ impl Core {
                     continue;
                 }
                 let gone = if a.moved.is_some() {
-                    self.move_file(&p, &format!("{}_extra\\{r}", a.work))
+                    self.move_file(&p, &format!("{}{EXTRA}{r}", a.work))
                 } else {
                     delete_file(&p)
                 };
@@ -263,7 +275,7 @@ impl Core {
         let mut back = true;
         if let Some(at) = &a.moved {
             for r in &a.dropped {
-                back &= self.move_file(&format!("{}_extra\\{r}", a.work), &format!("{}{r}", a.unpacked));
+                back &= self.move_file(&format!("{}{EXTRA}{r}", a.work), &format!("{}{r}", a.unpacked));
             }
             back &= self.move_file(at, &a.path);
         }
@@ -461,7 +473,12 @@ impl Core {
         let extra =
             if a.dropped.is_empty() { String::new() } else { format!(", not needed: {}", list_text(&a.dropped, 40)) };
         self.log(&format!("add download: {} -> Mods\\{} ({}){extra}", a.name, d.id, a.verdict.text()));
-        let bin = if a.old.is_empty() { "" } else { " The old files are in the Recycle Bin." };
+        let bin = match (a.old.is_empty(), a.moved.is_none() || a.dropped.is_empty()) {
+            (true, true) => "",
+            (false, true) => " The old files are in the Recycle Bin.",
+            (true, false) => " The files the game doesn't use are in the Recycle Bin.",
+            _ => " The old files and those the game doesn't use are in the Recycle Bin.",
+        };
         Ok(format!("{} added to Mods\\{}.{bin}", d.name, d.id))
     }
 }

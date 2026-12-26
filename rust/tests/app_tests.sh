@@ -525,6 +525,15 @@ NEWM2="$T/Moved Mods 2"; mkdir -p "$NEWM/Holiday" "$NEWM/renodx build"; printf p
 m4 --dir "$G2W" --move-mods "$(win "$NEWM2")"
 check "T22 out of a picked folder only the mods move, whatever their folder's name" '[ -f "$NEWM2/Luma/note.txt" -a -d "$NEWM2/Async" -a -f "$NEWM2/renodx build/renodx-ff7remake.addon64" -a ! -e "$NEWM/Luma" ]'
 check "T22 other files in the old folder stay" '[ "$(cat "$NEWM/Holiday/a.jpg")" = photo -a "$(cat "$NEWM/tax.pdf")" = tax -a ! -e "$NEWM2/tax.pdf" -a ! -e "$NEWM2/Holiday" ]'
+DEEP=$NEWM2/Luma/1/2/3/4/5/6/7/8/9/10/11; mkdir -p "$DEEP" "$T/linked"; printf deep > "$DEEP/deep.txt"; printf mine > "$T/linked/mine.txt"
+if [ "$(stat -c %d /dev/shm 2>/dev/null)" != "$(stat -c %d $T)" ] && OTHER=$(mktemp -d /dev/shm/materia-test.XXXXXX); then
+  m4 --dir "$G2W" --move-mods "$(win "$OTHER/a")"
+  check "T22 to another drive: the deepest file too" '[ "$(cat "$OTHER/a/Luma/1/2/3/4/5/6/7/8/9/10/11/deep.txt")" = deep -a ! -e "$NEWM2/Luma" ]'
+  ln -s "$T/linked" "$OTHER/a/Luma/1/link"
+  m4 --dir "$G2W" --move-mods "$(win "$T/Moved Mods 3")"
+  check "T22 a link inside: nothing is lost" '[ "$(cat "$T/linked/mine.txt")" = mine ] && find "$OTHER/a" "$T/Moved Mods 3" -name deep.txt | grep -q .'
+  rm -rf "$OTHER"
+fi
 runw "$G2W" --apply --stack DX11 --set Upscale=3
 check "T22 fixed DLSS scale pins r.ScreenPercentage 100" 'grep -q "r.DynamicRes.MinScreenPercentage 58" $G2/ff7_cvars_dx11.txt && grep -A1 "CPUBoundScreenPercentage 58" $G2/ff7_cvars_dx11.txt | grep -q "r.ScreenPercentage 100"'
 
@@ -1007,9 +1016,10 @@ mx --add "$(dw "$DL/l")"
 check "T61 Luma without its license texts and readme" '[ $RC -eq 0 -a -f "$MX/Mods/Luma/dxgi.dll" -a -d "$MX/Mods/Luma/Luma/Bin" -a ! -e "$MX/Mods/Luma/Luma/Licenses" -a ! -e "$MX/Mods/Luma/readme.txt" ]'
 cp -r "$DL/l/Luma/Licenses" "$MX/Mods/Luma/Luma/"; mx --mod-install Luma --allow-unverified --stack DX11
 check "T61 a Luma unzipped by hand: its license texts stay out of the game" '[ $RC -eq 0 -a -f "$GX/dxgi.dll" -a ! -e "$GX/Luma/Licenses" ] && ! grep -q "left out" <(grep "^Luma:" $T/cli.log)'
-mkdir -p "$MX/Mods/my download"; cp "$DL/b/ReShade64.dll" "$DL/b/ReShade64.json" "$MX/Mods/my download/"
+mkdir -p "$MX/Mods/my download"; cp "$DL/b/ReShade64.dll" "$DL/b/ReShade64.json" "$MX/Mods/my download/"; NOTE=note-$$.txt; printf mine > "$MX/Mods/my download/$NOTE"
 mx --add "$(dw "$MX/Mods/my download")"
 check "T61 a download already in the Mods folder: moved, its other files to the Recycle Bin" '[ $RC -eq 0 -a ! -e "$MX/Mods/my download" -a "$(ls -A "$MX/Mods/ReShade")" = ReShade64.dll -a ! -e "$MX/Mods/_adding" ]'
+check "T61 and it says so" 'grep -q "those the game doesn.t use are in the Recycle Bin" $T/cli.log && [ -n "$(find "${XDG_DATA_HOME:-$HOME/.local/share}/Trash/files" -name $NOTE 2>/dev/null)" ]'
 mkdir -p "$DL/n/bin/x64" "$DL/n/include"; cp $X/nvngx_dlss_2.14.dll "$DL/n/bin/x64/sl.interposer.dll"; cp $X/nvngx_dlss_310.6.dll "$DL/n/bin/x64/nvngx_dlss.dll"; cp $X/nvngx_dlss_310.6.dll "$DL/n/bin/x64/nvngx_dlssd.dll"
 printf h > "$DL/n/include/sl.h"; printf b > "$DL/n/build.bat"; printf e > "$DL/n/bin/x64/ngx_update.exe"
 mx --add "$(dw "$DL/n")"
@@ -1050,7 +1060,10 @@ printf 'r.Mine 2' > "$GX/ff7_cvars_dx12.txt"; mx --apply
 check "T67 a second one is kept too" '[ $RC -eq 0 -a "$(cat "$GX/ff7_cvars_dx12.txt.bak")" = "r.Mine 1" -a "$(cat "$GX/ff7_cvars_dx12.txt.bak.2")" = "r.Mine 2" ]'
 truncate -s 300M "$GX/ff7_cvars_dx12.txt"; mx --apply
 check "T67 one that can't be read is left alone" '[ $RC -ne 0 -a "$(stat -c %s "$GX/ff7_cvars_dx12.txt")" = 314572800 ]'; rm -f "$GX/ff7_cvars_dx12.txt"
-mx --apply; mx --uninstall-game
+mx --apply; printf 'r.Mine 3' > "$GX/ff7_cvars_dx11.txt"; mx --uninstall-game
+check "T67 Uninstall: a file put in the place of Materia's stays" '[ $RC -eq 0 -a "$(cat "$GX/ff7_cvars_dx11.txt")" = "r.Mine 3" ]'; rm -f "$GX/ff7_cvars_dx11.txt"
+mkdir -p "$MX/Data"; printf '[Configurator]\r\nVersion=4.17.1\r\nStack=DX12\r\n[Stack]\r\nMode=DX12\r\n' > "$MX/Data/ff7r_loader.ini"; cp "$GX/ff7_cvars_dx12.txt" $T/mine3.txt; mx --apply
+check "T67 settings kept by the normal Materia don't lock this one out" '[ $RC -eq 0 -a "$(gmode)" = DX12 ] && grep -q "^Version=.*rust" "$GX/ff7r_loader.ini"'; mx --uninstall-game
 check "T67 Uninstall: your file is back, other programs' files are untouched" '[ $RC -eq 0 -a "$(cat "$GX/ff7_cvars_dx12.txt")" = "r.Mine 1" -a "$(cat "$GX/ff7_notes.txt")" = note -a -f "$GX/ff7r_save_editor/a.txt" -a ! -e "$GX/ff7_cvars_dx11.txt" -a ! -e "$GX/ff7_cvars_user.txt" -a ! -e "$GX/ff7r_loader.ini" ]'
 
 echo "== T68 Engine.ini and the game's options file: never without a backup, never half written"

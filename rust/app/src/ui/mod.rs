@@ -120,6 +120,7 @@ pub enum After {
     Stay,
     Play,
     Close,
+    Update,
 }
 /// The panel that asks for a preset's name.
 pub struct Naming {
@@ -150,7 +151,7 @@ pub struct Main {
     is_looking: bool,
     again: bool,
     job: Option<Job>,
-    moving: Slot<Result<String, String>>,
+    moving: Slot<tools::CacheMoved>,
     is_moving: bool,
     status: String,
     dirty: bool,
@@ -279,7 +280,10 @@ impl Main {
             then: Box::new(move |s| {
                 let done = slot.lock().unwrap().take();
                 if let Some((core, r)) = done {
+                    // The shader cache moves beside other work and leaves its mark on the settings here.
+                    let moved = s.core.app_get("Materia", tools::MOVED);
                     s.core = core;
+                    s.core.app_put("Materia", tools::MOVED, (!moved.is_empty()).then_some(&moved));
                     s.save();
                     then(s, r);
                 }
@@ -425,22 +429,34 @@ impl Main {
         {
             return;
         }
-        if self.dirty {
-            const NO: i32 = 100;
-            let a = Dialog::new(INFO.name, "Save your changes before closing?", "Apply puts them in the game.")
-                .button(dialog::OK, "Apply", Kind::Primary)
-                .button(NO, "Don't save", Kind::Normal)
-                .button(dialog::CANCEL, "Cancel", Kind::Normal)
-                .default(dialog::OK)
-                .cancel(dialog::CANCEL)
-                .show(self.owner());
-            match a.id {
-                dialog::OK => return self.apply(After::Close),
-                NO => {}
-                _ => return,
-            }
+        match self.ask_unsaved("Save your changes before closing?") {
+            Some(true) => self.apply(After::Close),
+            Some(false) => self.host.exit(),
+            None => {}
         }
-        self.host.exit();
+    }
+    /// Choices that aren't in the game yet: apply them first? None: neither, stay here.
+    fn ask_unsaved(&self, heading: &str) -> Option<bool> {
+        const NO: i32 = 100;
+        if !self.dirty {
+            return Some(false);
+        }
+        let a = Dialog::new(INFO.name, heading, "Apply puts them in the game.")
+            .button(dialog::OK, "Apply", Kind::Primary)
+            .button(NO, "Don't save", Kind::Normal)
+            .button(dialog::CANCEL, "Cancel", Kind::Normal)
+            .default(dialog::OK)
+            .cancel(dialog::CANCEL)
+            .show(self.owner());
+        match a.id {
+            dialog::OK => Some(true),
+            NO => Some(false),
+            _ => None,
+        }
+    }
+    fn install_update(&mut self) {
+        self.keep_game_settings();
+        self.up.restart(self.host);
     }
 
     // ---- the page around the tabs ----
@@ -568,15 +584,19 @@ impl App for Main {
             Event::Posted(CACHE_MOVED, _) => {
                 self.is_moving = false;
                 let r = self.moving.lock().unwrap().take();
-                self.cache_moved(r.unwrap_or_else(|| Err("The shader cache could not be moved.".into())));
+                let none = || (false, Err("The shader cache could not be moved.".into()));
+                self.cache_moved(r.unwrap_or_else(none));
             }
             Event::Posted(START, _) => self.ask_game(),
             Event::Posted(update::CHANGED, _) if self.up.changed(host) => {
                 if self.busy() || self.is_moving {
                     self.tell("The update is ready: install it on the About tab when Materia is done.");
                 } else {
-                    self.keep_game_settings();
-                    self.up.restart(host);
+                    match self.ask_unsaved("Save your changes before updating?") {
+                        Some(true) => self.apply(After::Update),
+                        Some(false) => self.install_update(),
+                        None => self.tell("The update is ready: install it on the About tab."),
+                    }
                 }
             }
             Event::Timer(BUSY_TIMER) => {
