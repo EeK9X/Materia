@@ -142,16 +142,14 @@ static int option_names(int i, std::string* names, int cap) {
 
 // Rewrites option i's block in a CVar file: drops Materia's comment line for it and every line of its CVars, then
 // appends the new block (nothing for a "Game default" choice). Other lines stay as they are.
+// A file that isn't there (or is empty) is never started here: it would hold this one option and no other.
 static bool payload_update(const wchar_t* path, int i, int c, const std::string& lines) {
     std::string names[16];
     int nn = option_names(i, names, 16);
     char* buf = nullptr; long n = 0;
     std::string in;
-    if (read_whole(path, buf, n)) { in.assign(buf, (size_t)n); free(buf); }
-    else {                                                            // there, but not readable now: never replaced by this one option
-        WIN32_FILE_ATTRIBUTE_DATA fa;
-        if (GetFileAttributesExW(path, GetFileExInfoStandard, &fa) && (fa.nFileSizeLow || fa.nFileSizeHigh)) return false;
-    }
+    if (!read_whole(path, buf, n)) return false;                      // not readable now: never replaced by this one option
+    in.assign(buf, (size_t)n); free(buf);
     char lab[96], chl[96]; u8(OPTS[i].label, lab, 96); u8(OPTS[i].ch[c].label, chl, 96);
     std::string tag = std::string("; ") + lab + ":";
     std::string out;
@@ -183,6 +181,11 @@ static bool payload_update(const wchar_t* path, int i, int c, const std::string&
     CloseHandle(h);
     if (!ok || !MoveFileExW(tmp, path, MOVEFILE_REPLACE_EXISTING)) { DeleteFileW(tmp); return false; }
     return true;
+}
+static bool payload_absent(const wchar_t* path) {
+    WIN32_FILE_ATTRIBUTE_DATA fa;
+    if (!GetFileAttributesExW(path, GetFileExInfoStandard, &fa)) return GetLastError() == ERROR_FILE_NOT_FOUND;
+    return !fa.nFileSizeLow && !fa.nFileSizeHigh;
 }
 // The CVar file of the running mode (what Materia rewrites on Apply).
 static void payload_path(wchar_t* out) {
@@ -263,6 +266,7 @@ static void win_commit(int i, int c, int scale) {
     payload_path(p);
     _snwprintf(t, MAX_PATH, L"%ls%ls_test.txt", g_dir, g_prof->cvar_base); t[MAX_PATH-1] = 0;
     if (file_exists(t)) _snprintf(g_win_note, sizeof(g_win_note), "Saved. The test profile is on, so the next start ignores it.");
+    else if (payload_absent(p)) _snprintf(g_win_note, sizeof(g_win_note), "Saved. Press Apply in Materia so the next start uses it.");
     else if (!payload_update(p, i, c, lines)) ok = false;
     if (!ok) _snprintf(g_win_note, sizeof(g_win_note), "Could not save to the game folder.");
     logln("window: %ls = %ls%s%s", OPTS[i].key, OPTS[i].ch[c].label, win_live(i) ? "" : " (after restart)", ok ? "" : " | SAVE FAILED");

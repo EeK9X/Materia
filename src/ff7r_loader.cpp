@@ -3188,6 +3188,18 @@ int wmain(int argc, wchar_t** argv) {
             CHECK(!f.empty() && fa.nFileSizeLow == big.size(), "and every other setting in it is still there");
             put(f);
         }
+        for (int empty = 0; empty < 2; ++empty) {                         // no settings file, or an empty one: never one made of one option
+            del_file(L"ff7_cvars_dx11.txt");
+            if (empty) write_file(L"ff7_cvars_dx11.txt", "", 0);
+            win_commit(fc, 2, 0);
+            WIN32_FILE_ATTRIBUTE_DATA fa = {};
+            const bool there = GetFileAttributesExW(L"ff7_cvars_dx11.txt", GetFileExInfoStandard, &fa) != 0;
+            CHECK(there == (empty != 0) && !fa.nFileSizeLow && strstr(g_win_note, "Press Apply") != nullptr,
+                  "%s settings file: none is written, the window says to Apply (%s)", empty ? "empty" : "missing", g_win_note);
+            ini_str(L"Configurator", L"FrameCap", L"", v, 64);
+            CHECK(!wcscmp(v, OPTS[fc].ch[2].label), "and the choice is saved for Materia");
+        }
+        write_str(L"ff7_cvars_dx11.txt", f.c_str());
         win_commit(fc, 0, 0);
         f.clear(); if (read_whole(L"ff7_cvars_dx11.txt", b, n)) { f.assign(b, n); free(b); }
         CHECK(f.find("MaxFPS") == std::string::npos && f.find("Frame rate cap") == std::string::npos && f.find("r.VSync 1") != std::string::npos, "game-default choice removes its block");

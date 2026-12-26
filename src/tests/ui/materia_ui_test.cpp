@@ -758,6 +758,60 @@ int wmain(int argc, wchar_t** argv) {
         DeleteFileW(fresh.c_str()); DeleteFileW(dl.c_str()); RemoveDirectoryW((g_dir + L"dl").c_str());
     }
 
+    // ---- Restart as administrator: choices not applied yet are still there, and still unsaved, in the new window
+    {
+        const wstr block = g_game + L"materia\\installed.txt.tmp";       // Windows says access denied at Apply's first write,
+        CreateDirectoryW((g_game + L"materia").c_str(), nullptr);        // before any choice is saved
+        CreateDirectoryW(block.c_str(), nullptr);
+        select_sub(main, 0);
+        HWND pg = shown_page(main), combo = nullptr, edit = nullptr;
+        for (HWND c : children(pg, false)) {
+            if (!combo && class_of(c) == L"ComboBox" && IsWindowVisible(c) && IsWindowEnabled(c) && SendMessageW(c, CB_GETCOUNT, 0, 0) > 2) combo = c;
+            if (!edit && class_of(c) == L"Edit" && get_text(c).find(L'x') != wstr::npos) edit = c;
+        }
+        const int combo_id = combo ? GetDlgCtrlID(combo) : 0, edit_id = edit ? GetDlgCtrlID(edit) : 0;
+        int want = -1;
+        if (combo) {
+            want = SendMessageW(combo, CB_GETCURSEL, 0, 0) == 1 ? 2 : 1;
+            SendMessageW(combo, CB_SETCURSEL, want, 0);
+            SendMessageW(pg, WM_COMMAND, MAKEWPARAM(combo_id, CBN_SELCHANGE), (LPARAM)combo);
+        }
+        if (edit) SendMessageW(edit, WM_SETTEXT, 0, (LPARAM)L"2560x1080");
+        HWND apply = apply_button(main);
+        if (apply) PostMessageW(main, WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(apply), BN_CLICKED), (LPARAM)apply);
+        HWND ask = wait_dialog(L"Restart Materia as administrator?", 30000);
+        check(combo && edit && ask != nullptr, "Apply refused by Windows offers to restart as administrator");
+        const DWORD old_pid = g_pid;
+        if (ask) PostMessageW(ask, WM_COMMAND, IDYES, 0);
+        WaitForSingleObject(g_proc, 20000);
+        HWND next = nullptr;
+        for (int t = 0; t < 30000 && !next; t += 250) {
+            struct Other { DWORD old; HWND out; } o = { old_pid, nullptr };
+            EnumWindows([](HWND h, LPARAM l) -> BOOL {
+                Other* o = (Other*)l; DWORD pid = 0; GetWindowThreadProcessId(h, &pid);
+                if (pid != o->old && IsWindowVisible(h) && class_of(h) == L"Materia") { o->out = h; return FALSE; }
+                return TRUE; }, (LPARAM)&o);
+            next = o.out; Sleep(250);
+        }
+        check(next != nullptr, "the new window opens");
+        if (next) {
+            GetWindowThreadProcessId(next, &g_pid);
+            CloseHandle(g_proc); g_proc = OpenProcess(SYNCHRONIZE | PROCESS_TERMINATE, FALSE, g_pid);
+            main = next; pump(1000);
+            select_sub(main, 0); pg = shown_page(main);
+            combo = GetDlgItem(pg, combo_id); edit = GetDlgItem(pg, edit_id);
+            check(combo && SendMessageW(combo, CB_GETCURSEL, 0, 0) == want && edit && get_text(edit) == L"2560x1080",
+                  "the new window shows the choices that weren't applied", edit ? get_text(edit) : wstr(L"no field"));
+            apply = apply_button(main);
+            check(apply && get_text(apply) == L"Apply \x2022", "and they still count as unsaved");
+        }
+        RemoveDirectoryW(block.c_str());
+        close_app(main);
+        check(start() && (main = find_top(L"Materia", 30000)) != nullptr, "opens with the saved settings again");
+        if (!main) return g_fail + 1;
+        pump(500);
+    }
+
     // ---- Luma installed and DX11 + Luma saved from the command line, for the changed-download check after the restart
     for (const wchar_t* d : { L"Mods", L"Mods\\Luma", L"Mods\\Luma\\Luma", L"Mods\\Luma\\Luma\\Bin", L"Mods\\Luma\\Luma\\Bin\\DXC" })   // Luma 3.x layout
         CreateDirectoryW((g_dir + d).c_str(), nullptr);
