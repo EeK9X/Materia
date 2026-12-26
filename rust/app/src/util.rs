@@ -218,9 +218,27 @@ pub fn is_dir(p: &str) -> bool {
 pub fn is_file(p: &str) -> bool {
     stat(p).is_some_and(|s| s.attr & FILE_ATTRIBUTE_DIRECTORY.0 == 0)
 }
-/// A junction or symbolic link.
+/// A junction or symbolic link. OneDrive and drives without duplicate files mark ordinary files in a similar way: only a
+/// tag that names another place counts.
 pub fn is_link(p: &str) -> bool {
-    stat(p).is_some_and(|s| s.attr & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0)
+    if stat(p).is_none_or(|s| s.attr & FILE_ATTRIBUTE_REPARSE_POINT.0 == 0) {
+        return false;
+    }
+    let (w, mut d) = (Wide::new(no_slash(p)), WIN32_FIND_DATAW::default());
+    // SAFETY: a text that ends with 0 and the structure this call fills; the search is closed.
+    unsafe {
+        let Ok(h) = FindFirstFileW(w.p(), &mut d) else { return true };
+        _ = FindClose(h);
+    }
+    d.dwReserved0 == 0 || d.dwReserved0 & 0x2000_0000 != 0
+}
+/// A link: `p` itself, or anything in it.
+pub fn has_link(p: &str) -> bool {
+    is_link(p) || (is_dir(p) && list_dir(p).iter().any(|n| has_link(&format!("{}{n}", with_slash(p)))))
+}
+/// A Windows program by its full path, never by its name alone.
+pub fn system_file(name: &str) -> String {
+    sys::system_folder().map_or(String::new(), |d| text(&d.join(name)))
 }
 pub fn text(p: &Path) -> String {
     p.to_string_lossy().into_owned()

@@ -53,7 +53,7 @@ impl Core {
             return Ok(false);
         }
         let args = args.replace("{cli}", &format!("\"{cli}\""));
-        if detect::shell_open("cmd.exe", &format!("/k \"title SCSKiller & {args}\""), &d, admin) {
+        if detect::shell_open(&system_file("cmd.exe"), &format!("/k \"title SCSKiller & {args}\""), &d, admin) {
             Ok(true)
         } else {
             Err("SCSKiller could not be started.".into())

@@ -133,6 +133,13 @@ impl Core {
         if ieq(&with_slash(&path), &mods) || (inside && mod_index(&name).is_some()) {
             return Err(format!("{name} is already a Mods folder. Pick its download instead."));
         }
+        let linked = format!(
+            "{name} has a link to another folder in it, so Materia didn't add it. Extract the download again and add that \
+             folder."
+        );
+        if inside && has_link(&path) {
+            return Err(linked); // it would be moved as it is, and tidied up behind the link
+        }
         let work = format!("{mods}_adding\\");
         // A run that stopped half way may have left a download there.
         if exists(&work) && !recycle(&work) {
@@ -196,6 +203,9 @@ impl Core {
             };
             return Err(self.drop_download(&a, why));
         }
+        if has_link(&a.unpacked) {
+            return Err(self.drop_download(&a, linked));
+        }
         let Some(m) = detect_folder(&a.unpacked) else {
             let why = format!(
                 "{name} isn't a mod Materia knows. If it's an archive Windows can't open, extract it first and add the folder."
@@ -245,19 +255,21 @@ impl Core {
     }
     /// The download isn't used: nothing of it stays, and one that was moved goes back whole. Gives `why` back.
     pub fn drop_download(&self, a: &Download, why: String) -> String {
+        let mut back = true;
         if let Some(at) = &a.moved {
             for r in &a.dropped {
-                self.move_file(&format!("{}_extra\\{r}", a.work), &format!("{}{r}", a.unpacked));
+                back &= self.move_file(&format!("{}_extra\\{r}", a.work), &format!("{}{r}", a.unpacked));
             }
-            if !self.move_file(at, &a.path) {
-                self.forget_scans();
-                return format!("{why} {} is now in {at}.", a.name); // never deleted
-            }
+            back &= self.move_file(at, &a.path);
+        }
+        self.forget_scans();
+        // The user's own files, and what the download was to replace, are never deleted.
+        if !back || !walk(&format!("{}_old", a.work)).is_empty() {
+            return format!("{why} Some files are still in Mods\\_adding.");
         }
         if exists(&a.work) {
             delete_tree(&a.work);
         }
-        self.forget_scans();
         why
     }
     fn compare(&self, m: usize, now: &ModScan, new: &ModScan) -> Verdict {

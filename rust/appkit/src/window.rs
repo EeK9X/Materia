@@ -9,7 +9,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -68,6 +68,8 @@ const GRIP: f32 = 16.0;
 pub struct Options {
     /// Size of the page at the default size, in layout units.
     pub design: (f32, f32),
+    /// The page always gets at least this height (or its design height, when that is less), unless it is fluid: in a
+    /// window that is too low for it everything is drawn smaller, and [`Ui::w`] is then more than the design width.
     pub min_h: f32,
     /// true: a wider window gives the page more room (lists, two columns). false: everything grows with the width.
     pub fluid: bool,
@@ -225,6 +227,7 @@ pub struct Host {
     events: RefCell<VecDeque<Event>>,
     icon: RefCell<Option<NOTIFYICONDATAW>>,
     watch: Cell<HANDLE>,
+    watched: RefCell<PathBuf>,
     brush: Cell<(u32, HBRUSH)>,
     test_value: Cell<isize>,
     /// Where the window was before it covered the screen, and the text size then.
@@ -383,7 +386,11 @@ impl Host {
     }
     /// Sends [`Event::FolderChanged`] when a file in this folder changes. Costs nothing while nothing happens.
     pub fn watch(&self, folder: &Path) {
-        let path = Wide::new(folder);
+        self.watched.replace(folder.to_path_buf());
+        self.watch_again();
+    }
+    fn watch_again(&self) {
+        let path = Wide::new(&*self.watched.borrow());
         let what = FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME;
         // SAFETY: the path outlives the call; an old handle is closed once.
         unsafe {
@@ -474,9 +481,15 @@ impl Host {
             } else {
                 _ = GetCursorPos(&mut at);
             }
+            let (active, focus) = (self.is_active(), GetFocus());
             _ = SetForegroundWindow(self.tray.get());
             let id = TrackPopupMenu(m, TPM_RIGHTBUTTON | TPM_RETURNCMD, at.x, at.y, None, self.tray.get(), None);
             self.nudge();
+            // The keyboard goes back to where it was, unless the user went to another program meanwhile.
+            if let Some(h) = self.main_window().filter(|_| active && GetForegroundWindow() == self.tray.get()) {
+                _ = SetForegroundWindow(h);
+                _ = SetFocus(Some(focus));
+            }
             _ = DestroyMenu(m);
             id.0 as u32
         };
@@ -504,12 +517,38 @@ impl Host {
         (r.right - r.left, r.bottom - r.top)
     }
 
-    /// The default size for the text size, inside the work area of the window's screen.
+    /// The largest scale at which a page that isn't fluid fits this client area.
+    fn fit(&self, w: i32, h: i32) -> f32 {
+        let (dw, dh) = self.opts.design;
+        (w as f32 / dw).min(h as f32 / self.opts.min_h.min(dh))
+    }
+
+    /// The default size for the text size, inside the work area of the window's screen. `center`: in the middle of the
+    /// screen the pointer is on.
     fn place(&self, h: HWND, center: bool) {
-        let dpi = dpi_of(h);
-        let s = dpi as f32 / 96.0 * theme::text_size() as f32 / 100.0;
-        let area = work_area(Some(h));
+        let area = work_area(if center { None } else { Some(h) });
         let (aw, ah) = (area.right - area.left, area.bottom - area.top);
+        if center {
+            // Goes there first: the other screen can have another scale.
+            // SAFETY: our own window.
+            unsafe {
+                _ = SetWindowPos(
+                    h,
+                    None,
+                    area.left + aw / 4,
+                    area.top + ah / 4,
+                    aw / 2,
+                    ah / 2,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                )
+            };
+        }
+        let dpi = dpi_of(h);
+        let mut s = dpi as f32 / 96.0 * theme::text_size() as f32 / 100.0;
+        if !self.opts.fluid {
+            let frame = self.outer(0.0, 0.0, dpi);
+            s = s.min(self.fit(aw - frame.0, ah - frame.1));
+        }
         let (w, t) = self.outer(self.opts.design.0 * s, self.opts.design.1 * s, dpi);
         let (w, t) = (w.min(aw), t.min(ah));
         let mut r = RECT::default();
@@ -550,6 +589,10 @@ impl Host {
         }
         self.brush.get().1
     }
+}
+
+fn is_f_key(vk: VIRTUAL_KEY) -> bool {
+    (VK_F1.0..=VK_F24.0).contains(&vk.0)
 }
 
 fn small_icon() -> HICON {
@@ -599,6 +642,7 @@ pub fn run<A: App>(info: &'static AppInfo, opts: Options, make: impl FnOnce(&'st
         events: RefCell::default(),
         icon: RefCell::default(),
         watch: Cell::default(),
+        watched: RefCell::default(),
         brush: Cell::default(),
         test_value: Cell::default(),
         full: Cell::default(),
@@ -719,11 +763,11 @@ impl<A: App> Shell<A> {
             if got == WAIT_OBJECT_0 && !handles.is_empty() {
                 // SAFETY: our own handle, asked to report the next change.
                 if unsafe { FindNextChangeNotification(watch) }.is_err() {
-                    host.watch.set(HANDLE::default());
+                    host.watch_again();
                 }
                 self.event(Event::FolderChanged);
             } else if got == WAIT_FAILED {
-                host.watch.set(HANDLE::default());
+                host.watch_again();
             }
             let mut m = MSG::default();
             // SAFETY: the standard message loop.
@@ -750,7 +794,7 @@ impl<A: App> Shell<A> {
 
     /// Tab, Esc, Enter and Ctrl keys typed in a text box belong to the page. True when used.
     fn edit_key(&'static self, m: &MSG) -> bool {
-        if m.message != WM_KEYDOWN && m.message != WM_CHAR {
+        if !matches!(m.message, WM_KEYDOWN | WM_CHAR | WM_SYSKEYDOWN | WM_SYSCHAR) {
             return false;
         }
         let Some(Some(_)) = self.with(|_, ui| ui.edit_id(m.hwnd)) else {
@@ -759,6 +803,13 @@ impl<A: App> Shell<A> {
         // SAFETY: reads the style of a text box of ours.
         let multi = unsafe { GetWindowLongW(m.hwnd, GWL_STYLE) } & ES_MULTILINE != 0;
         let vk = VIRTUAL_KEY(m.wParam.0 as u16);
+        if m.message == WM_SYSCHAR {
+            // Alt+Enter would only beep.
+            return vk == VK_RETURN;
+        }
+        if m.message == WM_SYSKEYDOWN {
+            return self.alt_key(m.wParam, m.lParam);
+        }
         if m.message == WM_CHAR {
             // Their characters would only beep.
             return matches!(vk, VK_TAB | VK_ESCAPE) || (vk == VK_RETURN && !multi);
@@ -768,8 +819,10 @@ impl<A: App> Shell<A> {
             && !key_down(VK_MENU)
             && (vk.0 >= b'A' as u16 && vk.0 <= b'Z' as u16)
             && !own.contains(&vk.0);
-        // Up and Down do nothing in a box with one line.
-        let passed = matches!(vk, VK_TAB | VK_ESCAPE) || (matches!(vk, VK_RETURN | VK_UP | VK_DOWN) && !multi);
+        // Up, Down, Page Up and Page Down do nothing in a box with one line.
+        let passed = matches!(vk, VK_TAB | VK_ESCAPE)
+            || is_f_key(vk)
+            || (matches!(vk, VK_RETURN | VK_UP | VK_DOWN | VK_PRIOR | VK_NEXT) && !multi);
         if !passed && !shortcut {
             return false;
         }
@@ -777,11 +830,18 @@ impl<A: App> Shell<A> {
         true
     }
 
+    /// Alt+Enter and the like, only when the app wants them. True when used.
+    fn alt_key(&'static self, wp: WPARAM, lp: LPARAM) -> bool {
+        let (vk, repeat) = (wp.0 as u16, lp.0 & (1 << 30) != 0);
+        let (ctrl, shift) = (key_down(VK_CONTROL), key_down(VK_SHIFT));
+        self.raw(Raw::Key { vk, repeat, ctrl, shift, alt: lp.0 & (1 << 29) != 0 })
+    }
+
     fn key(&'static self, vk: VIRTUAL_KEY, lp: isize, edit: bool) {
         let repeat = lp & (1 << 30) != 0;
         let (ctrl, shift) = (key_down(VK_CONTROL), key_down(VK_SHIFT));
-        if (!edit || matches!(vk, VK_UP | VK_DOWN)) && self.raw(Raw::Key { vk: vk.0, repeat, ctrl, shift, alt: false })
-        {
+        let not_text = matches!(vk, VK_UP | VK_DOWN | VK_PRIOR | VK_NEXT) || is_f_key(vk);
+        if (!edit || not_text) && self.raw(Raw::Key { vk: vk.0, repeat, ctrl, shift, alt: false }) {
             return;
         }
         let letter = (b'A' as u16..=b'Z' as u16).contains(&vk.0);
@@ -829,7 +889,22 @@ impl<A: App> Shell<A> {
 
     fn show(&'static self) {
         let host = &self.host;
-        if host.main_window().is_none() {
+        if let Some(h) = host.main_window() {
+            // It opens at its default size every time.
+            // SAFETY: our own window.
+            if !unsafe { IsWindowVisible(h) }.as_bool() && !host.is_full_screen() {
+                // SAFETY: our own window.
+                if unsafe { IsIconic(h) }.as_bool() {
+                    // SAFETY: as above.
+                    unsafe { _ = ShowWindow(h, SW_SHOWNORMAL) };
+                }
+                // Not maximized any more.
+                host.set_style(h, host.style());
+                host.place(h, true);
+                host.sized_for.set(theme::text_size());
+                self.render(h, None);
+            }
+        } else {
             let (class, title) = (Wide::new(host.info.main_class()), Wide::new(host.info.title()));
             // SAFETY: a window of our own class; `self` lives as long as the program.
             let made = unsafe {
@@ -878,7 +953,9 @@ impl<A: App> Shell<A> {
             host.place(h, false);
         }
         theme::redraw_frame(h);
-        host.repaint();
+        // Text boxes are windows of their own.
+        // SAFETY: our own window.
+        unsafe { _ = RedrawWindow(Some(h), None, None, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN) };
     }
 
     /// Draws the page, or only `part` of it, into the back buffer. False when the app is busy.
@@ -895,7 +972,7 @@ impl<A: App> Shell<A> {
             let s = if host.opts.fluid {
                 dpi_of(h) as f32 / 96.0 * theme::text_size() as f32 / 100.0
             } else {
-                w as f32 / host.opts.design.0
+                host.fit(w, t)
             };
             ui.c.set_scale(s);
             let s = ui.c.scale();
@@ -942,6 +1019,10 @@ impl<A: App> Shell<A> {
     fn tray_message(&'static self, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<isize> {
         if msg == self.taskbar_created && msg != 0 {
             self.host.add_icon_again();
+            return Some(0);
+        }
+        // While a dialog is open events wait, and one of each timer is enough.
+        if msg == WM_TIMER && self.host.events.borrow().contains(&Event::Timer(wp.0 as u32)) {
             return Some(0);
         }
         self.event(match msg {
@@ -1089,11 +1170,8 @@ impl<A: App> Shell<A> {
                     self.raw(Raw::Char(c));
                 }
             }
-            // Alt+Enter and the like, only when the app wants them.
             WM_SYSKEYDOWN => {
-                let (vk, repeat) = (wp.0 as u16, lp.0 & (1 << 30) != 0);
-                let (ctrl, shift) = (key_down(VK_CONTROL), key_down(VK_SHIFT));
-                if !self.raw(Raw::Key { vk, repeat, ctrl, shift, alt: lp.0 & (1 << 29) != 0 }) {
+                if !self.alt_key(wp, lp) {
                     return None;
                 }
             }
@@ -1138,6 +1216,11 @@ impl<A: App> Shell<A> {
             }
             WM_ACTIVATE if wp.0 & 0xFFFF != 0 => {
                 self.event(Event::Activated);
+                return None;
+            }
+            // Windows gives the window the keyboard when it comes back to the front; the text box had it.
+            WM_SETFOCUS => {
+                self.with(|_, ui| ui.focus_text_box());
                 return None;
             }
             WM_ACTIVATE => {

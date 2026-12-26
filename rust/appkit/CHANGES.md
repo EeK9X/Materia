@@ -1,5 +1,64 @@
 # Changes
 
+## 0.4.5
+
+Nothing to do in the apps.
+
+- `theme::set_palettes(Some(&PAIR))` changes the colors at any time, `None` brings the standard ones back; call `Host::apply_look` afterwards. `use_palettes` works as before.
+- An open text box takes the new colors at once when the look changes.
+- `kit.sh build` finds the exe when `CARGO_TARGET_DIR` is set.
+
+## 0.4.4
+
+Nothing to do in the apps.
+
+- A new settings copy in a folder that already holds such files (`+` in `data_files`) keeps the ones that differ as "name (previous)". They were replaced without a word.
+- "Uninstall and keep": what `revert` changes in the settings and the `+` files is in the kept copy too.
+- "Delete everything" also deletes the app's "(previous)" and "(unreadable)" files in the settings copy, and says when other files are left there.
+- `--uninstall` waits about two minutes for a running copy that is still finishing its work, and offers to try again.
+- After a look at another window the text box that had the keyboard has it again.
+- `tests/window.rs` ends with a message when there is no desktop.
+
+## 0.4.3
+
+Look at these two in your app:
+
+- `data_files` takes the start of a name: `+backups\MyApp-*.zip`. With `backups\*.zip` uninstall also deletes zips people put there themselves, here and in the settings copy.
+- `Store::set_copy` now fails when the copy can't be written there, and then keeps the old one. Show the error if you call it yourself.
+
+Fixed, nothing to do:
+
+- "No copy (default)" turns off a copy that was on. Esc changes nothing.
+- The settings copy can't be put inside the app's own folder, where it would go with the app.
+- Controls that are off show their tip. `segmented` and `pill` look gray when they are off.
+- The update button at the top also shows while the update downloads and after that failed.
+- With the keyboard in a text box, F keys, Alt+Enter and, with one line, Page Up and Page Down reach the app.
+- A letter typed right after the app gave a text box the keyboard is no longer replaced by the next one.
+- After a menu the keyboard goes back to the window.
+- Timers no longer pile up while a dialog is open.
+- A folder on a disk that was unplugged can't keep the app busy forever.
+- The lock against a second start is part of `Home`, so taking `Started` apart doesn't drop it.
+- `kit.sh build` leaves the build time out: the same code gives the same file.
+
+## 0.4.2
+
+**Build with it before you publish anything.** Rust 1.101.0 with MinGW's linker makes exes and DLLs that crash when Windows loads them at another address, which it normally does; Wine doesn't show it.
+
+- In your app: `channel = "1.100.1"` in rust-toolchain.toml, no `trim-paths` in Cargo.toml, delete `target` once.
+- `kit.sh build` is the release build now: it takes the build paths out, then runs `check-exe.py` on every exe and DLL. Use it for the exe you test and the one you publish.
+- `check-exe.py --move` writes an exe as Windows loads it, for your tests under Wine.
+
+The rest needs no change, but look at your window once more at the largest text size:
+
+- A window that was hidden opens at its default size again, in the middle of the screen the pointer is on, also after it was dragged or maximized. Full screen stays.
+- `Options.min_h` is a promise now: a page that isn't fluid is drawn smaller when the window is too low for it, also at the default size on a small screen. `ui.w` is then more than the design width, so lay out by `ui.w`. With the default of 240 you won't notice.
+- Ctrl+Tab and Ctrl+Shift+Tab switch the page's `tabs` from anywhere; Left and Right do on a tab.
+- Up and Down scroll the page until the keyboard has moved the focus to a control.
+- The watch on the settings folder starts again when Windows drops it.
+- `kit.sh copy` run on the folder it is in deleted that folder; now it refuses.
+- `kit.sh copy` says when the app's .gitignore leaves files of this crate out (a line `build/` does that, and then a fresh clone doesn't build).
+- `tests/window.rs` runs a small app in a real window: add `--tests` to your `cargo test` line to have it run.
+
 ## 0.4.1
 
 From an independent review of the file handling; all fixes, nothing breaks:

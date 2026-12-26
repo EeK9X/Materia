@@ -36,6 +36,8 @@ pub struct Installed {
     pub backups: Vec<Backed>,
     /// The graphics mode whose ReShade settings are in the game folder.
     pub profile: String,
+    /// The list is there but can't be read now. It knows where the game's own files are, so nothing may replace it.
+    pub unread: bool,
 }
 impl Installed {
     pub fn has(&self, m: usize) -> bool {
@@ -84,7 +86,7 @@ const LUMA_RESHADE_DEST: &str = "G\\ReShade64.dll";
 fn active_in(m: usize, stack: usize) -> bool {
     MODS[m].kind == Kind::Files && MODS[m].modes & STACKS[stack].mask != 0
 }
-fn is_config(p: &str) -> bool {
+pub fn is_config(p: &str) -> bool {
     matches(file_part(p), CONFIG_EXT)
 }
 
@@ -94,16 +96,19 @@ impl Core {
     }
     pub fn installed(&self) -> Installed {
         let mut st = Installed::default();
-        let Some((t, _)) = read_text(&self.list_file()) else { return st };
+        let Some((t, _)) = read_text(&self.list_file()) else {
+            st.unread = exists(&self.list_file());
+            return st;
+        };
         for l in t.lines() {
             match l.split('\t').collect::<Vec<_>>()[..] {
-                ["F", id, dest, sha, ..] if safe_dest(dest) => {
+                ["F", id, dest, sha, ..] if safe_name(id) && safe_dest(dest) => {
                     st.files.push(Owned { id: id.into(), dest: dest.into(), sha: sha.into() });
                 }
-                ["B", dest, saved, ..] if safe_dest(dest) && safe_part(saved) => {
+                ["B", dest, saved, ..] if safe_dest(dest) && safe_part(saved) && starts_with_i(saved, "backup\\") => {
                     st.backups.push(Backed { dest: dest.into(), saved: saved.into() });
                 }
-                ["R", profile, ..] => st.profile = profile.into(),
+                ["R", profile, ..] if safe_name(profile) => st.profile = profile.into(),
                 _ => {}
             }
         }
@@ -335,6 +340,12 @@ impl Core {
         }
         let dir = self.state_dir();
         let mut st = self.installed();
+        if st.unread {
+            return Err(format!(
+                "Could not read {} (is another program using it?). Nothing was changed.",
+                self.list_file()
+            ));
+        }
         // An entry whose file never arrived: an earlier run stopped half way.
         st.backups.retain(|b| exists(&format!("{dir}{}", b.saved)));
         let none = vanilla || undo_all;
@@ -809,7 +820,12 @@ fn recorder_file(dest: &str) -> bool {
 }
 /// The list is a text file anybody can edit: a path in it never leads out of the folder it belongs to.
 fn safe_part(p: &str) -> bool {
-    !p.is_empty() && !p.starts_with('\\') && !p.contains(['/', ':']) && !p.split('\\').any(|x| x == "..")
+    // A name that ends with a dot or a space is another one to Windows; ".." is one of those.
+    !p.contains(['/', ':', '*', '?', '"', '<', '>', '|'])
+        && p.split('\\').all(|x| !x.is_empty() && !x.ends_with(['.', ' ']))
+}
+fn safe_name(p: &str) -> bool {
+    safe_part(p) && !p.contains('\\')
 }
 fn safe_dest(d: &str) -> bool {
     d.strip_prefix("G\\").is_some_and(safe_part)

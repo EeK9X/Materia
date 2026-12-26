@@ -218,6 +218,11 @@ pub const MOD_FILES: &[&str] = &[
 ];
 /// What Materia and its loader make in the game folder.
 pub const APP_FILES: &[&str] = &["ff7r_*", "ff7_*"];
+/// What Uninstall takes out: only the names this app and its loader create. Another ff7_ file is somebody's own.
+pub const CVAR_FILES: &[&str] =
+    &["ff7_cvars.txt", "ff7_cvars_dx11.txt", "ff7_cvars_dx12.txt", "ff7_cvars_user.txt", "ff7_cvars_test.txt"];
+pub const LOADER_FILES: &[&str] =
+    &["ff7r_loader.ini", "ff7r_loader.ini.tmp", "ff7r_loader.log", "ff7r_loader.state"];
 
 /// NVIDIA's runtimes by file name: Super Resolution, Frame Generation, Ray Reconstruction, DLSS 5 (Neural Rendering).
 pub fn ngx_feature(name: &str) -> Option<&'static str> {

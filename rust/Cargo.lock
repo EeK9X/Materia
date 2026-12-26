@@ -4,14 +4,14 @@ version = 4
 
 [[package]]
 name = "appkit"
-version = "0.4.1"
+version = "0.4.5"
 dependencies = [
  "windows",
 ]
 
 [[package]]
 name = "materia"
-version = "4.17.0-rust.1"
+version = "4.17.1-rust.1"
 dependencies = [
  "appkit",
  "windows",

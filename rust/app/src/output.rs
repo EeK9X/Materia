@@ -193,11 +193,17 @@ impl Core {
     fn write_cvar_file(&self, name: &str, mode: u8, what: &str, notes: &mut Notes) -> Result<(), String> {
         let body = self.collect(Tgt::Run, mode, true)?;
         let path = self.in_game(name);
-        // A file written by hand is kept once.
-        if is_file(&path) && !has_bytes(&path, GENERATED.as_bytes()) {
-            let bak = format!("{path}.bak");
-            if !exists(&bak) && rename(&path, &bak, Default::default()) {
-                notes.say(format!("Your old {name} is saved as {name}.bak."));
+        if is_file(&path) {
+            let Some(now) = read(&path) else {
+                return Err(format!("Could not read {path} (is another program using it?). It wasn't changed."));
+            };
+            // Somebody's own file is kept.
+            if find_bytes(&now, GENERATED.as_bytes()).is_none() {
+                let bak = unique_path(&format!("{path}.bak"));
+                if !rename(&path, &bak, Default::default()) {
+                    return Err(format!("Could not keep your own {path}, so it wasn't changed."));
+                }
+                notes.say(format!("Your old {name} is saved as {}.", file_part(&bak)));
             }
         }
         let head = format!(
@@ -274,7 +280,18 @@ impl Core {
             return Ok(());
         }
         let had = raw.is_some();
+        let zeros = raw.as_ref().is_some_and(|r| r.contains(&0));
+        let ours = raw.as_ref().is_some_and(|r| find_bytes(r, ENGINE_BEGIN.as_bytes()).is_some());
         let (old, enc) = raw.map_or((String::new(), Enc::Utf8), |r| decode(&r));
+        if zeros && enc != Enc::Utf16 {
+            if secs.is_empty() && !ours {
+                return Ok(());
+            }
+            return Err(format!(
+                "{path} is saved in an encoding Materia doesn't know. Save it as UTF-8 in Notepad, then try again. It wasn't \
+                 changed."
+            ));
+        }
         let text = engine_text(&old, secs);
         if text == old {
             return Ok(());
@@ -283,8 +300,8 @@ impl Core {
             return Err(format!("Could not create {}.", self.docs));
         }
         let backup = format!("{path}{BACKUP}");
-        if had && !exists(&backup) {
-            _ = std::fs::copy(&path, &backup);
+        if had && !exists(&backup) && !copy(&path, &backup) {
+            return Err(format!("Could not back up {path}, so it wasn't changed."));
         }
         // Some guides tell players to make this file read-only: it is again afterwards.
         let locked = std::fs::metadata(&path).is_ok_and(|m| m.permissions().readonly());

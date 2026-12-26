@@ -185,11 +185,14 @@ impl Core {
         let root = no_slash(&self.sys.root);
         detect::epic_manifests().find_map(|m| {
             let get = |key| detect::quoted_value(&m, key, 0).map(|v| v.0).filter(|v| !v.is_empty());
+            // Ids are letters and digits: nothing else goes into the address.
+            let plain = |v: &String| v.bytes().all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c));
+            let id = |key| get(key).filter(plain);
             let loc = get("InstallLocation")?.replace('/', "\\");
             if !ieq(no_slash(&loc), root) {
                 return None;
             }
-            let (ns, id, app) = (get("CatalogNamespace")?, get("CatalogItemId")?, get("AppName")?);
+            let (ns, id, app) = (id("CatalogNamespace")?, id("CatalogItemId")?, id("AppName")?);
             Some(format!("com.epicgames.launcher://apps/{ns}%3A{id}%3A{app}?action=launch&silent=true"))
         })
     }

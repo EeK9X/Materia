@@ -6,7 +6,8 @@ use crate::core::*;
 use crate::detect::{self, GAME_EXE};
 use crate::mods::defs::*;
 use crate::options::*;
-use crate::output::BACKUP;
+use crate::mods::sync::is_config;
+use crate::output::{BACKUP, USER_FILE_NAME};
 use crate::util::*;
 
 /// What Apply did: the first line, and points worth reading after it.
@@ -155,19 +156,47 @@ impl Core {
                 }
                 remove_dir(&self.luma_dir()); // unless something else is in it
             }
-            for f in list_dir(&self.game).iter().filter(|f| matches(f, APP_FILES)) {
+            for f in LOADER_FILES {
                 remove(self.in_game(f));
             }
+            for f in CVAR_FILES {
+                let p = self.in_game(f);
+                remove(format!("{p}.tmp"));
+                remove(p.clone());
+                let mine = format!("{p}.bak");
+                if *f != USER_FILE_NAME && !exists(&p) && is_file(&mine) {
+                    rename(&mine, &p, Default::default()); // the user's own file from before the first Apply
+                }
+            }
         }
-        for f in ["installed.txt", "materia.log", "reshade", "keep"] {
+        // Mod files changed by hand that waited for their mod are the user's: they stay, with the other set-aside files.
+        let mut stuck = false;
+        for m in list_dir(&format!("{}keep", self.state_dir())) {
+            let from = format!("{}keep\\{m}\\", self.state_dir());
+            for r in walk(&from).iter().filter(|r| !is_config(r)) {
+                let to = unique_path(&format!("{}set-aside\\{r}", self.state_dir()));
+                stuck |= !self.move_file(&format!("{from}{r}"), &to);
+            }
+        }
+        for f in ["installed.txt", "installed.txt.tmp", "materia.log", "reshade"] {
             remove(format!("{}{f}", self.state_dir()));
         }
+        let keep = format!("{}keep", self.state_dir());
+        if !stuck {
+            remove(keep.clone());
+        }
         remove_empty_tree(&self.state_dir()); // set-aside and originals that couldn't go back stay
-        remove(no_slash(&loader_data()).to_string());
+        for f in ["ff7r_loader.log", "ff7r_loader.state"] {
+            remove(format!("{}{f}", loader_data()));
+        }
+        remove_dir(&loader_data());
         if let Err(e) = self.update_engine_ini(&[]) {
             failed.push(e);
         } else {
             remove(format!("{}{BACKUP}", self.engine_ini()));
+        }
+        if stuck {
+            failed.push(keep);
         }
         self.sys.loader = self.installed_loader();
         if !failed.is_empty() {
