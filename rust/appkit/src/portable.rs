@@ -317,7 +317,14 @@ impl Home {
         own
     }
 
-    /// Asks where to keep a copy of the settings. Also for a button in the app.
+    /// The same question for a button in the app: from then on `store` keeps its copy in the new place.
+    pub fn change_copy(&mut self, owner: Option<HWND>, store: &mut Store) {
+        self.ask_copy(owner);
+        store.copy_moved(self.copy.clone());
+    }
+
+    /// Asks where to keep a copy of the settings. With a [`Store`] open, use [`Home::change_copy`]: a store made before
+    /// goes on with the old place.
     pub fn ask_copy(&mut self, owner: Option<HWND>) {
         let own = sys::appdata().map(|a| a.join(self.info.copy_folder()));
         let mut d = Dialog::new(
@@ -926,17 +933,19 @@ fn matching(base: &Path, pattern: &str) -> Vec<PathBuf> {
 }
 
 /// Copies one file as a whole: the new one is complete before it takes its place. A missing or empty source and a newer
-/// target are left alone; anything else that goes wrong is an error, because the original may be deleted next.
+/// target are left alone (a file of only zeros, which a power cut can leave, is empty too); anything else that goes wrong is an error, because the original may be deleted next.
 /// `both`: a target with something else in it is kept under another name instead, so neither is lost.
 fn copy_if_newer(from: &Path, to: &Path, both: bool) -> std::io::Result<()> {
     let info = match fs::metadata(from) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         r => r?,
     };
-    if info.len() == 0 {
+    if fsx::is_empty(from)? {
         return Ok(());
     }
-    if let Ok(old) = fs::metadata(to) {
+    if let Ok(old) = fs::metadata(to)
+        && !fsx::is_empty(to).unwrap_or(false)
+    {
         // Windows keeps the time of a copied file, so the same time and size is the same file.
         let (new_time, old_time) = (info.modified()?, old.modified()?);
         if old_time == new_time && old.len() == info.len() {
@@ -1067,6 +1076,8 @@ mod tests {
         fs::write(h.settings_file(), "a = 1").unwrap();
         let c = d.join(INFO.copy_folder());
         h.write_copy_note(Some(c.clone()));
+        let mut store = h.store();
+        store.load();
         for (answer, on) in [(CANCEL, true), (102, false)] {
             let user = std::thread::spawn(move || {
                 let (class, title) = (crate::sys::Wide::new("TDialog"), crate::sys::Wide::new(INFO.name));
@@ -1081,12 +1092,42 @@ mod tests {
                     }
                 }
             });
-            h.ask_copy(None);
+            h.change_copy(None, &mut store);
+            let text = format!("on = {on}");
+            store.save(&text).unwrap();
+            assert_eq!(fs::read_to_string(c.join(INFO.settings_file)).unwrap() == text, on);
             user.join().unwrap();
             assert_eq!((h.copy.is_some(), h.data.join(COPY_NOTE).exists()), (on, on));
         }
         assert!(h.is_inside(&h.dir) && h.is_inside(&h.data) && !h.is_inside(&d) && !h.is_inside(&c));
         assert!(!h.is_inside(&d.join("app two")), "a folder whose name only starts the same");
+        fsx::remove_work_folder(&d);
+    }
+
+    #[test]
+    fn a_file_of_zeros_counts_as_empty() {
+        let d = test_dir("zeros");
+        let (a, b) = (d.join("a.txt"), d.join("b.txt"));
+        let time = std::time::SystemTime::now();
+        let write = |p: &Path, text: &[u8], add: u64| {
+            fs::write(p, text).unwrap();
+            let f = fs::File::options().write(true).open(p).unwrap();
+            f.set_modified(time + std::time::Duration::from_secs(add)).unwrap();
+        };
+        for both in [false, true] {
+            // The good file wins, also over an older one that looks the same from outside or a newer one.
+            for later in [0, 9] {
+                write(&a, b"good", 0);
+                write(&b, &[0; 4], later);
+                copy_if_newer(&a, &b, both).unwrap();
+                assert_eq!(fs::read(&b).unwrap(), b"good");
+            }
+            // And is never replaced by zeros.
+            write(&a, &[0; 4], 20);
+            copy_if_newer(&a, &b, both).unwrap();
+            assert_eq!(fs::read(&b).unwrap(), b"good");
+        }
+        assert!(!d.join("b (previous).txt").exists());
         fsx::remove_work_folder(&d);
     }
 

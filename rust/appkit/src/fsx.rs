@@ -88,6 +88,19 @@ pub fn is_link(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.file_attributes() & REPARSE_POINT != 0)
 }
 
+/// Nothing in it, or only zeros, which a power cut can leave.
+pub fn is_empty(path: &Path) -> io::Result<bool> {
+    let mut f = File::open(path)?;
+    let mut part = vec![0; 64 << 10];
+    loop {
+        match f.read(&mut part)? {
+            0 => return Ok(true),
+            n if part[..n].iter().any(|&b| b != 0) => return Ok(false),
+            _ => {}
+        }
+    }
+}
+
 /// Deletes one file, read-only or not, waiting a moment for programs that hold it. Gone already counts as done.
 pub fn delete_file(path: &Path) -> io::Result<()> {
     let Ok(meta) = fs::symlink_metadata(path) else {

@@ -28,7 +28,7 @@ pub static INFO: AppInfo = AppInfo {
     shipped: &[
         (mods::defs::LOADER_SHIPPED, ""),
         ("README.txt", "Materia (Rust preview)"),
-        ("LICENSE.txt", "GNU GENERAL PUBLIC LICENSE"),
+        ("LICENSE.txt", "License of Materia (Rust preview)"),
         ("THIRD-PARTY.txt", "Third-party software in this app"),
     ],
     import_from: &["Materia"],

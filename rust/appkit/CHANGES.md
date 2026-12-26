@@ -1,5 +1,15 @@
 # Changes
 
+## 0.4.8
+
+Look at this in your app: a button that calls `Home::ask_copy` calls `Home::change_copy(owner, &mut store)` now. With `ask_copy` alone the open store went on updating the old place, unless the app called `store.set_copy` itself.
+
+- A `+` file of only zeros, which a power cut can leave, counts as empty: it never replaces a good one in the settings copy, and a good one replaces it there.
+
+## 0.4.7
+
+Only a test: `draws_and_measures` failed where the installed fonts are larger.
+
 ## 0.4.6
 
 Look at this in your app: load your own DLLs by their full path. By name alone they are no longer found.

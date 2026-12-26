@@ -842,8 +842,12 @@ fn uninstall(t: &mut Test) {
     t.settled("");
     luma(&t.dir.join("Mods/Luma"));
     // Another portable program shares the folder and its Data folder.
-    for (f, text) in [("Data/settings.ini", "s"), ("Data/saves/1.sav", "s"), ("notes.txt", "n"), ("LICENSE.txt", "MIT")]
-    {
+    for (f, text) in [
+        ("Data/settings.ini", "s"),
+        ("Data/saves/1.sav", "s"),
+        ("notes.txt", "n"),
+        ("LICENSE.txt", "GNU GENERAL PUBLIC LICENSE"),
+    ] {
         write(t.dir.join(f), text);
     }
     write(t.game.join("dxgi.dll"), "MINE");

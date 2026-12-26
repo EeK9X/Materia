@@ -1,0 +1,46 @@
+name: Rust version
+# Only the branch of the Rust version: its window tests on real Windows. Builds nothing for download.
+on:
+  push:
+    branches: [rust]
+    paths: ['rust/app/**', 'rust/appkit/**', 'rust/loader/**', 'rust/tests/**', 'rust/Cargo.*', '.github/workflows/rust.yml']
+concurrency:
+  group: rust
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          sudo apt-get update -q
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends mingw-w64
+          cd rust
+          sh appkit/kit.sh build --bins
+          cargo build --release --locked -p materia --example uitest
+          bash loader/build.sh
+          bash tests/fixtures.sh "$PWD/out"
+          T=target/x86_64-pc-windows-gnu/release
+          cp $T/Materia-Rust.exe $T/examples/uitest.exe loader/target/x86_64-pc-windows-gnu/ingame/materia_loader.dll out/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rust-build
+          path: rust/out/
+          retention-days: 1
+  windows:
+    needs: build
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: rust-build, path: out }
+      - name: Window tests
+        shell: pwsh
+        run: |
+          $dir = (Resolve-Path out).Path
+          & "$dir\uitest.exe" $dir "$env:RUNNER_TEMP\materia-test" all | Out-Host
+          exit $LASTEXITCODE

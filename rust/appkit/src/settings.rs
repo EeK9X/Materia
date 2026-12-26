@@ -162,6 +162,13 @@ impl Store {
         }
         done
     }
+    /// The settings are in this place already: only the next changes go there.
+    pub(crate) fn copy_moved(&mut self, dir: Option<PathBuf>) {
+        if self.copy != dir {
+            self.copy = dir;
+            self.copy_failed = false;
+        }
+    }
     fn start_copy(&mut self) -> io::Result<()> {
         if let Some(to) = self.copy_file()
             && let Loaded::Text(t) = self.read(&to)

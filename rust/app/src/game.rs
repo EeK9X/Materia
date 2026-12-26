@@ -411,13 +411,14 @@ impl Core {
         )
     }
     pub fn full_report(&self) -> String {
-        format!(
+        let text = format!(
             "Materia (Rust preview) {VERSION}\r\n{}\r\nSelected mode: {}\r\n\r\n{}\r\n{}",
             self.sys_text(),
             STACKS[self.stack].label,
             self.mods_text(),
             self.log_report()
-        )
+        );
+        short_folders(&text, &std::env::var("USERPROFILE").unwrap_or_default())
     }
     pub fn fix_ini(&self) -> Option<String> {
         ["", "scripts\\", "plugins\\"]
@@ -425,6 +426,20 @@ impl Core {
             .map(|d| self.in_game(&format!("{d}FF7RemakeFix.ini")))
             .find(|p| is_file(p))
     }
+}
+/// Shortens the user's own folder in a text that is made to be shared.
+fn short_folders(text: &str, profile: &str) -> String {
+    if profile.len() < 4 {
+        return text.into();
+    }
+    let (low, find) = (text.to_ascii_lowercase(), profile.to_ascii_lowercase());
+    let (mut out, mut at) = (String::new(), 0);
+    while let Some(i) = low[at..].find(&find) {
+        out += &text[at..at + i];
+        out += "%USERPROFILE%";
+        at += i + find.len();
+    }
+    out + &text[at..]
 }
 /// Steam's own launch options for the game, from the account used last.
 pub fn steam_options() -> String {
@@ -516,6 +531,14 @@ pub fn game_window() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folders_are_short_in_a_report() {
+        let t = r"Game: d:\profiles\somebody\Games\ Log: D:\Profiles\Somebody\AppData";
+        let short = r"Game: %USERPROFILE%\Games\ Log: %USERPROFILE%\AppData";
+        assert_eq!(short_folders(t, r"D:\Profiles\Somebody"), short);
+        assert_eq!(short_folders(t, ""), t);
+    }
 
     #[test]
     fn launch_options_of_this_game_only() {

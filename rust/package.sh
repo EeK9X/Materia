@@ -28,7 +28,8 @@ for f in $D/*.exe $D/*.dll; do
 done
 crlf() { sed 's/\r$//; s/$/\r/'; }
 sed "s/@VERSION@/$V/; s/@BASE@/${V%%-*}/" app/README.txt | crlf > $D/README.txt
-crlf < ../LICENSE > $D/LICENSE.txt
+# The first line tells it from the same license of another program in the folder.
+{ printf 'License of Materia (Rust preview)\n\n'; cat ../LICENSE; } | crlf > $D/LICENSE.txt
 {
     cat appkit/THIRD-PARTY.txt
     for part in "MinHook:../src/minhook/LICENSE.txt" "Dear ImGui:../third_party/imgui/LICENSE.txt" "ReShade's add-on headers:../src/reshade/LICENSE-reshade.md"; do
@@ -36,6 +37,10 @@ crlf < ../LICENSE > $D/LICENSE.txt
         cat "${part#*:}"
     done
 } | crlf > $D/THIRD-PARTY.txt
+for name in README.txt LICENSE.txt THIRD-PARTY.txt; do
+    text=$(sed -n "s/.*(\"$name\", \"\(.*\)\").*/\1/p" app/src/main.rs)
+    [ -n "$text" ] && head -1 $D/$name | grep -qF "$text" || { echo "$name doesn't start as Uninstall expects"; exit 1; }
+done
 (cd dist && zip -qrX "$ZIP" Materia-Rust)
 python3 -I - "$V" "$NOTES" "$ZIP" <<'P'
 import hashlib, json, sys

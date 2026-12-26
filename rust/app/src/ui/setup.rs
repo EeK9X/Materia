@@ -72,6 +72,10 @@ impl Main {
                 ui.c.fill_circle(x, y, 4.5, p.accent);
             }
             ui.text(STACKS[s].label, rect(b.x + 40.0, b.y + 6.0, 270.0, 21.0), Font::Bold, p.text, LEFT);
+            if s == ST_DX11 {
+                let x = b.x + 48.0 + ui.c.text_width(STACKS[s].label, Font::Bold);
+                ui.text("Recommended", rect(x, b.y + 6.0, 120.0, 21.0), Font::Small, p.accent, LEFT);
+            }
             ui.text(STACKS[s].desc, rect(b.x + 40.0, b.y + 27.0, b.w - 50.0, 20.0), Font::Body, p.text2, LEFT);
             if let Some(Some((t, tone))) = self.look.over.tags.get(s) {
                 ui.text(t, rect(b.x + 310.0, b.y + 6.0, b.w - 322.0, 21.0), Font::Small, style(p, *tone), RIGHT);
