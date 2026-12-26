@@ -2875,11 +2875,9 @@ int wmain(int argc, wchar_t** argv) {
     dll_dir(g_dir, MAX_PATH);
     _snwprintf(g_logpath, MAX_PATH, L"%lsff7r_loader_test.log", g_dir);
     DeleteFileW(g_logpath);
-    g_prof = &PROFILES[0];
     scan_mods();
     load_config();                       // no ini next to the test exe: defaults
     if (argc >= 2 && !wcscmp(argv[1], L"--overlay")) {         // the drawing tests: run on a display (Xvfb)
-        g_prof = &PROFILES[0];
         MH_Initialize();
         ovl_graphics_tests();
         ovl_dx12_tests();

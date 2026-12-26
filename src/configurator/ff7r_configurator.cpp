@@ -2260,8 +2260,8 @@ static bool copy_text(HWND owner, const wstr& t) {
 // ---------------------------------------------------------------- uninstall and restore vanilla
 static void delete_tree(const wstr& dir);
 static wstr paks_dir();
-// Mod files that Restore vanilla sets aside from the game folder, on top of MODE_FILES: FFVIIHook, UE4SS, OptiScaler, ASI loaders and FF7RemakeFix, SCSKiller's recorder files,
-// the DLSS 5 add-on's preset. The game's own files all start with "ff7remake" or sit in other folders; none match.
+// Mod files that Restore vanilla sets aside from the game folder, on top of MODE_FILES: FFVIIHook, UE4SS, OptiScaler,
+// ASI loaders and FF7RemakeFix, SCSKiller's recorder files, the DLSS 5 add-on's preset. The game's own files all start with "ff7remake" or sit in other folders; none match.
 static const wchar_t* const MOD_EXTRA[] = {
     L"version.dll", L"xinput1_3.dll", L"FFVIIHook*", L"dwmapi.dll", L"ue4ss", L"UE4SS*", L"OptiScaler*", L"nvngx.dll",
     L"libxess*.dll", L"REMAKE.ini", L"scskiller*", L"*.scskiller-next.dll", L"steam_appid.txt", L"dsound.dll",

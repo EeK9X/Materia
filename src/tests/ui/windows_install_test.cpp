@@ -1,7 +1,7 @@
 // windows_install_test.cpp -- Install... on real Windows (CI's Windows machine), where Windows' own tar.exe, file dialog
 // and Recycle Bin do the work the Wine tests only stand in for.
 //
-//   windows_install_test.exe <Materia.exe> <game Win64 folder> <docs folder> <luma zip> <reshade exe> <7z or bad zip>
+//   windows_install_test.exe <Materia.exe> <game Win64 folder> <docs folder> <luma zip> <reshade exe>
 //
 // Presses the real Install... button, picks the file in the real file dialog and waits for Materia's question. Each step
 // must be answered within a minute, with the window responsive all along. Exit code: the number of failed checks.
@@ -9,7 +9,6 @@
 #include <commctrl.h>
 #include <cstdio>
 #include <string>
-#include <vector>
 #include <algorithm>
 typedef std::wstring wstr;
 static int g_fail = 0;
