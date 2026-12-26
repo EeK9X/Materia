@@ -395,16 +395,23 @@ impl Core {
     }
     /// Puts the game's settings of a backup into the game. False when some could not be copied.
     pub fn restore_game_settings(&self, from: &str) -> bool {
-        // Never into the folder of a game that the normal Materia manages.
-        self.other_materia().is_some()
-            || crate::GAME_SETTINGS.iter().all(|f| {
-                let p = format!("{from}{f}");
-                let Some((mut t, enc)) = read_text(&p) else { return !is_file(&p) };
-                if *f == crate::output::LOADER_INI_NAME {
-                    not_theirs(&mut t);
+        if self.other_materia().is_some() {
+            return true; // never into the folder of a game that the normal Materia manages
+        }
+        let mut ok = true;
+        for f in crate::GAME_SETTINGS {
+            let p = format!("{from}{f}");
+            ok &= match read_text(&p) {
+                Some((mut t, enc)) => {
+                    if f == crate::output::LOADER_INI_NAME {
+                        not_theirs(&mut t);
+                    }
+                    write(&self.in_game(f), encode(&t, enc))
                 }
-                write(&self.in_game(f), encode(&t, enc))
-            })
+                None => !is_file(&p),
+            };
+        }
+        ok
     }
     /// Uses another Mods folder. `along`: the downloads move there. Out of a folder the user picked only the mods go: it
     /// can hold their own files too.
@@ -414,13 +421,22 @@ impl Core {
             return Ok(());
         }
         if along {
-            for n in self.movable_mods(to) {
-                if !self.move_any(&format!("{from}{n}"), &format!("{to}{n}")) {
-                    self.forget_scans();
-                    return Err(format!(
-                        "{n} could not be moved, so Materia still uses {from}. What was moved is in {to}."
-                    ));
-                }
+            let names = self.movable_mods(to);
+            let moved = |n: &String| self.move_any(&format!("{from}{n}"), &format!("{to}{n}"));
+            if let Some(i) = names.iter().position(|n| !moved(n)) {
+                // All or nothing, so that it can be tried again.
+                let back = names[..i].iter().filter(|n| !self.move_any(&format!("{to}{n}"), &format!("{from}{n}")));
+                let stuck: Vec<String> = back.cloned().collect();
+                let n = &names[i];
+                let link = has_link(&format!("{from}{n}"));
+                let why = if link { "It holds a link to another folder." } else { "Is a program using it?" };
+                let rest = if stuck.is_empty() {
+                    "Nothing was moved.".to_string()
+                } else {
+                    format!("These are in {to} now: {}.", stuck.join(", "))
+                };
+                self.forget_scans();
+                return Err(format!("{n} could not be moved. {why} Materia still uses {from}. {rest}"));
             }
         }
         self.set_mods_folder(to);

@@ -65,10 +65,11 @@ pub struct Core {
 /// More than anybody saves: a damaged count can't keep Materia busy.
 const MAX_PRESETS: usize = 9999;
 
-/// Settings that came from the normal Materia are used without its version, which would mark the game as its own.
+/// Settings that came from the normal Materia get this program's version: its own would mark the game as managed by it,
+/// and without one they would pass for a first run.
 pub fn not_theirs(loader_ini: &mut String) {
     if ini::get(loader_ini, "Configurator", "Version").is_some_and(|v| !v.contains("rust")) {
-        ini::put(loader_ini, "Configurator", "Version", None, "=");
+        ini::put(loader_ini, "Configurator", "Version", Some(VERSION), "=");
     }
 }
 

@@ -769,10 +769,17 @@ fn options(t: &mut Test) {
     t.stop();
     let theirs = t.at("normal/Data");
     write(theirs.join("Materia.ini"), "[Materia]\r\nTheme=Light\r\nMods=Q:\\Mods\\\r\n");
-    write(theirs.join("ff7r_loader.ini"), "[Configurator]\r\nVersion=4.17.1\r\nx=1\r\n[Stack]\r\nMode=DX12\r\n");
+    write(
+        theirs.join("ff7r_loader.ini"),
+        "[Configurator]\r\nVersion=4.17.1\r\nStack=DX12\r\nPreset=Custom\r\nFrameCap=60 fps\r\n",
+    );
     t.env.retain(|e| e.0 != "APPKIT_TEST_PICK");
     t.env.push(("APPKIT_TEST_PICK", theirs.display().to_string()));
-    let mine = t.settings().replacen("[Materia]", &format!("[Materia]\r\nMods={}", outside.display()), 1);
+    let mine = t.settings().replacen(
+        "[Materia]",
+        &format!("[Materia]\r\nShaderCacheMoved=1\r\nMods={}", outside.display()),
+        1,
+    );
     write(t.data("Materia.ini"), mine);
     t.run(&[]);
     let w = t.window();
@@ -789,6 +796,8 @@ fn options(t: &mut Test) {
     t.press(w, APPLY, "Apply");
     t.dismiss(w);
     t.check(t.loader_ini().contains(&format!("Version={VERSION}")), "and Apply works with them");
+    t.check(t.loader_ini().contains("FrameCap=60 fps"), "with their choices");
+    t.check(t.settings().contains("ShaderCacheMoved=1"), "Uninstall still knows what to undo in Windows");
     t.stop();
     t.env.retain(|e| e.0 != "APPKIT_TEST_PICK");
     t.env.push(("APPKIT_TEST_PICK", dir.display().to_string()));

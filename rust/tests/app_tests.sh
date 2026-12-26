@@ -531,6 +531,7 @@ if [ "$(stat -c %d /dev/shm 2>/dev/null)" != "$(stat -c %d $T)" ] && OTHER=$(mkt
   check "T22 to another drive: the deepest file too" '[ "$(cat "$OTHER/a/Luma/1/2/3/4/5/6/7/8/9/10/11/deep.txt")" = deep -a ! -e "$NEWM2/Luma" ]'
   ln -s "$T/linked" "$OTHER/a/Luma/1/link"
   m4 --dir "$G2W" --move-mods "$(win "$T/Moved Mods 3")"
+  check "T22 a link inside: says so, and every mod is back where it was" '[ ! -e "$T/Moved Mods 3/Luma" -a ! -e "$T/Moved Mods 3/Async" -a -d "$OTHER/a/Async" ] && grep -q "link to another folder. Materia still uses" $T/cli.log'
   check "T22 a link inside: nothing is lost" '[ "$(cat "$T/linked/mine.txt")" = mine ] && find "$OTHER/a" "$T/Moved Mods 3" -name deep.txt | grep -q .'
   rm -rf "$OTHER"
 fi
@@ -1062,8 +1063,9 @@ truncate -s 300M "$GX/ff7_cvars_dx12.txt"; mx --apply
 check "T67 one that can't be read is left alone" '[ $RC -ne 0 -a "$(stat -c %s "$GX/ff7_cvars_dx12.txt")" = 314572800 ]'; rm -f "$GX/ff7_cvars_dx12.txt"
 mx --apply; printf 'r.Mine 3' > "$GX/ff7_cvars_dx11.txt"; mx --uninstall-game
 check "T67 Uninstall: a file put in the place of Materia's stays" '[ $RC -eq 0 -a "$(cat "$GX/ff7_cvars_dx11.txt")" = "r.Mine 3" ]'; rm -f "$GX/ff7_cvars_dx11.txt"
-mkdir -p "$MX/Data"; printf '[Configurator]\r\nVersion=4.17.1\r\nStack=DX12\r\n[Stack]\r\nMode=DX12\r\n' > "$MX/Data/ff7r_loader.ini"; cp "$GX/ff7_cvars_dx12.txt" $T/mine3.txt; mx --apply
-check "T67 settings kept by the normal Materia don't lock this one out" '[ $RC -eq 0 -a "$(gmode)" = DX12 ] && grep -q "^Version=.*rust" "$GX/ff7r_loader.ini"'; mx --uninstall-game
+mkdir -p "$MX/Data"; printf '[Configurator]\r\nVersion=4.17.1\r\nStack=DX12\r\nPreset=Custom\r\nFrameCap=60 fps\r\n[Stack]\r\nMode=DX12\r\n' > "$MX/Data/ff7r_loader.ini"; cp "$GX/ff7_cvars_dx12.txt" $T/mine3.txt; mx --apply
+check "T67 settings kept by the normal Materia don't lock this one out" '[ $RC -eq 0 -a "$(gmode)" = DX12 ] && grep -q "^Version=.*rust" "$GX/ff7r_loader.ini"'
+check "T67 and their choices are used" 'grep -q "^FrameCap=60 fps" "$GX/ff7r_loader.ini" && grep -q "^t.MaxFPS 60" "$GX/ff7_cvars_dx12.txt"'; mx --uninstall-game
 check "T67 Uninstall: your file is back, other programs' files are untouched" '[ $RC -eq 0 -a "$(cat "$GX/ff7_cvars_dx12.txt")" = "r.Mine 1" -a "$(cat "$GX/ff7_notes.txt")" = note -a -f "$GX/ff7r_save_editor/a.txt" -a ! -e "$GX/ff7_cvars_dx11.txt" -a ! -e "$GX/ff7_cvars_user.txt" -a ! -e "$GX/ff7r_loader.ini" ]'
 
 echo "== T68 Engine.ini and the game's options file: never without a backup, never half written"

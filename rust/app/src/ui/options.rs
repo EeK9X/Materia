@@ -133,6 +133,10 @@ impl Main {
                 self.core.app_put("Materia", key, crate::ini::get(&old, "Materia", key).filter(|v| !v.is_empty()));
             }
         }
+        // What Uninstall has to undo in this Windows.
+        for key in [tools::MOVED, "DlssIndicatorWas"] {
+            self.core.app_put("Materia", key, crate::ini::get(&old, "Materia", key));
+        }
         self.save();
         if !self.core.restore_game_settings(&folder(&text(&dir))) {
             self.say("Some files could not be restored", "Your other settings are back.");

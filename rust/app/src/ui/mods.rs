@@ -198,7 +198,7 @@ impl Main {
             |s, r| {
                 match r {
                     Ok(()) => s.core.make_mod_folders(),
-                    Err(why) => s.say("Not all files could be moved", &why),
+                    Err(why) => s.say("Your mods weren't moved", &why),
                 }
                 s.save();
                 s.tell(format!("Mods folder: {}", s.core.mods_dir()));
