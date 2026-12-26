@@ -1,21 +1,12 @@
 # Status of the Rust version
 
-A separate version of Materia, written in Rust. It lives on this branch only and doesn't touch the C++ version. It can't be used yet, and there is no download.
+A separate version of Materia, written in Rust. It lives on this branch only and doesn't touch the C++ version. Previews are on the `rust-builds` branch.
 
-Works (tested under Wine, not on a real PC or in the real game):
-- Presets, settings and every file Materia writes for the game
-- Mods: import, install, enable, download matching, checks
-- Tools: shader cache, SCSKiller, DLSS indicator
-- Starting the game, Windows HDR, the report
-- Command line
-- In-game part (`loader/`): settings, CVars, FOV, engine hooks, mod chain, safe mode, log, Materia's window in ReShade and its own menu (DX11 and DX12)
+It matches Materia 4.17.1: the app with all six tabs, and the in-game loader with its window in ReShade and its own menu. `PARITY.md` compares the two line by line.
 
-Started:
-- The app's window: a first draft of all six tabs is in `app/src/ui/`. It isn't part of the build yet and was never compiled.
+Tested only by automated tests under Wine, with stand-ins for the game and the mods. Not tried on a real PC, in the real game, with a real graphics driver or on an HDR display.
 
-Not started:
-- Window tests, measurements, `PARITY.md`, `THREAT_MODEL.md`, the preview download
-
-How close to a preview: roughly halfway. The window has to be compiled, finished and tested first. Work is paused for now.
-
-Tests: `cargo test -p materia` and `tests/app_tests.sh` for the app, `cargo test` in `loader/` for the in-game part (its menu tests draw: under Wine they need a display and a Vulkan driver, for example Xvfb and mesa-vulkan-drivers).
+- `app/`: the program. `appkit/`: window, dialogs, settings, updates and uninstall, shared with other apps and never edited here.
+- `loader/`: the DLL that runs in the game, a workspace of its own because it is built differently.
+- `check.sh`: all checks except the window. `tests/ui_tests.sh`: the window. `package.sh`: the download.
+- Under Wine the loader's menu tests need a display and a Vulkan driver, for example Xvfb and mesa-vulkan-drivers.
