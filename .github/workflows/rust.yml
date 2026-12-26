@@ -42,5 +42,25 @@ jobs:
         shell: pwsh
         run: |
           $dir = (Resolve-Path out).Path
-          & "$dir\uitest.exe" $dir "$env:RUNNER_TEMP\materia-test" all | Out-Host
-          exit $LASTEXITCODE
+          $shots = New-Item -ItemType Directory shots
+          # Takes the pictures the test asks for.
+          $camera = Start-Job -ArgumentList $shots.FullName {
+            Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+            while ($true) {
+              Start-Sleep -Milliseconds 50
+              foreach ($ask in Get-ChildItem $args[0] -Filter *.ask) {
+                $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+                $p = New-Object Drawing.Bitmap $b.Width, $b.Height
+                [Drawing.Graphics]::FromImage($p).CopyFromScreen(0, 0, 0, 0, $p.Size)
+                $p.Save([IO.Path]::ChangeExtension($ask.FullName, 'png'))
+                Remove-Item $ask.FullName
+              }
+            }
+          }
+          & "$dir\uitest.exe" $dir "$env:RUNNER_TEMP\materia-test" all $shots.FullName | Out-Host
+          $code = $LASTEXITCODE
+          Remove-Job $camera -Force
+          exit $code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: rust-pictures, path: shots, retention-days: 3 }
