@@ -31,7 +31,8 @@ sed "s/@VERSION@/$V/; s/@BASE@/${V%%-*}/" app/README.txt | crlf > $D/README.txt
 # The first line tells it from the same license of another program in the folder.
 { printf 'License of Materia (Rust preview)\n\n'; cat ../LICENSE; } | crlf > $D/LICENSE.txt
 {
-    cat appkit/THIRD-PARTY.txt
+    printf 'Third-party software in Materia (Rust preview)\n\n'
+    tail -n +3 appkit/THIRD-PARTY.txt
     for part in "MinHook:../src/minhook/LICENSE.txt" "Dear ImGui:../third_party/imgui/LICENSE.txt" "ReShade's add-on headers:../src/reshade/LICENSE-reshade.md"; do
         printf '\n\n%s\n\n' "${part%%:*} (in materia_loader.dll)"
         cat "${part#*:}"

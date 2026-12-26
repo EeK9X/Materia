@@ -167,6 +167,10 @@ impl Test {
     }
     /// Settings, so the first questions don't come.
     fn settled(&mut self, more: &str) {
+        write(
+            self.data("about this folder.txt"),
+            "Settings and data of Materia-Rust. Uninstall in the app removes them.\r\n",
+        );
         write(self.data("Materia.ini"), format!("[Materia]\r\n{more}"));
     }
     fn at(&self, name: &str) -> PathBuf {
@@ -839,6 +843,16 @@ fn options(t: &mut Test) {
 
 /// The normal Materia manages the game: nothing of it may change.
 fn guard(t: &mut Test) {
+    // Unzipped into the normal Materia's own folder.
+    t.fresh("inside the normal one");
+    write(t.dir.join("Materia.exe"), "the normal one");
+    write(t.data("Materia.ini"), "[Materia]\r\nTheme=Light\r\n");
+    let before = picture(&t.dir);
+    t.run(&[]);
+    t.answer("used by another program", OK, "in the normal Materia's folder: asks for a folder of its own");
+    t.check(until(5000, || find(CLASS).is_none()) && picture(&t.dir) == before, "and changes nothing there");
+    t.stop();
+
     t.fresh("guard");
     t.settled("");
     let files = [

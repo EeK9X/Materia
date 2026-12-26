@@ -63,7 +63,7 @@
 | Folder in the game | changed: `materia-rust` instead of `materia` |
 | Engine.ini block and backups | changed: own marks and own ending, so the two versions can't mix them up |
 | `xinput1_3.dll`, `ff7r_loader.ini`, `ff7_cvars*.txt` | same names, because the game and other mods look for them. When the normal Materia is in the game, the preview changes nothing there (ui `guard`: every file and date unchanged) |
-| `Data\Materia.ini` | same format, in the preview's own folder; the first start offers to read the normal version's |
+| `Data\Materia.ini` | same format, in the preview's own folder; it won't start in the normal version's; the first start offers to read the normal version's |
 | `ff7r_loader.ini` | changed: comments and the loader's own default values are written too |
 | Loader file beside the program | changed: `materia_loader.dll` |
 

@@ -29,7 +29,7 @@ pub static INFO: AppInfo = AppInfo {
         (mods::defs::LOADER_SHIPPED, ""),
         ("README.txt", "Materia (Rust preview)"),
         ("LICENSE.txt", "License of Materia (Rust preview)"),
-        ("THIRD-PARTY.txt", "Third-party software in this app"),
+        ("THIRD-PARTY.txt", "Third-party software in Materia (Rust preview)"),
     ],
     import_from: &["Materia"],
     update_repo: "EeK9X/Materia",

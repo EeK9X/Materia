@@ -248,7 +248,16 @@ impl Args {
 /// Runs the command line and returns the exit code: 0 done, 1 something failed, 2 no game.
 pub fn run(home: &str, a: &Args) -> i32 {
     let file = format!("{home}Data\\{}", crate::INFO.settings_file);
-    mkdirs(&format!("{home}Data"));
+    // As a start with the window does: another program's Data folder, such as the normal Materia's, is left alone.
+    let note = format!("{home}Data\\about this folder.txt");
+    let ours = format!("Settings and data of {}.", crate::INFO.id);
+    if !has_bytes(&note, ours.as_bytes()) {
+        if exists(&file) || exists(&note) {
+            return 2;
+        }
+        mkdirs(&format!("{home}Data"));
+        write(&note, format!("{ours} Uninstall in the app removes them.\r\n"));
+    }
     let old = read_text(&file).map_or(String::new(), |t| t.0);
     let blank = old.trim().is_empty();
     let mut cli = Cli {

@@ -4,6 +4,7 @@
 //! Files are swapped by renaming; when one step fails, all of it is undone and the old version goes on.
 
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -13,6 +14,7 @@ use windows::Win32::Foundation::HWND;
 
 use crate::canvas::{Font, LEFT};
 use crate::dialog::{self, Dialog};
+use crate::fsx::ReadError;
 use crate::geom::{Rect, rect};
 use crate::json::Json;
 use crate::net::{self, NetError};
@@ -112,7 +114,27 @@ pub enum State {
 /// Where the worker thread puts what it found.
 #[derive(Default)]
 struct Shared {
-    state: Mutex<State>,
+    /// The state, and the number of the job it belongs to: each new one makes the results of earlier ones worthless.
+    state: Mutex<(u64, State)>,
+}
+
+/// What a worker thread tells the page through.
+struct Job {
+    number: u64,
+    shared: Arc<Shared>,
+    sender: Sender,
+}
+
+impl Job {
+    /// Does nothing when something newer was started since.
+    fn put(&self, s: State) {
+        let mut now = lock(&self.shared.state);
+        if now.0 == self.number && !STOP.load(Relaxed) {
+            now.1 = s;
+            drop(now);
+            self.sender.send(CHANGED, 0);
+        }
+    }
 }
 
 /// What the worker needs of the app.
@@ -160,10 +182,10 @@ impl Updater {
         };
         if notes.due(sys::unix_now()) && std::env::var_os(TEST_NO_AUTO).is_none() {
             let wait = std::env::var(TEST_DELAY).ok().and_then(|v| v.parse().ok()).unwrap_or(START_DELAY_MS);
-            up.work(State::Idle, move |at, shared, _| {
+            up.work(State::Idle, move |at, job| {
                 std::thread::sleep(Duration::from_millis(wait));
                 // The user was faster.
-                if *lock(&shared.state) != State::Idle {
+                if lock(&job.shared.state).0 != job.number {
                     return None;
                 }
                 // Silent when it fails.
@@ -174,11 +196,17 @@ impl Updater {
     }
 
     pub fn state(&self) -> State {
-        lock(&self.shared.state).clone()
+        lock(&self.shared.state).1.clone()
     }
     fn set(&self, s: State) {
-        *lock(&self.shared.state) = s;
+        self.next(s);
+    }
+    /// The same for a job that starts: its number.
+    fn next(&self, s: State) -> u64 {
+        let mut now = lock(&self.shared.state);
+        *now = (now.0 + 1, s);
         self.sender.send(CHANGED, 0);
+        now.0
     }
     fn busy(&self) -> bool {
         matches!(self.state(), State::Checking | State::Downloading(_))
@@ -193,15 +221,12 @@ impl Updater {
     }
 
     /// Runs `f` on its own thread; its result becomes the state.
-    fn work(&self, now: State, f: impl FnOnce(&Place, &Shared, &Sender) -> Option<State> + Send + 'static) {
-        self.set(now);
-        let (at, shared, sender) = (self.at.clone(), self.shared.clone(), self.sender);
+    fn work(&self, now: State, f: impl FnOnce(&Place, &Job) -> Option<State> + Send + 'static) {
+        let job = Job { number: self.next(now), shared: self.shared.clone(), sender: self.sender };
+        let at = self.at.clone();
         let run = move || {
-            if let Some(s) = f(&at, &shared, &sender)
-                && !STOP.load(Relaxed)
-            {
-                *lock(&shared.state) = s;
-                sender.send(CHANGED, 0);
+            if let Some(s) = f(&at, &job) {
+                job.put(s);
             }
         };
         if std::thread::Builder::new().spawn(run).is_err() {
@@ -211,7 +236,7 @@ impl Updater {
 
     pub fn check(&mut self) {
         if !self.busy() {
-            self.work(State::Checking, |at, _, _| Some(check(at).unwrap_or_else(State::Failed)));
+            self.work(State::Checking, |at, _| Some(check(at).unwrap_or_else(State::Failed)));
         }
     }
     /// The same from the tray menu: the answer comes as a notification.
@@ -225,8 +250,8 @@ impl Updater {
         if let State::Available(o) = self.state() {
             self.install = true;
             self.wanted = true;
-            self.work(State::Downloading(0.0), move |at, shared, sender| {
-                Some(download(at, &o, shared, sender).unwrap_or_else(State::Failed))
+            self.work(State::Downloading(0.0), move |at, job| {
+                Some(download(at, &o, job).unwrap_or_else(State::Failed))
             });
         }
     }
@@ -254,6 +279,8 @@ impl Updater {
                     self.set(State::Ready(v));
                 } else {
                     fsx::remove_work_folder(&self.at.work());
+                    // What was downloaded before is gone with it.
+                    self.set(State::Idle);
                 }
             }
             Err(why) => self.set(State::Failed(why)),
@@ -292,7 +319,8 @@ impl Updater {
         let swap = Swap::new(&self.at.dir, &work, &exe, &self.at.exe);
         let done = swap.run(|name| may_replace(self.at.info, &self.at.dir, name)).and_then(|()| {
             let exe = self.at.dir.join(&self.at.exe);
-            sys::start(&exe, "/updated", &[], false, Some(&self.at.dir)).map(|_| ()).inspect_err(|_| swap.undo())
+            let new = sys::start(&exe, "/updated", &[], false, Some(&self.at.dir));
+            new.and_then(keeps_running).inspect_err(|_| swap.undo())
         });
         match done {
             Ok(()) => host.exit(),
@@ -304,9 +332,7 @@ impl Updater {
         self.daily
     }
     pub fn set_daily(&mut self, on: bool) {
-        let mut n = Notes::read(&self.at.data);
-        n.daily = on;
-        if n.write(&self.at.data) {
+        if Notes::change(&self.at.data, |n| n.daily = on) {
             self.daily = on;
         }
     }
@@ -333,7 +359,8 @@ pub(crate) fn work_folders(info: &AppInfo, data: &Path) -> Vec<PathBuf> {
 
 fn clean_up_one(info: &AppInfo, dir: &Path, work: &Path, exe: &str) {
     // The exe goes last. If it wasn't swapped yet, the PC went off in the middle: bring the other files back.
-    if let Some(old) = fs::read_to_string(work.join(SWAPPING)).ok().filter(|t| t.starts_with("old"))
+    if let Some(old) = fs::read_to_string(work.join(SWAPPING)).ok().and_then(|t| Some(t.lines().next()?.to_string()))
+        && old.starts_with("old")
         && !work.join(&old).join(info.exe()).is_file()
     {
         Swap { dir, work, exe: &info.exe(), here: exe, old }.undo();
@@ -364,12 +391,28 @@ struct Notes {
 impl Notes {
     fn read(data: &Path) -> Notes {
         // Another program's: the time can't be noted, so no checks by itself.
-        if !is_own_file(data) {
-            return Notes { daily: false, last: 0 };
-        }
-        let text = fsx::read_limited(&data.join(FILE), 64 << 10).map(|b| fsx::decode_text(&b)).unwrap_or_default();
+        Notes::load(data).unwrap_or(Notes { daily: false, last: 0 })
+    }
+    /// None: another program's, or it can't be read now.
+    fn load(data: &Path) -> Option<Notes> {
+        let text = match fsx::read_limited(&data.join(FILE), 64 << 10) {
+            _ if !is_own_file(data) => return None,
+            Ok(b) => fsx::decode_text(&b),
+            Err(ReadError::Missing) => String::new(),
+            Err(_) => return None,
+        };
         let get = |k: &str| text.lines().filter_map(split_line).rfind(|l| l.0 == k).map(|l| l.1);
-        Notes { daily: get("AutoCheck") != Some("0"), last: get("LastCheck").and_then(|v| v.parse().ok()).unwrap_or(0) }
+        let last = get("LastCheck").and_then(|v| v.parse().ok()).unwrap_or(0);
+        Some(Notes { daily: get("AutoCheck") != Some("0"), last })
+    }
+    /// The switch is changed by the page and the time by the check, maybe at the same moment.
+    fn change(data: &Path, f: impl FnOnce(&mut Notes)) -> bool {
+        static ONE: Mutex<()> = Mutex::new(());
+        let _one = lock(&ONE);
+        Notes::load(data).is_some_and(|mut n| {
+            f(&mut n);
+            n.write(data)
+        })
     }
     fn write(&self, data: &Path) -> bool {
         let text = format!("{MARK}{}\r\nLastCheck={}\r\n", self.daily as u8, self.last);
@@ -387,6 +430,17 @@ const LIMITS: Limits = Limits { zip_bytes: 200 << 20, file_bytes: 200 << 20, tot
 
 fn test_server() -> Option<String> {
     std::env::var(TEST_SERVER).ok().filter(|s| s.starts_with("http://127.0.0.1:"))
+}
+
+/// The new version waits for this one to end, so one that is gone within a second couldn't start.
+fn keeps_running(mut new: std::process::Child) -> io::Result<()> {
+    for _ in 0..10 {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        if let Some(end) = new.try_wait()? {
+            return Err(io::Error::other(format!("The new version closed right away ({end}).")));
+        }
+    }
+    Ok(())
 }
 
 /// Tries GitHub's API and its plain file server, `api_first` or the other way round. The API is always up to date but
@@ -413,7 +467,8 @@ fn fetch(
     let mut get =
         |url: &str| net::get(&agent, url, "Accept: application/vnd.github.raw+json\r\n", max, &STOP, progress);
     match get(&urls[0]) {
-        Err(first @ NetError::Status(_)) => get(&urls[1]).map_err(|e| {
+        // Some networks block one of the two.
+        Err(first @ (NetError::Status(_) | NetError::NoAnswer(_))) => get(&urls[1]).map_err(|e| {
             // "Too many requests" says more than what the second one answered.
             if matches!(first, NetError::Status(403 | 429)) { first } else { e }
         }),
@@ -437,7 +492,7 @@ fn check(at: &Place) -> Result<State, String> {
     if !matches!(got, Err(NetError::NoAnswer(_) | NetError::Stopped)) {
         let _disk = lock(&DISK);
         if !STOP.load(Relaxed) {
-            Notes { last: sys::unix_now(), ..Notes::read(&at.data) }.write(&at.data);
+            Notes::change(&at.data, |n| n.last = sys::unix_now());
         }
     }
     let text = fsx::decode_text(&got.map_err(in_words)?);
@@ -445,14 +500,13 @@ fn check(at: &Place) -> Result<State, String> {
     Ok(if version::is_newer(&offer.version, at.info.version) { State::Available(offer) } else { State::Current })
 }
 
-fn download(at: &Place, o: &Offer, shared: &Shared, sender: &Sender) -> Result<State, String> {
+fn download(at: &Place, o: &Offer, job: &Job) -> Result<State, String> {
     let mut shown = 0;
     let z = fetch(at.info, &o.zip, false, LIMITS.zip_bytes, &mut |n, of| {
         let part = of.map_or(0.0, |of| n as f32 / of.max(1) as f32);
         if (part * 100.0) as u32 > shown {
             shown = (part * 100.0) as u32;
-            *lock(&shared.state) = State::Downloading(part);
-            sender.send(CHANGED, 0);
+            job.put(State::Downloading(part));
         }
     })
     .map_err(|e| match e {
@@ -568,19 +622,26 @@ impl<'a> Swap<'a> {
     }
 
     fn run(&self, replace: impl Fn(&str) -> bool) -> std::io::Result<()> {
+        // Someone, such as an antivirus, may have taken it away since it was unpacked.
+        if !self.work.join("new").join(self.exe).is_file() {
+            return Err(std::io::Error::other("The unpacked update is gone. Check for updates again."));
+        }
         let old = self.work.join(&self.old);
         fs::create_dir_all(&old)?;
-        fs::write(self.work.join(SWAPPING), &self.old)?;
-        for name in self.files("new") {
-            if replace(&name)
-                && let Err(e) = self.one(&name, &old)
-            {
+        let files: Vec<String> = self.files("new").into_iter().filter(|n| replace(n)).collect();
+        // For `undo`, also after a power cut: where the replaced files go, and which ones weren't there before.
+        let mut note = self.old.clone();
+        for name in files.iter().filter(|n| fs::symlink_metadata(self.target(n)).is_err()) {
+            note += &format!("\n{name}");
+        }
+        fsx::write_replace(&self.work.join(SWAPPING), note.as_bytes())?;
+        for name in &files {
+            if let Err(e) = self.one(name, &old) {
                 self.undo();
                 return Err(e);
             }
         }
-        // If it stays, the next start sees that the exe is new and only cleans up.
-        _ = fsx::delete_file(&self.work.join(SWAPPING));
+        // The note stays for `undo`. The next start sees that the exe is new and only cleans up.
         Ok(())
     }
 
@@ -599,8 +660,17 @@ impl<'a> Swap<'a> {
         fs::rename(&from, &to)
     }
 
-    /// Puts the replaced files back.
+    /// Puts the replaced files back and takes away the ones that weren't there.
     fn undo(&self) {
+        let note = fs::read_to_string(self.work.join(SWAPPING)).unwrap_or_default();
+        for name in note.lines().skip(1) {
+            let plain = Path::new(name).components().all(|c| matches!(c, std::path::Component::Normal(_)));
+            // Still in `new`: it never got to its place.
+            if plain && fs::symlink_metadata(self.work.join("new").join(name)).is_err() {
+                _ = fsx::delete_file(&self.target(name));
+                Path::new(name).parent().map(|p| fsx::remove_if_empty(&self.dir.join(p)));
+            }
+        }
         let old = self.work.join(&self.old);
         for name in self.files(&self.old) {
             let to = self.target(&name);
@@ -777,6 +847,14 @@ mod tests {
         // Emptied by a power cut: ours again.
         fs::write(d.join(FILE), [0; 9]).unwrap();
         assert!(Notes { daily: true, last: 1 }.write(&d) && is_own_file(&d));
+        // The switch and the time don't undo each other, and a file that is in use keeps both.
+        assert!(Notes::change(&d, |n| n.daily = false) && Notes::change(&d, |n| n.last = 7));
+        assert_eq!(Notes::read(&d), Notes { daily: false, last: 7 });
+        use std::os::windows::fs::OpenOptionsExt;
+        let held = fs::OpenOptions::new().read(true).share_mode(0).open(d.join(FILE)).unwrap();
+        assert!(!Notes::change(&d, |n| n.last = 8));
+        drop(held);
+        assert_eq!(Notes::read(&d), Notes { daily: false, last: 7 });
     }
 
     fn put(dir: &Path, files: &[(&str, &str)]) {
@@ -860,7 +938,7 @@ mod tests {
         swap(&d, &work).run(|n| may_replace(&INFO, &d, n)).unwrap();
         assert_eq!(text(d.join("appkit_test.dll")), "new");
         // The next update finds what is left of this one, and goes on.
-        put(&work.join("new"), &[("appkit_test.dll", "newer")]);
+        put(&work.join("new"), &[("appkit_test.dll", "newer"), ("Appkit-Test.exe", "newer")]);
         assert_eq!(swap(&d, &work).old, "old1");
         swap(&d, &work).run(|n| may_replace(&INFO, &d, n)).unwrap();
         assert_eq!(text(d.join("appkit_test.dll")), "newer");
@@ -880,6 +958,69 @@ mod tests {
         assert!(r.is_err());
         assert_eq!(text(d.join("Appkit-Test.exe")), "old");
         assert_eq!(text(d.join("README.txt")), "Test app readme 1");
+    }
+
+    #[test]
+    fn undone_updates_leave_no_new_files() {
+        // The new version is in place but doesn't start; then the same with a power cut before the exe.
+        for cut in [false, true] {
+            let (d, work) = rig("swap-new-files");
+            put(&d, &[("lang\\mine.txt", "user")]);
+            put(&work.join("new"), &[("more\\b.txt", "b")]);
+            let s = swap(&d, &work);
+            s.run(|n| may_replace(&INFO, &d, n)).unwrap();
+            assert!(d.join("lang\\en.txt").is_file() && d.join("more\\b.txt").is_file());
+            if cut {
+                fs::rename(d.join("Appkit-Test.exe"), work.join("new\\Appkit-Test.exe")).unwrap();
+                fs::rename(work.join("old0\\Appkit-Test.exe"), d.join("Appkit-Test.exe")).unwrap();
+                clean_up(&INFO, &d, &d.join("Data"), "Appkit-Test.exe");
+            } else {
+                s.undo();
+            }
+            assert_eq!(text(d.join("Appkit-Test.exe")), "old");
+            assert_eq!(text(d.join("README.txt")), "Test app readme 1");
+            assert!(!d.join("lang\\en.txt").exists() && !d.join("more").exists());
+            assert_eq!(text(d.join("lang\\mine.txt")), "user");
+            assert_eq!(text(d.join("NOTES.txt")), "user");
+        }
+    }
+
+    #[test]
+    fn an_unpacked_update_that_is_gone_is_not_installed() {
+        let (d, work) = rig("swap-gone");
+        fs::remove_file(work.join("new\\Appkit-Test.exe")).unwrap();
+        assert!(swap(&d, &work).run(|_| true).is_err());
+        assert_eq!(text(d.join("README.txt")), "Test app readme 1");
+        fsx::remove_work_folder(&d);
+    }
+
+    #[test]
+    fn a_new_version_that_ends_at_once_is_noticed() {
+        let cmd = sys::system_folder().unwrap().join("cmd.exe");
+        let run = |line: &str| sys::start(&cmd, line, &[], true, None).unwrap();
+        assert!(keeps_running(run("/d /c exit 3")).is_err());
+        assert!(keeps_running(run("/d /c ping -n 4 127.0.0.1 >nul")).is_ok());
+    }
+
+    #[test]
+    fn a_late_answer_changes_nothing() {
+        let at = Place { info: &INFO, dir: PathBuf::new(), data: PathBuf::new(), exe: INFO.exe() };
+        let up = Updater {
+            at,
+            shared: Arc::default(),
+            sender: Sender::nobody(),
+            daily: true,
+            install: false,
+            wanted: false,
+            notify: false,
+        };
+        let job = |now| Job { number: up.next(now), shared: up.shared.clone(), sender: up.sender };
+        let daily = job(State::Idle);
+        let download = job(State::Downloading(0.0));
+        daily.put(State::Current);
+        assert_eq!(up.state(), State::Downloading(0.0));
+        download.put(State::Ready("2".into()));
+        assert_eq!(up.state(), State::Ready("2".into()));
     }
 
     #[test]
@@ -947,15 +1088,15 @@ mod tests {
         let State::Available(o) = check(&at).unwrap() else { panic!("not offered") };
         assert_eq!(o.version, v);
         assert!(Notes::read(&at.data).last > 0);
-        let (shared, sender) = (Shared::default(), Sender::nobody());
-        assert_eq!(download(&at, &o, &shared, &sender), Ok(State::Ready(v.clone())));
+        let job = Job { number: 0, shared: Arc::default(), sender: Sender::nobody() };
+        assert_eq!(download(&at, &o, &job), Ok(State::Ready(v.clone())));
         let new = at.work().join("new");
         assert_eq!(fs::read(new.join("Appkit-Test.exe")).unwrap(), exe);
         assert!(!new.join("Data").exists(), "an update never brings settings");
 
         // A wrong checksum, a wrong version: nothing is left to install.
         let wrong = Offer { sha256: "0".repeat(64), ..o.clone() };
-        assert!(download(&at, &wrong, &shared, &sender).unwrap_err().contains("damaged"));
+        assert!(download(&at, &wrong, &job).unwrap_err().contains("damaged"));
         assert!(stage(&at, &zip, Some("99.0.0")).unwrap_err().contains(&v));
         assert!(!at.work().exists());
         // Not our app, not a program, a way out of the folder.

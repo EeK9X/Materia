@@ -57,7 +57,7 @@ pub fn make_writable(path: &Path) -> io::Result<()> {
 }
 
 /// Another program (antivirus, a sync tool) may hold a file for a moment.
-fn retry<T>(times: u32, mut f: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+pub(crate) fn retry<T>(times: u32, mut f: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     let mut n = 1;
     loop {
         match f() {
@@ -81,16 +81,15 @@ pub fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     s.into()
 }
 
-/// True for a symbolic link, junction or other reparse point.
+/// True for a symbolic link or junction. Files and folders in OneDrive have a mark of the same family, but they lead
+/// nowhere else, so they don't count.
 pub fn is_link(path: &Path) -> bool {
-    use std::os::windows::fs::MetadataExt;
-    const REPARSE_POINT: u32 = 0x400;
-    fs::symlink_metadata(path).is_ok_and(|m| m.file_attributes() & REPARSE_POINT != 0)
+    fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
 }
 
 /// Nothing in it, or only zeros, which a power cut can leave.
 pub fn is_empty(path: &Path) -> io::Result<bool> {
-    let mut f = File::open(path)?;
+    let mut f = retry(5, || File::open(path))?;
     let mut part = vec![0; 64 << 10];
     loop {
         match f.read(&mut part)? {
@@ -166,11 +165,10 @@ pub fn decode_text(b: &[u8]) -> String {
         let units: Vec<u16> = b.as_chunks::<2>().0.iter().map(|&c| f(c)).collect();
         String::from_utf16_lossy(&units)
     };
-    match b {
-        [0xEF, 0xBB, 0xBF, rest @ ..] => decode_text(rest),
+    match b.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(b) {
         [0xFF, 0xFE, rest @ ..] => wide(rest, u16::from_le_bytes),
         [0xFE, 0xFF, rest @ ..] => wide(rest, u16::from_be_bytes),
-        _ => match std::str::from_utf8(b) {
+        b => match std::str::from_utf8(b) {
             Ok(s) => s.to_string(),
             Err(_) => b.iter().map(|&c| c as char).collect(),
         },
@@ -299,5 +297,11 @@ mod tests {
         assert_eq!(decode_text(b"\xFF\xFEa\0=\0"), "a=");
         assert_eq!(decode_text(b"\xFE\xFF\0a"), "a");
         assert_eq!(decode_text(b"a=\xE9"), "a=é");
+    }
+
+    #[test]
+    fn many_byte_order_marks() {
+        assert_eq!(decode_text(b"\xEF\xBB\xBFa"), "a");
+        assert!(decode_text(&b"\xEF\xBB\xBF".repeat(1 << 20)).starts_with('\u{FEFF}'));
     }
 }

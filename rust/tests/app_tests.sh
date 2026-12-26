@@ -896,7 +896,7 @@ check "T49 trusted: the newer one takes its place" 'cmp -s "$GX/Luma/Bin/DLSS/nv
 
 echo "== T50 a DLSS folder that is Mods\\DLSS stays where it is"
 fresh t50; mkdir -p "$MX/Mods/DLSS/SR"; cp $FXD/ngx/nvngx_dlss_310.6.dll "$MX/Mods/DLSS/SR/nvngx_dlss.dll"
-mkdir -p "$MX/Data"; iniput "$MX/Data/Materia.ini" Materia DLSS "$(dw "$MX/Mods/DLSS")\\"
+mx --status; iniput "$MX/Data/Materia.ini" Materia DLSS "$(dw "$MX/Mods/DLSS")\\"
 mx --status
 check "T50 not moved into NVIDIA files, still the DLSS folder" '[ -f "$MX/Mods/DLSS/SR/nvngx_dlss.dll" -a ! -e "$MX/Mods/NVIDIA/DLSS" ] && grep -q "^DLSS folder: .*Mods.DLSS" $T/cli.log'
 
@@ -1067,6 +1067,11 @@ mkdir -p "$MX/Data"; printf '[Configurator]\r\nVersion=4.17.1\r\nStack=DX12\r\nP
 check "T67 settings kept by the normal Materia don't lock this one out" '[ $RC -eq 0 -a "$(gmode)" = DX12 ] && grep -q "^Version=.*rust" "$GX/ff7r_loader.ini"'
 check "T67 and their choices are used" 'grep -q "^FrameCap=60 fps" "$GX/ff7r_loader.ini" && grep -q "^t.MaxFPS 60" "$GX/ff7_cvars_dx12.txt"'; mx --uninstall-game
 check "T67 Uninstall: your file is back, other programs' files are untouched" '[ $RC -eq 0 -a "$(cat "$GX/ff7_cvars_dx12.txt")" = "r.Mine 1" -a "$(cat "$GX/ff7_notes.txt")" = note -a -f "$GX/ff7r_save_editor/a.txt" -a ! -e "$GX/ff7_cvars_dx11.txt" -a ! -e "$GX/ff7_cvars_user.txt" -a ! -e "$GX/ff7r_loader.ini" ]'
+
+echo "== T71 In the normal Materia's own folder: its Data folder is left alone"
+fresh t71; mkdir -p "$MX/Data"; printf '[Materia]\r\nTheme=Light\r\n' > "$MX/Data/Materia.ini"; BEFORE="$(cd "$MX/Data" && ls -la --time-style=full-iso; cat "$MX/Data/Materia.ini")"
+( cd "$MX" && timeout 60 "$WINE" "$MX/Materia-Rust.exe" --docs "$DW" --dir "$GXW" --apply ); RC=$?
+check "T71 nothing changed, in the folder or the game" '[ $RC -eq 2 -a ! -e "$GX/ff7r_loader.ini" ] && [ "$BEFORE" = "$(cd "$MX/Data" && ls -la --time-style=full-iso; cat "$MX/Data/Materia.ini")" ]'
 
 echo "== T68 Engine.ini and the game's options file: never without a backup, never half written"
 fresh t68; rm -f "$E" "$E.materia-rust-backup"; printf '[Mine]\r\na=1\r\n' > "$E"; cp "$E" $T/engine.mine
