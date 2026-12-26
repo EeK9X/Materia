@@ -52,9 +52,9 @@ norm $G/ff7r_loader.ini > $T/g1-ini.txt; golden G1-ff7r_loader.ini $T/g1-ini.txt
 norm "$E/Engine.ini" > $T/g1-engine.txt; golden G1-Engine.ini $T/g1-engine.txt
 
 echo "== G2 a mod in and out: the game is byte-identical afterwards"
-L=$MD/Luma/pack; mkdir -p "$L/Luma/Final Fantasy VII Remake"
-printf luma > "$L/Luma-Final Fantasy VII Remake.addon"; printf LUMADXGI > $L/dxgi.dll; printf LUMADLSS > $L/nvngx_dlss.dll
-printf hlsl > "$L/Luma/Final Fantasy VII Remake/a.hlsl"
+L=$MD/Luma/pack; mkdir -p "$L/Luma/Bin/DXC" "$L/Luma/Bin/DLSS" "$L/Luma/Shaders"          # Luma 3.x layout
+printf LUMADXGI > $L/dxgi.dll; printf DXC > $L/Luma/Bin/DXC/dxcompiler.dll; printf LUMADLSS > $L/Luma/Bin/DLSS/nvngx_dlss.dll
+printf hlsl > "$L/Luma/Shaders/a.hlsl"
 printf ASYNC > $MD/Async/d3d12.dll
 run --apply --stack DX11
 snapg "$T/game" > $T/g2-before.snap; snap "$D" > $T/g2-before-docs.snap
@@ -62,8 +62,8 @@ run --mod-install Luma --allow-unverified --stack DX11
 [ $RC -eq 0 ] && [ "$(cat $G/dxgi.dll 2>/dev/null)" = LUMADXGI ] && ok "G2 Luma installed" || bad "G2 Luma installed"
 run --mod-remove Luma --stack DX11
 snapg "$T/game" > $T/g2-after.snap; snap "$D" > $T/g2-after-docs.snap
-same "G2 game identical after Remove" $T/g2-before.snap $T/g2-after.snap
-same "G2 Engine.ini identical after Remove" $T/g2-before-docs.snap $T/g2-after-docs.snap
+same "G2 game identical after Disable" $T/g2-before.snap $T/g2-after.snap
+same "G2 Engine.ini identical after Disable" $T/g2-before-docs.snap $T/g2-after-docs.snap
 
 echo "== G3 each graphics mode puts exactly its files and settings in the game"
 run --mod-install Luma --allow-unverified --stack DX11

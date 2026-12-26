@@ -26,4 +26,10 @@ C=src/configurator
 report "no unused control ids" "$(for id in $(sed -n '/^enum {$/,/^};/p' $C/ff7r_configurator.cpp | grep -o 'ID_[A-Z0-9_]*' | sort -u); do
     [ "$(cat $C/ff7r_configurator.cpp $C/*.inc | grep -cw "$id")" -le 1 ] && echo "$id"; done)"
 
+# Materia's own menu rewrites two lines of Dear ImGui's DX11 and DX12 pixel shaders (materia_gui.cpp shader_for): an
+# ImGui update that moves them must update that code too.
+for IM in third_party/imgui/backends/imgui_impl_dx11.cpp third_party/imgui/backends/imgui_impl_dx12.cpp; do
+    report "ImGui pixel shader anchors ($(basename $IM))" "$(for a in 'float4 main(PS_INPUT input)' 'return out_col;' 'static const char\* pixelShader'; do grep -q "$a" $IM || echo "missing in $IM: $a"; done)"
+done
+
 exit $fail

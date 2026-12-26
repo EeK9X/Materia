@@ -48,12 +48,43 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - name: Install MinGW-w64, Wine, Xvfb, ImageMagick
+      - name: Install MinGW-w64, Wine, Xvfb, ImageMagick, Vulkan on the CPU (DX12 menu tests)
         run: |
           sudo apt-get update -q
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends mingw-w64 wine64 xvfb imagemagick
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends mingw-w64 wine64 xvfb imagemagick libvulkan1 mesa-vulkan-drivers
       - name: Build and test (stand-in game exe)
         run: GAME_EXE=stub WINE=/usr/lib/wine/wine64 bash src/build.sh out test 2>&1 | tail -n 80; exit ${PIPESTATUS[0]}
+
+  # Install... on real Windows: its tar.exe, file dialog and Recycle Bin, which Wine only stands in for.
+  windows-build:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -q
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends mingw-w64
+          bash src/build.sh out
+          x86_64-w64-mingw32-g++ -O2 -Wall -municode -static -o out/windows_install_test.exe src/tests/ui/windows_install_test.cpp -luser32 -lgdi32
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-build
+          path: |
+            out/*.exe
+            out/*.dll
+          retention-days: 1
+  windows:
+    needs: windows-build
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: windows-build, path: out }
+      - shell: pwsh
+        run: ./src/tests/windows_install_test.ps1 out
 
   # The one check the main-branch rule requires. It always runs, so docs-only pull requests
   # aren't left waiting, and it fails if any job it follows failed or was canceled.

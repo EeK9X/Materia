@@ -42,8 +42,9 @@ static bool set_settings_copy(const wstr& dir) {
     wstr d = dir.empty() ? wstr() : with_slash(full_path(dir));
     if (!d.empty() && under_dir(d, g_self_dir)) return false;    // inside Materia's folder: no use
     mkdirs(data_dir());
-    WritePrivateProfileStringW(L"Materia", L"Copy", d.empty() ? nullptr : d.c_str(), app_ini().c_str());
-    if (!d.empty() && !copy_settings_to(d)) return false;
+    wstr was = ini_read(app_ini(), L"Materia", L"Copy");
+    ini_write(app_ini(), L"Materia", L"Copy", d.empty() ? nullptr : d.c_str());
+    if (!d.empty() && !copy_settings_to(d)) { ini_write(app_ini(), L"Materia", L"Copy", was.empty() ? nullptr : was.c_str()); return false; }
     return true;
 }
 // Restores Materia.ini (and the game's files, now or once the game is found) from a backup or settings copy.
@@ -81,7 +82,7 @@ static void merge_ini(const wstr& from, const wstr& to) {
             const wchar_t* eq = wcschr(kv, L'=');
             if (!eq || eq == kv) continue;
             wstr key(kv, eq - kv);
-            if (ini_read(to, s, key.c_str()).empty()) WritePrivateProfileStringW(s, key.c_str(), eq + 1, to.c_str());
+            if (ini_read(to, s, key.c_str()).empty()) ini_write(to, s, key.c_str(), eq + 1);
         }
     }
 }
@@ -111,7 +112,7 @@ static wstr short_path(wstr p) {
     wstr home = with_slash(known_folder(FOLDERID_Profile));
     return home.size() > 1 && p.size() > home.size() && !_wcsnicmp(p.c_str(), home.c_str(), home.size()) ? p.substr(home.size()) : p;
 }
-// Tools > Settings copy: AppData, a folder, no copy or restore.
+// Options > Settings copy: AppData, a folder, no copy or restore.
 static void ask_settings_copy(HWND h) {
     wstr def = default_copy_dir(), cur = copy_dir();
     wstr appdata = L"Keep a copy in " + short_path(def);
@@ -164,7 +165,7 @@ static void first_run() {
                      { 201, L"Materia's own Mods folder", L"Mod downloads", TD_OPTION | TD_SEL },
                      { 200, L"A folder I choose", L"Mod downloads", TD_OPTION | TD_PICK },
                      { 301, L"In my Mods folder, or none", L"DLSS files", TD_OPTION | TD_SEL },
-                     { 300, L"A folder I choose\te.g. DLSS Sorter output", L"DLSS files", TD_OPTION | TD_PICK },
+                     { 300, L"A folder I choose\te.g. DLSSX output", L"DLSS files", TD_OPTION | TD_PICK },
                      { IDOK, L"Continue", nullptr, TD_PRIMARY } };
     TdButton shown[8]; int n = 0;
     for (const TdButton& x : b)
@@ -175,20 +176,38 @@ static void first_run() {
     auto chosen = [](int id) { for (int g = 0; g < 3; g++) if (td_option_chosen(g) == id) return true; return false; };
     wstr copy_to = chosen(500) ? def : chosen(501) ? g_first_pick[0] : wstr();
     if (!set_settings_copy(copy_to))
-        td_message_box(nullptr, L"No settings copy: pick a folder outside Materia's folder that you can write to. Tools > Settings copy.", APP_TITLE, MB_ICONWARNING);
+        td_message_box(nullptr, L"No settings copy: pick a folder outside Materia's folder that you can write to. Options > Settings copy.", APP_TITLE, MB_ICONWARNING);
     WritePrivateProfileStringW(L"Materia", L"Settings", L"Portable", app_ini().c_str());
     load_mods_folder();
+    if (chosen(300)) set_dlss_folder(g_first_pick[2]);                       // first: a DLSS folder inside the Mods folder stays put
     if (chosen(200)) use_mods_folder(nullptr, g_first_pick[1]);
-    if (chosen(300)) set_dlss_folder(g_first_pick[2]);
 }
 
 // ---------------------------------------------------------------- full uninstall
-static int dlss_indicator();
-static bool set_dlss_indicator(bool on);
+static bool dlss_indicator_global();
+static bool switch_dlss_indicator(HWND h, bool on);
 struct UninstallPlan { bool keep = true; wstr keep_to; bool delete_mods = false, dlss_off = false, cache_back = false; };
 static bool mods_has_files(const wstr& dir) {
     for (const wstr& n : list_dir(dir, L"*", true)) { wstr p = with_slash(dir) + n; if (is_file(p) || (is_dir(p) && mods_has_files(p))) return true; }
     return false;
+}
+// The mod folders with files in a picked Mods folder ("Luma, NVIDIA"), for the question.
+static wstr full_mod_folders(const wstr& mods) {
+    wstr s;
+    for (const wstr& n : mod_folders(mods, false)) if (mods_has_files(mods + n)) s += (s.empty() ? L"" : L", ") + n;
+    return s;
+}
+// Uninstall in a Mods folder the user picked: it can hold the user's own files, so only the folders named after a mod
+// go. Empty ones (Materia made them) always, ones with files only when asked, to the Recycle Bin.
+static void clean_picked_mods(const wstr& mods, bool with_files) {
+    std::vector<wstr> names = mod_folders(mods, false);
+    if (is_dir(mods + L"_adding")) names.push_back(L"_adding");              // left by an interrupted Install
+    for (const wstr& n : names) {
+        if (!mods_has_files(mods + n)) delete_tree(mods + n);
+        else if (with_files && is_link(mods + n)) delete_tree(mods + n);     // the link, not what it points to
+        else if (with_files) recycle(nullptr, mods + n, true);
+    }
+    RemoveDirectoryW(mods.c_str());                                          // only when nothing else is in it
 }
 // Deletes Materia.exe once Materia has exited, then the folder if it is empty (never recursively).
 static void delete_self_later() {
@@ -202,13 +221,6 @@ static void delete_self_later() {
     if (CreateProcessW(nullptr, &cmd[0], nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, sys, &si, &pi)) {
         CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
     }
-}
-static void dlss_indicator_off() {
-    if (dlss_indicator() != 1 || set_dlss_indicator(false)) return;
-    wchar_t self[MAX_PATH]; GetModuleFileNameW(nullptr, self, MAX_PATH);       // not admin: one elevated run
-    SHELLEXECUTEINFOW ei = { sizeof(ei) }; ei.fMask = SEE_MASK_NOCLOSEPROCESS; ei.lpVerb = L"runas";
-    ei.lpFile = self; ei.lpParameters = L"--dlss-indicator off"; ei.nShow = SW_HIDE;
-    if (ShellExecuteExW(&ei) && ei.hProcess) { WaitForSingleObject(ei.hProcess, 15000); CloseHandle(ei.hProcess); }
 }
 // Everything Materia did, in the game and outside it, then its own files. The exe goes after Materia exits.
 // Main windows of other running copies of this same Materia.exe (same path).
@@ -240,7 +252,7 @@ static bool full_uninstall(const UninstallPlan& p, wstr& summary) {
     if (p.keep) {
         kept = !p.keep_to.empty() ? with_slash(full_path(p.keep_to)) : !copy_dir().empty() ? copy_dir() : default_copy_dir();
         if (under_dir(kept, g_self_dir) || !copy_settings_to(kept)) { summary = L"Could not save your settings to " + kept + L". Nothing was removed."; return false; }
-        WritePrivateProfileStringW(L"Materia", L"Copy", kept.c_str(), (kept + L"Materia.ini").c_str());
+        ini_write(kept + L"Materia.ini", L"Materia", L"Copy", kept.c_str());
     }
     if (p.cache_back) { wstr m; if (!move_shader_cache(wstr(), m)) { summary = L"Shader cache: " + m + L" Nothing was removed."; return false; } }
     wstr msg;
@@ -249,19 +261,23 @@ static bool full_uninstall(const UninstallPlan& p, wstr& summary) {
     wstr old = shared_ini_path();
     if (is_file(old)) { DeleteFileW(old.c_str()); RemoveDirectoryW(old.substr(0, old.find_last_of(L'\\')).c_str()); removed += L"\n" + old; }
     if (!p.keep) { wstr c = copy_dir(); remove_settings_copy(c, removed); if (!ieq(c, default_copy_dir())) remove_settings_copy(default_copy_dir(), removed); }
-    if (p.dlss_off) dlss_indicator_off();
+    if (p.dlss_off) switch_dlss_indicator(nullptr, false);
     wstr mods = mods_dir();
     bool mods_inside = under_dir(mods, g_self_dir);
-    if (p.delete_mods) delete_tree(mods.substr(0, mods.size() - 1));
+    if (!g_mods_cfg.empty()) clean_picked_mods(mods, p.delete_mods);
+    else if (p.delete_mods) delete_tree(mods.substr(0, mods.size() - 1));
+    g_uninstalled = true;                                                    // from here on nothing writes Data\\Materia.ini again
     delete_tree(data_dir().substr(0, data_dir().size() - 1));
-    for (const wchar_t* f : { L"Materia.ini", L"materia_cli.log", L"Materia README.txt", L"version.dll", L"Materia.old.exe" }) {
-        wstr q = g_self_dir + f; SetFileAttributesW(q.c_str(), FILE_ATTRIBUTE_NORMAL); DeleteFileW(q.c_str());
+    for (const wchar_t* f : { L"Materia.ini", L"materia_cli.log", L"Materia README.txt", L"version.dll", L"Materia.old.exe", L"LICENSE.txt" }) {
+        wstr q = g_self_dir + f;
+        if (ieq(f, L"LICENSE.txt") && !file_has(q, "GNU GENERAL PUBLIC LICENSE")) continue;   // another program's
+        SetFileAttributesW(q.c_str(), FILE_ATTRIBUTE_NORMAL); DeleteFileW(q.c_str());
     }
     summary = L"Materia is uninstalled: its game changes, files and settings are removed.";
     if (!removed.empty()) summary += L"\nAlso removed:" + removed;
-    if (p.dlss_off) summary += L"\nDLSS indicator: " + wstr(dlss_indicator() == 1 ? L"still on." : L"off.");
+    if (p.dlss_off) summary += L"\nDLSS indicator: " + wstr(dlss_indicator_global() ? L"still on." : L"off.");
     if (p.keep) summary += L"\n\nYour settings are kept in " + kept.substr(0, kept.size() - 1) + L". A new Materia offers to restore them.";
-    if (!p.delete_mods && is_dir(mods) && mods_has_files(mods)) summary += L"\n\nYour Mods folder stays: " + mods.substr(0, mods.size() - 1) + (mods_inside ? L" (so Materia's folder stays too)." : L".");
+    if (is_dir(mods) && mods_has_files(mods)) summary += L"\n\nYour Mods folder stays: " + mods.substr(0, mods.size() - 1) + (mods_inside ? L" (so Materia's folder stays too)." : L".");
     if (is_dir(state_dir())) summary += L"\nFiles you set aside are still in " + state_dir();
     return true;
 }
@@ -283,18 +299,26 @@ static bool uninstall_ui(HWND h) {
     p.keep = btn != 602;
     if (btn == 601) { p.keep_to = pick_folder(h, L"Keep my settings in", known_folder(FOLDERID_Documents)); if (p.keep_to.empty()) return false; }
     wstr mods = mods_dir();
-    if (!mods_has_files(mods)) p.delete_mods = true;                   // only the empty folders Materia made
+    if (!g_mods_cfg.empty()) {
+        wstr full = p.keep ? wstr() : full_mod_folders(mods);
+        if (!full.empty())
+            p.delete_mods = td_message_box(h, (L"Also delete your mod downloads?\n\n" + mods + L"\n" + full + L"\n\nThese folders go to the Recycle Bin. Everything else in there stays.").c_str(),
+                                        APP_TITLE, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES;
+    }
+    else if (!mods_has_files(mods)) p.delete_mods = true;              // only the empty folders Materia made
     else if (!p.keep)
         p.delete_mods = td_message_box(h, (L"Also delete your Mods folder?\n\n" + mods.substr(0, mods.size() - 1) + L"\n\nYour mod downloads are in it.").c_str(),
                                     APP_TITLE, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES;
-    if (dlss_indicator() == 1)
-        p.dlss_off = td_message_box(h, L"Turn NVIDIA's DLSS indicator back off? Windows asks for admin rights.", APP_TITLE, MB_YESNO | MB_ICONQUESTION) == IDYES;
+    if (dlss_indicator_global())
+        p.dlss_off = td_message_box(h, L"Turn NVIDIA's DLSS indicator back off? It now shows in every game. Windows asks for admin rights.", APP_TITLE, MB_YESNO | MB_ICONQUESTION) == IDYES;
     for (const ShaderCache& c : shader_caches()) if (c.moved) p.cache_back = true;
     if (p.cache_back)
         p.cache_back = td_message_box(h, L"Move the GPU shader cache back to its default place? This can take a few minutes.", APP_TITLE, MB_YESNO | MB_ICONQUESTION) == IDYES;
     if (h) set_status(L"Uninstalling...");
     wstr summary;
-    if (!full_uninstall(p, summary)) { if (h) set_status(L"Not finished: " + summary); td_message_box(h, (L"Not finished: " + summary).c_str(), APP_TITLE, MB_ICONWARNING); return false; }
+    bool ok = false;
+    off_ui(L"Uninstalling\x2026", [&] { ok = full_uninstall(p, summary); });
+    if (!ok) { if (h) set_status(L"Not finished: " + summary); td_message_box(h, (L"Not finished: " + summary).c_str(), APP_TITLE, MB_ICONWARNING); return false; }
     td_message_box(h, summary.c_str(), APP_TITLE, MB_ICONINFORMATION);
     delete_self_later();
     return true;

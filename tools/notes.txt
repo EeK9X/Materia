@@ -1,1 +1,10 @@
-Updates keep working when GitHub limits requests, for example behind a VPN or a shared office address.
+- Works with Luma 3.x. New graphics mode: DX12 + Luma (experimental)
+- Install… takes a mod's download, or drop it on the window, and says when you already have that version
+- Quick setup turns on the mods your graphics mode needs
+- DLSS and Streamline files share one row, NVIDIA files
+- Bloom, Vignette and DLSS model win over Luma and RenoDX
+- In-game menu (experimental): turn it on in Settings > Fixes
+- DLSS indicator can show in this game only, without admin rights or a change to Windows
+- Checks for updates once a day at startup; turn it off in About
+- Fixes for Uninstall, changing the Mods folder, moving the shader cache and picking DLSS model O
+- No longer supported: Luma before 3.x, OptiScaler, the DLSS 5 add-on, ReShade Async PSO and FOV Plus. Apply takes them out of the game.

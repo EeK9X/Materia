@@ -1,7 +1,7 @@
 // materia_window.inc -- the Materia window in the ReShade overlay (part of ff7r_loader.cpp)
 //
 //   The loader registers itself as a ReShade add-on once ReShade is in the process (it may load before or after
-//   the loader, also as ReShade64.dll under OptiScaler) and adds a "Materia" window to the overlay (Home key).
+//   the loader, also as ReShade64.dll beside Luma) and adds a "Materia" window to the overlay (Home key).
 //   Nothing happens without ReShade, or with a ReShade that lacks add-on support or this ImGui version.
 //
 //   A change in the window:
@@ -56,7 +56,7 @@ static bool win_shows(int i) {
     return o.tgt == T_RUN && !key_in(SKIP_KEYS, o.key);
 }
 static bool win_live(int i) {
-    if (!wcscmp(OPTS[i].key, L"Vignette")) return g_win_mask != M_DX11;      // Luma's own vignette is in ReShade.ini
+    if (!wcscmp(OPTS[i].key, L"Vignette")) return !(g_win_mask & M_LUMA);     // Luma 3.x reads its own from Luma.toml at start
     if (!wcscmp(OPTS[i].key, L"FOV")) return g_fov_hooked;
     return key_in(LIVE_KEYS, OPTS[i].key);
 }
@@ -395,45 +395,58 @@ static void win_draw_option(int i) {
     }
     ImGui::PopID();
 }
+// The window's FOV is the user's own value from here on, as with Down / Up: the recommended key goes back to it.
+static void win_set_fov(float v) { fov_set(v); g_fov_manual = g_fov_value; g_fov_rec = false; }
 static void win_draw_fov(int i) {
     ImGui::PushID(i);
     win_row_label(i);
     bool on = g_fov_live != 0;
-    if (ImGui::Checkbox("##on", &on)) { g_fov_live = on ? 1 : 0; win_post(-1, 0, 0); }
+    if (ImGui::Checkbox("##on", &on)) { if (on) win_set_fov(g_fov_value); g_fov_live = on ? 1 : 0; win_post(-1, 0, 0); }
     if (ImGui::IsItemHovered(0)) ImGui::SetTooltip("Off: the game's FOV");
     ImGui::SameLine(0.0f, -1.0f);
     ImGui::SetNextItemWidth(-1.0f);
     ImGui::BeginDisabled(!on);
     int before = g_win_fov;
     if (ImGui::SliderInt("##v", &g_win_fov, (int)FOV_MIN, (int)FOV_MAX, "%d", ImGuiSliderFlags_AlwaysClamp) && g_win_fov != before)
-        fov_set((float)g_win_fov);                                    // live while dragging: it is only a float
+        win_set_fov((float)g_win_fov);                                // live while dragging: it is only a float
     if (ImGui::IsItemDeactivatedAfterEdit()) win_post(-1, 0, 0);
     ImGui::EndDisabled();
     ImGui::PopID();
 }
-static void win_draw(reshade::api::effect_runtime*) {
+// The window's three parts, shared by the ReShade overlay (one window, collapsing headers) and Materia's own menu (tabs).
+static void win_draw_header() {
     int fv = (int)lroundf(g_fov_value);                              // F7 / F8 may have moved it
     if (!ImGui::IsAnyItemActive() && fv != g_win_fov) g_win_fov = fv;
     ImGui::TextDisabled("Changes apply now and are saved for Materia.");
     LONG rp = g_render_pct;
     if (rp > 0) ImGui::Text("Rendering: %ld%%", (long)rp);
     else if (rp < 0) ImGui::Text("Rendering: dynamic (game default)");
-    static const int pages[] = { P_DISPLAY, P_IMAGE, P_QUALITY, P_PERF };
-    for (int pg : pages) {
-        char name[32]; u8(PAGE_NAMES[pg], name, 32);
-        if (!ImGui::CollapsingHeader(name, pg == P_DISPLAY ? ImGuiTreeNodeFlags_DefaultOpen : 0)) continue;
-        for (int pass = 0; pass < 2; ++pass) {                    // live options, then the ones for the next start
-            bool head = false;
-            for (int i = 0; i < OPT_COUNT && i < 64; ++i) {
-                if (OPTS[i].page != pg || !win_shows(i) || win_live(i) != (pass == 0)) continue;
-                if (pass == 1 && !head) { ImGui::TextDisabled("After restart:"); head = true; }
-                if (!wcscmp(OPTS[i].key, L"FOV")) win_draw_fov(i); else win_draw_option(i);
-            }
+}
+static const int WIN_PAGES[] = { P_DISPLAY, P_IMAGE, P_QUALITY, P_PERF };
+static const int WIN_PAGE_COUNT = (int)(sizeof(WIN_PAGES) / sizeof(WIN_PAGES[0]));
+static void win_draw_page(int pg) {
+    for (int pass = 0; pass < 2; ++pass) {                        // live options, then the ones for the next start
+        bool head = false;
+        for (int i = 0; i < OPT_COUNT && i < 64; ++i) {
+            if (OPTS[i].page != pg || !win_shows(i) || win_live(i) != (pass == 0)) continue;
+            if (pass == 1 && !head) { ImGui::TextDisabled("After restart:"); head = true; }
+            if (!wcscmp(OPTS[i].key, L"FOV")) win_draw_fov(i); else win_draw_option(i);
         }
     }
-    ImGui::Spacing();
+}
+static void win_draw_footer() {
     if (g_win_note[0]) ImGui::TextWrapped("%s", g_win_note);
     ImGui::TextDisabled("DLSS model, mods and startup options: in Materia.");
+}
+static void win_draw(reshade::api::effect_runtime*) {
+    win_draw_header();
+    for (int pg : WIN_PAGES) {
+        char name[32]; u8(PAGE_NAMES[pg], name, 32);
+        if (!ImGui::CollapsingHeader(name, pg == P_DISPLAY ? ImGuiTreeNodeFlags_DefaultOpen : 0)) continue;
+        win_draw_page(pg);
+    }
+    ImGui::Spacing();
+    win_draw_footer();
 }
 
 // --- registration with ReShade ---
@@ -446,6 +459,23 @@ static HMODULE find_reshade() {
             return mods[k];
     return nullptr;
 }
+// The window's state and its worker, once for the ReShade window and Materia's own menu.
+static volatile LONG g_win_started = 0;
+static bool win_start() {
+    if (InterlockedCompareExchange(&g_win_started, 1, 0) != 0) { while (g_win_started == 1) Sleep(5); return g_wq_event != nullptr; }
+    win_load();
+    g_wq_event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    HANDLE h = g_wq_event ? CreateThread(nullptr, 0, win_worker, nullptr, 0, nullptr) : nullptr;
+    if (h) CloseHandle(h); else g_wq_event = nullptr;
+    InterlockedExchange(&g_win_started, 2);
+    return g_wq_event != nullptr;
+}
+// ReShade's window is open (Materia's own menu steps aside, see materia_overlay.inc). Not the reshade_overlay event: once
+// an add-on listens to that one, ReShade sends it on every frame, open or not.
+static volatile LONG g_rs_open = 0;
+static bool on_rs_open(reshade::api::effect_runtime*, bool open, reshade::api::input_source) { g_rs_open = open; return false; }
+static void on_rs_gone(reshade::api::effect_runtime*) { g_rs_open = 0; }   // its window can go without a close event (a new swap chain)
+
 static DWORD WINAPI win_thread(LPVOID) {
     HMODULE rs = nullptr;
     for (int t = 0; t < 12000 && !rs; ++t) { rs = find_reshade(); if (!rs) Sleep(50); }     // up to 10 min
@@ -458,11 +488,12 @@ static DWORD WINAPI win_thread(LPVOID) {
         logln("window: %ls refused the add-on (disabled in its Add-ons tab, or a ReShade older than 6.6); no Materia window", b ? b + 1 : path);
         return 0;
     }
-    win_load();
-    g_wq_event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    HANDLE h = g_wq_event ? CreateThread(nullptr, 0, win_worker, nullptr, 0, nullptr) : nullptr;
-    if (!h) { reshade::unregister_addon(g_self, rs); logln("window: no worker thread; no Materia window"); return 0; }
-    CloseHandle(h);
+    if (g_cfg.OwnMenu) {
+        reshade::register_event<reshade::addon_event::reshade_open_overlay>(on_rs_open);
+        reshade::register_event<reshade::addon_event::destroy_effect_runtime>(on_rs_gone);
+    }
+    if (!g_cfg.InGameWindow) { logln("window: InGameWindow=0, no Materia window in %ls", b ? b + 1 : path); return 0; }
+    if (!win_start()) { reshade::unregister_addon(g_self, rs); logln("window: no worker thread; no Materia window"); return 0; }
     reshade::register_overlay("Materia", win_draw);
     logln("window: Materia window added to %ls (Home opens the overlay)", b ? b + 1 : path);
     return 0;

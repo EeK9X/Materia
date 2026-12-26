@@ -3,12 +3,14 @@
 Settings and mod manager for FINAL FANTASY VII REMAKE INTERGRADE on PC (Steam and Epic), with its own loader that
 replaces FFVIIHook.
 
-- **Presets and settings:** graphics mode (DX11 + Luma or DX12), frame cap, render scale, field of view with in-game
+- **Presets and settings:** graphics mode (DX11 or DX12, with or without Luma), frame cap, render scale, field of view with in-game
   hotkeys, shadows, shader cache and more. They're applied through the game's own config files.
-- **Mods, done safely:** you download each mod from its own page, and Materia checks it, installs it and removes it
-  again, restoring every file it replaced. It bundles no mods.
+- **Mods, done safely:** each mod row has Download (opens its page), Install… (hand Materia the zip, or drop it on
+  the window) and Enable. Materia puts the download in the right folder, checks it, enables and disables it, and
+  restores every file it replaced. Quick setup opens the pages of whatever your graphics mode still needs. It
+  bundles no mods and downloads nothing itself.
 - **FF7R Loader** (`version.dll`, installed into the game as `xinput1_3.dll`): developer console, loose files,
-  ini priority, exclusive fullscreen, FOV and an in-game settings window (ReShade overlay). Every game address is
+  ini priority, exclusive fullscreen, FOV and an in-game settings window (ReShade overlay, or Materia's own menu, experimental). Every game address is
   found by signature and cross-checked, so after a game update a feature it can't match safely stays off instead
   of crashing the game.
 - **Undo everything:** Restore vanilla takes every Materia file out of the game, and Uninstall removes Materia
@@ -43,11 +45,15 @@ The full guide is `Materia README.txt` in the zip ([docs/Materia README.txt](doc
 
 **Portable:** everything Materia keeps is in its own `Data` folder. A settings copy in `%APPDATA%\Materia Settings`
 (or a folder you pick) is opt-in.
-**Updates:** Materia only checks when you ask (About, Check for updates). It downloads the new version from this
-repo's `builds` branch, checks its SHA-256 and keeps your settings.
+**Updates:** at most once a day, when it starts, Materia asks GitHub for the newest version number (GitHub sees your IP
+address). A newer version shows as a dot on About. To turn it off: About, Check at startup. Nothing is downloaded until you
+press Check for updates and then Install update; that comes from this repo's `builds` branch, its SHA-256 is checked, and
+your settings stay.
 **Uninstall:** Options, Uninstall. It undoes every change and you choose whether to keep your settings.
-**Admin rights:** only when the game is in a protected folder such as Program Files, because Materia has to write
-there.
+**Admin rights:** Materia runs without them. Windows asks when the game is in a protected folder such as Program Files,
+because Materia has to write there, and when you turn on NVIDIA's DLSS indicator for every game or raise SCSKiller's cache limit.
+**Feedback:** About, Send feedback opens a new GitHub issue with your Materia and Windows versions filled in. You can edit it
+first, and nothing is sent until you submit it.
 
 ## First run on Windows
 
@@ -82,7 +88,7 @@ Copyright (c) 2026 EeK9X. Materia and FF7R Loader are free software under the
 
 Includes [MinHook](https://github.com/TsudaKageyu/minhook) (BSD 2-Clause), the
 [ReShade](https://github.com/crosire/reshade) add-on API headers (BSD 3-Clause) and
-[Dear ImGui](https://github.com/ocornut/imgui) headers (MIT). Their license files are in `src/`.
+[Dear ImGui](https://github.com/ocornut/imgui) (MIT). Their license files are in `src/` and `third_party/`.
 
 FINAL FANTASY VII REMAKE is a trademark of Square Enix. This project isn't affiliated with Square Enix or with the
 authors of the mods it manages.

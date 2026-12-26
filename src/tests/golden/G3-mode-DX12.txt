@@ -5,7 +5,6 @@ a4160c4b03022845d4313723749f9bcbb675dc66fa01e431fb373be9305df49f  ./ff7_cvars_dx
 15a77fe163a54f5364055b614a7c27e500798cfb61254bd8411c75254bbdff56  ./ff7_cvars_dx12.txt
 c6b99c06db52132678d56ccab3c9e62420f651b6f219803ad0f4f16f5705a19f  ./ff7_cvars_user.txt
 7ca61e71dc4d37b8a7edaff6b241b9c016c3a7a80bac88f09143346fc5b646f2  ./materia/installed.txt
-f299db2322a872015759d8f5ed651424fe55d1c6632f97905ce90e566d83aeea  ./materia/reshade/DX11/ReShade.ini
 3f1f29444c093e2890d2163174cce5d5db40386b84168e015ec9da46cff1a6f9  ./steam_api64.dll
 <FF7R Loader>  ./xinput1_3.dll
 --- ff7r_loader.ini [Stack]

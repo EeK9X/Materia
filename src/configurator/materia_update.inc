@@ -1,6 +1,8 @@
 // materia_update.inc -- About, manual update check and install (included by ff7r_configurator.cpp)
 //
-// Nothing here runs on its own: only About > Check for updates (or the Tools link) starts a check.
+// A check runs when the user clicks About > Check for updates, and at most once a day a few seconds after the window
+// opens (About > Check at startup, on by default). That one is silent: a newer version shows as a line and a dot on
+// About, being offline shows nothing, and it never downloads anything.
 // Channel: the `builds` branch of APP_REPO holds latest.json {"version","notes","zip","sha256"} and the newest
 // Materia-<version>-portable.zip. Both are read through the GitHub contents API (raw media type, no sign-in: the
 // repo is public); redirects to GitHub's CDN are followed, never from https to http. The API allows 60 requests an hour
@@ -107,30 +109,32 @@ struct WinHttp {
     decltype(&WinHttpReceiveResponse) ReceiveResponse; decltype(&WinHttpQueryHeaders) QueryHeaders;
     decltype(&WinHttpReadData) ReadData; decltype(&WinHttpCloseHandle) CloseHandle; decltype(&WinHttpCrackUrl) CrackUrl;
 };
-static WinHttp* winhttp() {
-    static WinHttp w; static bool tried = false;
-    if (tried) return w.dll ? &w : nullptr;
-    tried = true;
+static WinHttp load_winhttp() {
+    WinHttp w;
     HMODULE d = LoadLibraryExW(L"winhttp.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-    if (!d) return nullptr;
-#define WH(n) w.n = (decltype(w.n))(void*)GetProcAddress(d, "WinHttp" #n); if (!w.n) return nullptr;
+    if (!d) return w;
+#define WH(n) w.n = (decltype(w.n))(void*)GetProcAddress(d, "WinHttp" #n); if (!w.n) return w;
     WH(Open) WH(Connect) WH(OpenRequest) WH(SetTimeouts) WH(SetOption) WH(SendRequest) WH(ReceiveResponse)
     WH(QueryHeaders) WH(ReadData) WH(CloseHandle) WH(CrackUrl)
 #undef WH
     w.dll = d;
-    return &w;
+    return w;
+}
+static WinHttp* winhttp() {                                                 // loaded once, also when two checks start together
+    static WinHttp w = load_winhttp();
+    return w.dll ? &w : nullptr;
 }
 enum { NET_OK, NET_NOCONN, NET_HTTP };
 struct HttpResult { int net = NET_NOCONN; DWORD status = 0; str body; };
-// One GET with 15 s connect and 60 s read timeouts. Redirects are followed by hand.
-static HttpResult http_get(wstr url, size_t limit) {
+// One GET with 15 s connect and 60 s read timeouts (quick: 5 and 8, for the check nobody waits for). Redirects are followed by hand.
+static HttpResult http_get(wstr url, size_t limit, bool quick = false) {
     HttpResult r;
     WinHttp* w = winhttp();
     if (!w) return r;
     HINTERNET s = w->Open((L"Materia/" + wstr(APP_VERSION)).c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!s) s = w->Open((L"Materia/" + wstr(APP_VERSION)).c_str(), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!s) return r;
-    w->SetTimeouts(s, 15000, 15000, 60000, 60000);
+    if (quick) w->SetTimeouts(s, 5000, 5000, 8000, 8000); else w->SetTimeouts(s, 15000, 15000, 60000, 60000);
     for (int hop = 0; hop < 6; ++hop) {
         URL_COMPONENTSW u = { sizeof(u) };
         wchar_t host[256] = L"", path[4096] = L"";
@@ -188,20 +192,21 @@ static const wchar_t* const LIMITED_TEXT = L"GitHub is limiting requests. Try ag
 // A file on the builds branch. The API comes first because it always has the newest file; the plain address is asked only
 // at the API's limit. When that gives no answer either, the limit is the reason to show. A check and a download each read
 // one file, so neither asks the API again after it said no.
-static HttpResult get_builds_file(const wstr& file, size_t limit) {
-    HttpResult api = http_get(channel_url(file), limit);
+static HttpResult get_builds_file(const wstr& file, size_t limit, bool quick = false) {
+    HttpResult api = http_get(channel_url(file), limit, quick);
     if (api.net != NET_OK || !github_limited(api.status)) return api;
-    HttpResult plain = http_get(plain_url(file), limit);
+    HttpResult plain = http_get(plain_url(file), limit, quick);
     return plain.net == NET_OK ? plain : api;
 }
 
 // ---------------------------------------------------------------- check
 enum { UPD_ERROR, UPD_CURRENT, UPD_NEWER };
-struct UpdInfo { int result = UPD_ERROR; wstr version, notes, zip, err; str sha; };
-static UpdInfo update_check() {
+struct UpdInfo { int result = UPD_ERROR; bool answered = false; wstr version, notes, zip, err; str sha; };
+static UpdInfo update_check(bool quick = false) {
     UpdInfo u;
-    HttpResult h = get_builds_file(L"latest.json", 1 << 20);
+    HttpResult h = get_builds_file(L"latest.json", 1 << 20, quick);
     if (h.net != NET_OK) { u.err = L"No connection to GitHub. Check your internet connection."; return u; }
+    u.answered = true;
     if (h.status == 404) { u.err = L"No update is published yet."; return u; }
     if (github_limited(h.status)) { u.err = LIMITED_TEXT; return u; }
     if (h.status != 200) { u.err = fmt(L"GitHub answered %lu. Try again later.", h.status); return u; }
@@ -502,7 +507,59 @@ static void clean_update_leftovers() {
 }
 
 // ---------------------------------------------------------------- UI: About, check, install
-struct UpdMsg { int kind; UpdInfo info; Staged st; bool ok; wstr err; };       // kind 0 check done, 1 download done
+struct UpdMsg { int kind; UpdInfo info; Staged st; bool ok; wstr err; };       // kind 0 check done, 1 download done, 2 check at startup done
+// ---- check at startup. Materia.ini [Update]: AutoCheck=0 when off, LastCheck = Unix time of the last answer (an error from
+// GitHub is one too), Newest = the newer version it named.
+static const UINT_PTR TIMER_AUTO_CHECK = 1, TIMER_HELD = 2;
+static std::vector<UpdMsg*> g_upd_held;                                    // results that came while files were moving
+static bool auto_check_on() { return shared_get(L"Update", L"AutoCheck") != L"0"; }
+static void set_auto_check(bool on) { shared_put(L"Update", L"AutoCheck", on ? nullptr : L"0"); }
+static unsigned long long unix_now() {
+    FILETIME f; GetSystemTimeAsFileTime(&f);
+    return ((((unsigned long long)f.dwHighDateTime << 32) | f.dwLowDateTime) - 116444736000000000ULL) / 10000000ULL;
+}
+static bool auto_check_due() {                                              // an unreadable or future time counts as never
+    wstr v = shared_get(L"Update", L"LastCheck");
+    unsigned long long last = v.size() <= 12 && v.find_first_not_of(L"0123456789") == wstr::npos ? _wcstoui64(v.c_str(), nullptr, 10) : 0, now = unix_now();
+    return auto_check_on() && (!last || last > now || now - last >= 24 * 3600);
+}
+static void answered(const UpdInfo& u) {
+    if (u.answered) shared_put(L"Update", L"LastCheck", std::to_wstring(unix_now()).c_str());
+    if (u.result != UPD_ERROR) shared_put(L"Update", L"Newest", u.result == UPD_NEWER ? u.version.c_str() : nullptr);
+}
+static void show_newer(const wstr& version) {                               // the line on About
+    set_tone(g_version_line, TONE_INFO);
+    SetWindowTextW(g_version_line, (L"Materia " + version + L" is available. You have " APP_VERSION L".").c_str());
+    InvalidateRect(g_version_line, nullptr, TRUE);
+}
+static void announce_newer(const wstr& version) {                           // the line, and a dot on the About tab
+    show_newer(version);
+    g_about_dot = g_shown != P_ABOUT;
+    InvalidateRect(g_nav, nullptr, FALSE);
+}
+static DWORD WINAPI auto_check_thread(LPVOID) {
+    SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
+    UpdMsg* m = new UpdMsg(); m->kind = 2; m->info = update_check(true);
+    if (!PostMessageW(g_main, WM_APP_UPDATE, 0, (LPARAM)m)) delete m;
+    return 0;
+}
+static void schedule_auto_check() {
+    wstr known = shared_get(L"Update", L"Newest");                           // found on an earlier start, not installed yet
+    if (auto_check_on() && !version_parts(known).empty() && version_cmp(known, APP_VERSION) > 0) announce_newer(known);
+    if (!test_env(L"MATERIA_TEST_NO_AUTO_CHECK").empty()) return;
+    wstr ms = test_env(L"MATERIA_TEST_AUTO_CHECK_DELAY_MS");
+    if (auto_check_due()) SetTimer(g_main, TIMER_AUTO_CHECK, ms.empty() ? 10000 : (UINT)_wtoi(ms.c_str()), nullptr);
+}
+static void auto_check() {
+    if (g_uninstalled || g_upd_busy || !auto_check_due()) return;            // or the user is checking already, or just switched it off
+    HANDLE t = CreateThread(nullptr, 0, auto_check_thread, nullptr, 0, nullptr);
+    if (t) CloseHandle(t);
+}
+static wstr auto_check_once() {                                             // --auto-check (tests)
+    if (!auto_check_due()) return auto_check_on() ? L"not due" : L"off";
+    UpdInfo u = update_check(true); answered(u);
+    return u.result == UPD_NEWER ? L"available " + u.version : u.result == UPD_CURRENT ? L"up to date" : u.answered ? L"error" : L"no answer";
+}
 static DWORD WINAPI update_check_thread(LPVOID) {
     UpdMsg* m = new UpdMsg(); m->kind = 0; m->info = update_check();
     if (!PostMessageW(g_main, WM_APP_UPDATE, 0, (LPARAM)m)) delete m;
@@ -522,7 +579,7 @@ static void start_update_check() {
     if (t) CloseHandle(t); else { g_upd_busy = false; set_status(L"Could not start the update check."); }
 }
 static int task_dialog(HWND h, const wchar_t* main, const wstr& content, const TASKDIALOG_BUTTON* b, int nb, TASKDIALOG_COMMON_BUTTON_FLAGS common,
-                       PCWSTR icon = nullptr, int def = 0) {
+                       PCWSTR icon, int def) {
     TASKDIALOGCONFIG tc = { sizeof(tc) };
     tc.hwndParent = h; tc.hInstance = g_inst;
     tc.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW;
@@ -534,9 +591,14 @@ static int task_dialog(HWND h, const wchar_t* main, const wstr& content, const T
 }
 // Results of the worker threads, on the UI thread.
 static void on_update_msg(HWND h, UpdMsg* m) {
-    if (m->kind == 0) {
+    if (m->kind == 2) {
+        answered(m->info);
+        if (m->info.result == UPD_NEWER && !g_upd_busy) announce_newer(m->info.version);
+    } else if (m->kind == 0) {
         g_upd_busy = false;
         const UpdInfo& u = m->info;
+        answered(u);
+        if (u.result == UPD_NEWER) show_newer(u.version);
         if (u.result == UPD_CURRENT) {
             set_status(L"Materia " APP_VERSION L" is up to date.");
             task_dialog(h, L"Materia is up to date.", L"Version " APP_VERSION L".", nullptr, 0, TDCBF_OK_BUTTON, TD_INFORMATION_ICON);
