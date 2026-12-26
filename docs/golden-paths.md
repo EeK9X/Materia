@@ -77,6 +77,7 @@ What "works" means for Materia, one test per line. Started with 4.17.0; older be
 - Materia's list of installed files can't lead it to anything outside the game folder, and a list that can't be read is never replaced (T62, T63)
 - Another program in Materia's folder keeps its Data folder and files, through updates and Uninstall (T64, T65)
 - An update cut short is put right at the next start (T65)
+- A new version that doesn't start: the old one is put back, with all its files (T65)
 - Uninstall keeps a mod file you replaced by hand and your own settings files, and removes only the files Materia makes (T66, T67)
 - Settings files, Engine.ini and the game's options file are backed up first and never left half written; one that can't be read or backed up is left alone and Materia says so (T68, loader "settings file that can't be read")
 - A settings copy never replaces another copy's settings: the older ones move to a folder named "Older settings" (T69)

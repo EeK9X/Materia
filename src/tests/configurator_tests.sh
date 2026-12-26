@@ -1297,6 +1297,8 @@ mkdir "$MX/x"; mv "$MX/Materia README.txt" "$MX/x/"; mkdir -p "$MX/Materia READM
 check "T65 a file that can't go back is kept" '[ $RC -ne 0 ] && grep -q "Could not put back" $T/cli.log && [ "$(cat "$MX/Data/update/old/Materia README.txt")" = old ]'
 rm -r "$MX/Materia README.txt"; mv "$MX/x/Materia README.txt" "$MX/"; rmdir "$MX/x"; upd 9.9.8
 check "T65 the next try puts the old version's files back" '[ "$(cat "$MX/Materia README.txt")" = old -a ! -e "$MX/Data/update" ]'
+printf broken > $T/broken.exe; mkzip $UP/Materia-9.9.7-portable.zip "Materia.exe=$T/broken.exe" "version.dll=$T/broken.exe" "Materia README.txt=$T/readme-next.txt"; upd 9.9.7
+check "T65 a new version that doesn't start: the old one is back, whole" '[ $RC -ne 0 ] && grep -q "was put back" $T/cli.log && cmp -s "$MX/Materia.exe" $M/Materia.exe && cmp -s "$MX/version.dll" $M/version.dll && [ "$(cat "$MX/Materia README.txt")" = old -a ! -e "$MX/Materia.old.exe" -a ! -e "$MX/Data/update" ]'
 upd 9.9.9
 for i in $(seq 1 60); do [ ! -e "$MX/Materia.old.exe" ] && grep -q "^updated:" "$MX/materia_cli.log" 2>/dev/null && break; sleep 1; done
 check "T65 updated, the other program's LICENSE.txt is as it was" 'cmp -s "$MX/Materia.exe" $B/fixtures/update/Materia.exe && [ "$(cat "$MX/Materia README.txt")" = "readme 9.9.9" -a "$(cat "$MX/LICENSE.txt")" = MIT ]'
