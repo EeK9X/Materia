@@ -38,9 +38,25 @@ static void remove_settings_copy(const wstr& dir, wstr& removed) {
     RemoveDirectoryW(dir.c_str());                               // only when nothing else is in it
     removed += L"\n" + dir;
 }
+// Settings already in 'dir' that this Materia doesn't keep its copy in are another copy's: they move into a folder of
+// their own there before anything is written, and Restore can still pick them.
+static bool keep_older_copy(const wstr& dir) {
+    if (ieq(dir, copy_dir()) || !is_file(dir + L"Materia.ini")) return true;
+    wstr older = unique_path(dir + L"Older settings " + stamp()) + L"\\";
+    if (!mkdirs(older)) return false;
+    const wchar_t* const files[] = { BACKUP_GAME_FILES[0], BACKUP_GAME_FILES[1], L"Materia.ini" };   // Materia.ini last: it marks a copy
+    for (const wchar_t* f : files) {
+        if (!is_file(dir + f) || MoveFileExW((dir + f).c_str(), (older + f).c_str(), 0)) continue;
+        for (const wchar_t* b : files) MoveFileExW((older + b).c_str(), (dir + b).c_str(), 0);            // all of them or none
+        RemoveDirectoryW(older.c_str());
+        return false;
+    }
+    return true;
+}
 static bool set_settings_copy(const wstr& dir) {
     wstr d = dir.empty() ? wstr() : with_slash(full_path(dir));
     if (!d.empty() && under_dir(d, g_self_dir)) return false;    // inside Materia's folder: no use
+    if (!d.empty() && !keep_older_copy(d)) return false;
     mkdirs(data_dir());
     wstr was = ini_read(app_ini(), L"Materia", L"Copy");
     ini_write(app_ini(), L"Materia", L"Copy", d.empty() ? nullptr : d.c_str());
@@ -211,14 +227,16 @@ static void clean_picked_mods(const wstr& mods, bool with_files) {
 }
 // Deletes Materia.exe once Materia has exited, then the folder if it is empty (never recursively).
 static void delete_self_later() {
-    wstr dir = g_self_dir.substr(0, g_self_dir.size() - 1);
+    const wstr dir = g_self_dir.substr(0, g_self_dir.size() - 1);
     if (!is_file(g_self_dir + L"Materia.exe") || ieq(full_path(g_self_dir), full_path(g_game)) || dir.size() < 4) return;
-    wchar_t sys[MAX_PATH]; GetSystemDirectoryW(sys, MAX_PATH);
-    wstr cmd = L"\"" + with_slash(sys) + L"cmd.exe\" /c ping -n 4 127.0.0.1 >nul & del /f /q \"" + g_self_dir + L"Materia.exe\" & rmdir \"" + dir + L"\"";
+    const wstr sys = parent_of(system_file(L"cmd.exe"));
+    // The folder goes in as a variable: cmd reads a % in the command itself as the start of one, but not in a value.
+    SetEnvironmentVariableW(L"MATERIA_FOLDER", dir.c_str());
+    wstr cmd = L"\"" + system_file(L"cmd.exe") + L"\" /d /c ping -n 4 127.0.0.1 >nul & del /f /q \"%MATERIA_FOLDER%\\Materia.exe\" & rmdir \"%MATERIA_FOLDER%\"";
     // CREATE_NO_WINDOW alone: with DETACHED_PROCESS too, Windows ignores it and ping opens a console.
     STARTUPINFOW si = { sizeof(si) }; PROCESS_INFORMATION pi = {};
     si.dwFlags = STARTF_USESHOWWINDOW; si.wShowWindow = SW_HIDE;
-    if (CreateProcessW(nullptr, &cmd[0], nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, sys, &si, &pi)) {
+    if (CreateProcessW(nullptr, &cmd[0], nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, sys.c_str(), &si, &pi)) {
         CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
     }
 }
@@ -245,13 +263,24 @@ static bool close_other_instances() {
     for (int i = 0; i < 300 && !other_instances().empty(); ++i) Sleep(100);
     return other_instances().empty();
 }
+// Another portable program can sit in the same folder, with a Data folder, a version.dll or a LICENSE.txt of its own:
+// only what Materia made there goes.
+static void remove_own_data() {
+    const wstr d = data_dir();
+    clean_update_dir();
+    remove_old_token();
+    for (const wchar_t* f : { L"Materia.ini", L"Materia.ini.tmp", L"checked.txt", L"settings.pre-update.Materia.ini", L"settings.pre-update.ff7r_loader.ini" }) {
+        SetFileAttributesW((d + f).c_str(), FILE_ATTRIBUTE_NORMAL); DeleteFileW((d + f).c_str());
+    }
+    RemoveDirectoryW(d.c_str());                                             // only when nothing else is in it
+}
 static bool full_uninstall(const UninstallPlan& p, wstr& summary) {
     if (game_running()) { summary = L"Close the game first. Nothing was removed."; return false; }
     if (!close_other_instances()) { summary = L"Close the other Materia window first. Nothing was removed."; return false; }
     wstr kept;
     if (p.keep) {
         kept = !p.keep_to.empty() ? with_slash(full_path(p.keep_to)) : !copy_dir().empty() ? copy_dir() : default_copy_dir();
-        if (under_dir(kept, g_self_dir) || !copy_settings_to(kept)) { summary = L"Could not save your settings to " + kept + L". Nothing was removed."; return false; }
+        if (under_dir(kept, g_self_dir) || !keep_older_copy(kept) || !copy_settings_to(kept)) { summary = L"Could not save your settings to " + kept + L". Nothing was removed."; return false; }
         ini_write(kept + L"Materia.ini", L"Materia", L"Copy", kept.c_str());
     }
     if (p.cache_back) { wstr m; if (!move_shader_cache(wstr(), m)) { summary = L"Shader cache: " + m + L" Nothing was removed."; return false; } }
@@ -265,12 +294,13 @@ static bool full_uninstall(const UninstallPlan& p, wstr& summary) {
     wstr mods = mods_dir();
     bool mods_inside = under_dir(mods, g_self_dir);
     if (!g_mods_cfg.empty()) clean_picked_mods(mods, p.delete_mods);
-    else if (p.delete_mods) delete_tree(mods.substr(0, mods.size() - 1));
+    else if (p.delete_mods && !mods_has_files(mods)) delete_tree(mods.substr(0, mods.size() - 1));
+    else if (p.delete_mods) recycle(nullptr, mods, true);
     g_uninstalled = true;                                                    // from here on nothing writes Data\\Materia.ini again
-    delete_tree(data_dir().substr(0, data_dir().size() - 1));
+    remove_own_data();
     for (const wchar_t* f : { L"Materia.ini", L"materia_cli.log", L"Materia README.txt", L"version.dll", L"Materia.old.exe", L"LICENSE.txt" }) {
         wstr q = g_self_dir + f;
-        if (ieq(f, L"LICENSE.txt") && !file_has(q, "GNU GENERAL PUBLIC LICENSE")) continue;   // another program's
+        if (others_file(f)) continue;
         SetFileAttributesW(q.c_str(), FILE_ATTRIBUTE_NORMAL); DeleteFileW(q.c_str());
     }
     summary = L"Materia is uninstalled: its game changes, files and settings are removed.";
@@ -307,7 +337,7 @@ static bool uninstall_ui(HWND h) {
     }
     else if (!mods_has_files(mods)) p.delete_mods = true;              // only the empty folders Materia made
     else if (!p.keep)
-        p.delete_mods = td_message_box(h, (L"Also delete your Mods folder?\n\n" + mods.substr(0, mods.size() - 1) + L"\n\nYour mod downloads are in it.").c_str(),
+        p.delete_mods = td_message_box(h, (L"Also delete your Mods folder?\n\n" + mods.substr(0, mods.size() - 1) + L"\n\nYour mod downloads go to the Recycle Bin.").c_str(),
                                     APP_TITLE, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES;
     if (dlss_indicator_global())
         p.dlss_off = td_message_box(h, L"Turn NVIDIA's DLSS indicator back off? It now shows in every game. Windows asks for admin rights.", APP_TITLE, MB_YESNO | MB_ICONQUESTION) == IDYES;

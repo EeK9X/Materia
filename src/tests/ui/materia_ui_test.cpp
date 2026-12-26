@@ -861,6 +861,8 @@ int wmain(int argc, wchar_t** argv) {
         }
         wstr dir2 = g_dir + L"..\\Materia2\\", exe2 = dir2 + L"Materia.exe";       // a second copy, for the last test
         CreateDirectoryW(dir2.c_str(), nullptr); CreateDirectoryW((dir2 + L"Data").c_str(), nullptr);
+        const wstr copy3 = g_dir + L"..\\exe.copy";                              // and a third
+        CopyFileW(g_exe.c_str(), copy3.c_str(), FALSE);
         CopyFileW(g_exe.c_str(), exe2.c_str(), FALSE); CopyFileW((g_dir + L"version.dll").c_str(), (dir2 + L"version.dll").c_str(), FALSE);
         put_file(dir2 + L"Data\\Materia.ini", "[Materia]\r\nSettings=Portable\r\n[Update]\r\nAutoCheck=0\r\n");
         put_file(dir2 + L"LICENSE.txt", "   GNU GENERAL PUBLIC LICENSE\r\n   Version 3\r\n");
@@ -912,6 +914,29 @@ int wmain(int argc, wchar_t** argv) {
             if (d) PostMessageW(d, WM_COMMAND, IDOK, 0);
             for (int t = 0; t < 20000 && exists(exe2); t += 250) Sleep(250);
             check(!exists(dir2), "nothing of Materia is left, its folder included");
+        }
+        // ---- Uninstall and delete everything with downloads in Materia's own Mods folder: ui_tests.sh looks for the marker in the Recycle Bin
+        wchar_t mark[64] = L""; GetEnvironmentVariableW(L"MATERIA_UI_MARK", mark, 64);
+        const wstr dir3 = g_dir + L"..\\Materia3\\";
+        for (const wchar_t* d : { L"", L"Data", L"Mods", L"Mods\\Luma" }) CreateDirectoryW((dir3 + d).c_str(), nullptr);
+        CopyFileW(copy3.c_str(), (dir3 + L"Materia.exe").c_str(), FALSE);
+        put_file(dir3 + L"Data\\Materia.ini", "[Materia]\r\nSettings=Portable\r\n[Update]\r\nAutoCheck=0\r\n"); put_file(dir3 + L"Mods\\Luma\\" + mark, "mine");
+        g_dir = dir3; g_exe = dir3 + L"Materia.exe";
+        check(start() && (main = find_top(L"Materia", 30000)) != nullptr, "the third copy opens");
+        if (main) {
+            select_tab(main, TAB_OPTIONS);
+            HWND b = child_by_text(shown_page(main), L"Uninstall\x2026");
+            if (b) PostMessageW(main, WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(b), BN_CLICKED), (LPARAM)b);
+            HWND d = wait_dialog(L"Uninstall Materia?", 10000);
+            if (d) PostMessageW(d, WM_COMMAND, 602, 0);
+            wstr ask;
+            d = wait_dialog(L"Also delete your Mods folder?", 10000, &ask);
+            check(d && ask.find(L"Recycle Bin") != wstr::npos, "Uninstall says that the Mods folder goes to the Recycle Bin", ask);
+            if (d) PostMessageW(d, WM_COMMAND, IDYES, 0);
+            d = wait_dialog(L"Materia is uninstalled", 30000);
+            if (d) PostMessageW(d, WM_COMMAND, IDOK, 0);
+            for (int t = 0; t < 20000 && exists(g_exe); t += 250) Sleep(250);
+            check(!exists(dir3), "and nothing of Materia is left");
         }
     }
     printf("UI TESTS: %d passed, %d failed\n", g_pass, g_fail);

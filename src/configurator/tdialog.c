@@ -530,7 +530,7 @@ static void set_dark_frame(HWND h, int dark)
     static DwmSetFn fn = (DwmSetFn)-1;
     BOOL v = dark ? TRUE : FALSE;
     if (fn == (DwmSetFn)-1) {
-        HMODULE m = LoadLibraryW(L"dwmapi.dll");
+        HMODULE m = LoadLibraryExW(L"dwmapi.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
         fn = m ? (DwmSetFn)(void *)GetProcAddress(m, "DwmSetWindowAttribute") : NULL;
     }
     if (fn && FAILED(fn(h, 20, &v, sizeof(v)))) fn(h, 19, &v, sizeof(v)); /* DWMWA_USE_IMMERSIVE_DARK_MODE */

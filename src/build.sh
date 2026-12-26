@@ -71,6 +71,7 @@ $CXX -O2 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -mu
 built
 # Antivirus ML models (Defender's "!ml") weigh stripped, checksum-less, unsigned MinGW programs against a file: keep
 # the symbol table (debug info only is dropped) and write the PE checksum.
+python3 -I "$SRC/tests/set_load_config.py" "$OUT/Materia.exe"        # its linked DLLs come from System32 only
 python3 -I "$SRC/tests/set_pe_checksum.py" "$OUT/Materia.exe"
 python3 -I "$SRC/tests/set_pe_checksum.py" --check "$OUT/Materia.exe"
 # README pictures (dev-rules APP_RULES "README screenshots"): SCREENSHOTS=1 builds a copy with --screenshot-demo, which
