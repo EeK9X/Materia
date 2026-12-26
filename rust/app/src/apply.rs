@@ -33,6 +33,10 @@ impl Core {
             || self.engine_ini_taken();
         theirs.then_some(OTHER)
     }
+    /// Writes a value to the game's settings file, unless that file is the normal Materia's.
+    pub fn put(&self, section: &str, key: &str, value: &str) -> bool {
+        self.other_materia().is_none() && self.ini.set(section, key, value)
+    }
     /// The loader's note about a start that failed after a game update, next to its log.
     pub fn loader_state_files(&self) -> [String; 2] {
         [self.in_game("ff7r_loader.state"), format!("{}ff7r_loader.state", loader_data())]
@@ -59,7 +63,7 @@ impl Core {
         self.renodx_settings(&mut notes);
         self.mode_notes(&mut notes);
         self.write_outputs(&mut notes)?;
-        self.ini.set("Configurator", "Vanilla", "0");
+        self.put("Configurator", "Vanilla", "0");
         if self.picked("GameMenu") == 1 {
             self.set_game_options(&mut notes);
         }
@@ -123,7 +127,7 @@ impl Core {
             n += usize::from(self.move_file(&format!("{paks}{f}"), &format!("{aside}Paks\\{f}")));
         }
         self.update_engine_ini(&[])?;
-        self.ini.set("Configurator", "Vanilla", "1");
+        self.put("Configurator", "Vanilla", "1");
         self.sys.loader = self.installed_loader();
         self.log(&format!("restore vanilla ({n} other entries set aside)"));
         let mut msg = "The game is vanilla. Apply puts Materia's mods and settings back.".to_string();

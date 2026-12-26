@@ -338,6 +338,10 @@ impl Core {
         if detect::game_running() {
             return Err("Close the game first.".into());
         }
+        // Uninstalling still takes out what this preview put in before.
+        if let Some(why) = self.other_materia().filter(|_| !undo_all) {
+            return Err(why.into());
+        }
         let dir = self.state_dir();
         let mut st = self.installed();
         if st.unread {
@@ -687,7 +691,7 @@ impl Core {
         if !self.mod_on(LUMA_MOD) {
             return;
         }
-        self.ini.set("Configurator", "LumaUsed", "1"); // so that uninstalling takes its settings and log too
+        self.put("Configurator", "LumaUsed", "1"); // so that uninstalling takes its settings and log too
         self.write_luma_toml(notes);
         let model = self.dlss_preset();
         let v = self.version(&format!("{}Bin\\DLSS\\nvngx_dlss.dll", self.luma_dir()));

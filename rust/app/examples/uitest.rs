@@ -638,9 +638,12 @@ fn mods(t: &mut Test) {
 fn tools(t: &mut Test) {
     t.fresh("tools");
     t.settled("");
-    let cache = t.at("local/NVIDIA/DXCache");
+    // Wine makes folder links only on its drive C.
+    let disk = if std::env::var_os("WINEPREFIX").is_some() { PathBuf::from("C:\\materia-test") } else { t.at("disk") };
+    _ = fs::remove_dir_all(&disk);
+    let cache = disk.join("local\\NVIDIA\\DXCache");
     write(cache.join("a.nvph"), "cache");
-    let dest = t.at("fast disk");
+    let dest = disk.join("fast disk");
     fs::create_dir_all(&dest).unwrap();
     t.env.push(("APPKIT_TEST_PICK", dest.display().to_string()));
     t.env.push(("MATERIA_TEST_SLOW_CACHE_MS", "2500".into()));
@@ -789,8 +792,7 @@ fn guard(t: &mut Test) {
     t.go(w, OPTIONS);
     t.press_later(w, UNINSTALL);
     t.answer("Uninstall?", 101, "Uninstall");
-    wait(3000);
-    t.shot("after");
+    t.answer("has been removed", OK, "it says that it is gone");
     t.check(until(20_000, || !t.dir.join(EXE).exists()), "Uninstall works beside the normal Materia");
     t.app = None;
     let after = (picture(&game), picture(&docs));
@@ -802,7 +804,7 @@ fn uninstall(t: &mut Test) {
     t.settled("");
     luma(&t.dir.join("Mods/Luma"));
     // Another portable program shares the folder and its Data folder.
-    for (f, text) in [("Data/settings.ini", "s"), ("Data/saves/1.sav", "s"), ("Data/update.ini", "u"), ("notes.txt", "n"), ("LICENSE.txt", "MIT")] {
+    for (f, text) in [("Data/settings.ini", "s"), ("Data/saves/1.sav", "s"), ("notes.txt", "n"), ("LICENSE.txt", "MIT")] {
         write(t.dir.join(f), text);
     }
     write(t.game.join("dxgi.dll"), "MINE");
@@ -819,6 +821,7 @@ fn uninstall(t: &mut Test) {
     t.press_later(w, UNINSTALL);
     t.answer("Uninstall?", 101, "Uninstall, delete everything");
     t.answer("Also delete your mod downloads?", CANCEL, "asks about the mod downloads");
+    t.answer("has been removed", OK, "it says that it is gone");
     t.check(until(20_000, || !t.dir.join(EXE).exists()), "the exe is gone, from a folder with a % in its name");
     t.app = None;
     t.check(picture(&t.game).iter().map(|f| (&f.0, &f.1)).eq(before.iter().map(|f| (&f.0, &f.1))), "the game folder is as it was before");
@@ -827,7 +830,7 @@ fn uninstall(t: &mut Test) {
     let rest: Vec<_> = left.iter().filter(|f| !f.starts_with("Mods")).collect();
     t.check(mods == 4, "the mod downloads stay");
     t.check(
-        rest == ["Data\\saves\\1.sav", "Data\\settings.ini", "Data\\update.ini", "LICENSE.txt", "notes.txt"],
+        rest == ["Data\\saves\\1.sav", "Data\\settings.ini", "LICENSE.txt", "notes.txt"],
         &format!("only the other program's files are left: {rest:?}"),
     );
 

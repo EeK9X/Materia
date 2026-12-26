@@ -309,9 +309,12 @@ impl Core {
     }
     /// Turns the mod on and puts it in the game when this mode uses it. Everything was checked before.
     pub fn enable_mod(&mut self, m: usize) -> Result<String, String> {
+        if let Some(why) = self.other_materia() {
+            return Err(why.into());
+        }
         let d = &MODS[m];
         let update = !self.vanilla() && (self.mod_on(m) || self.installed().has(m));
-        self.ini.set("Mods", d.id, "1");
+        self.put("Mods", d.id, "1");
         let mut notes = Notes::default();
         if self.vanilla() {
             self.apply_all().map_err(|e| format!("{}: {e}", d.name))?;
@@ -332,7 +335,10 @@ impl Core {
         if d.kind != Kind::Files {
             return Err(format!("{} can't be disabled here.", d.name));
         }
-        self.ini.set("Mods", d.id, "0");
+        if let Some(why) = self.other_materia() {
+            return Err(why.into());
+        }
+        self.put("Mods", d.id, "0");
         let mut notes = Notes::default();
         self.sync_mods(self.vanilla(), false, &mut notes).map_err(|e| format!("{}: {e}", d.name))?;
         Ok(format!("{} disabled.{}", d.name, notes.0))

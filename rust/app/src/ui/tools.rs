@@ -74,6 +74,9 @@ impl Main {
                 crate::output::open(&d);
             }),
             b(ID_USER, "My CVars", "ff7_cvars_user.txt: your own lines, applied last.", |s| {
+                if let Some(why) = s.core.other_materia() {
+                    return s.say("Not opened", why);
+                }
                 s.core.make_user_file();
                 s.open_text(&s.core.user_file());
             }),
@@ -125,6 +128,9 @@ impl Main {
     }
 
     fn anti_placebo(&mut self) {
+        if let Some(why) = self.core.other_materia() {
+            return self.say("Not turned on", why);
+        }
         let on = !self.core.test_on();
         let t = match (self.core.set_test(on), on) {
             (false, _) => "Could not write ff7_cvars_test.txt.",
@@ -283,12 +289,15 @@ impl Main {
         if id == HERE && !is_file(&self.core.ini.path) {
             return self.say("Press Apply once first", "It puts Materia's loader in the game, which shows the indicator.");
         }
+        if let Some(why) = self.core.other_materia().filter(|_| id == HERE) {
+            return self.say("Not turned on", why);
+        }
         let job = move |c: &mut Core| {
             if !c.switch_indicator(id == EVERYWHERE) {
                 return "Windows didn't allow the change: the DLSS indicator stays as it was.".to_string();
             }
             let value = if id == HERE { "1" } else { "0" };
-            if is_file(&c.ini.path) && !c.ini.set("Features", "DLSSIndicator", value) {
+            if is_file(&c.ini.path) && c.other_materia().is_none() && !c.put("Features", "DLSSIndicator", value) {
                 return format!("Could not write {}.", c.ini.path);
             }
             match id {

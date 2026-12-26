@@ -262,7 +262,7 @@ impl Core {
     /// The game's settings file names the preset in use; there is none before the first Apply.
     fn remember_preset(&self) {
         if exists(&self.ini.path) {
-            self.ini.set("Configurator", "Preset", &self.preset_id(self.base));
+            self.put("Configurator", "Preset", &self.preset_id(self.base));
         }
     }
     /// The settings stay; the selection becomes the preset they match, else Recommended.

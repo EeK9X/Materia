@@ -244,7 +244,7 @@ impl Core {
             return Err(format!("Could not start the game: {target}"));
         }
         // Looked at in the next start: did the loader run?
-        self.ini.set("Configurator", "LastLaunch", &now().to_string());
+        self.put("Configurator", "LastLaunch", &now().to_string());
         Ok(format!("Starting the game through {}...{note}", self.sys.store))
     }
     /// The flag for the store's address, and why. DX12 modes need none: without the loader the game starts in DX12 anyway.
