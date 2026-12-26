@@ -41,7 +41,7 @@ pub const GAME_SETTINGS: [&str; 2] = [output::LOADER_INI_NAME, output::USER_FILE
 pub const NEW_SETTINGS: &str = "[Materia]\r\n";
 
 /// On the About tab.
-pub const PREVIEW: &str = "Materia rewritten in Rust, to compare with the normal Materia. It hasn't been tried on many PCs yet. It has its own settings and updates, and it won't touch a game folder the normal Materia manages.";
+pub const PREVIEW: &str = "Materia rewritten in Rust, to compare with the normal Materia. So far only automatic tests have run it, not a real PC. It has its own settings and updates, and it leaves a game alone that the normal Materia manages.";
 
 /// The look saved in the settings.
 pub fn look(text: &str) -> (Mode, u32) {

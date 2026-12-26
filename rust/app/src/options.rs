@@ -793,7 +793,7 @@ pub static OPTS: &[Opt] = &[
     Opt {
         key: "Precache",
         page: Page::Performance,
-        label: "Pak precache speed (advanced)",
+        label: "Pak precache speed",
         help: "s.MaxIncomingRequestsToStall. Effect unproven; presets leave it alone.",
         tgt: Tgt::Run,
         modes: ALL,
@@ -926,7 +926,7 @@ pub static OPTS: &[Opt] = &[
     Opt {
         key: "Payload",
         page: Page::Fixes,
-        label: "Use Materia's graphics settings",
+        label: "Use Materia's settings",
         help: "Off skips every CVar file, to compare against the plain game.",
         tgt: Tgt::Loader,
         modes: ALL,

@@ -172,6 +172,8 @@ impl Main {
         let home = folder(&text(&s.home.dir));
         let saved = s.settings.unwrap_or_default();
         let app = if saved.trim().is_empty() { crate::NEW_SETTINGS.to_string() } else { saved.clone() };
+        // Restarting with administrator rights passes the tab along, an update doesn't.
+        let status = if s.updated && args.get("--tab").is_empty() { format!("Updated to {VERSION}.") } else { String::new() };
         let mut m = Main {
             host,
             up: Updater::new(host, &s.home),
@@ -191,7 +193,7 @@ impl Main {
             job: None,
             moving: Slot::default(),
             is_moving: false,
-            status: String::new(),
+            status,
             dirty: false,
             stash: None,
             note: String::new(),

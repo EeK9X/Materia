@@ -638,15 +638,16 @@ fn mods(t: &mut Test) {
 fn tools(t: &mut Test) {
     t.fresh("tools");
     t.settled("");
-    // Wine makes folder links only on its drive C.
-    let disk = if std::env::var_os("WINEPREFIX").is_some() { PathBuf::from("C:\\materia-test") } else { t.at("disk") };
+    let wine = std::env::var_os("WINEPREFIX").is_some();
+    let disk = t.at("disk");
     _ = fs::remove_dir_all(&disk);
     let cache = disk.join("local\\NVIDIA\\DXCache");
     write(cache.join("a.nvph"), "cache");
+    t.env.push(("MATERIA_TEST_LOCALAPPDATA", disk.join("local").display().to_string()));
     let dest = disk.join("fast disk");
     fs::create_dir_all(&dest).unwrap();
     t.env.push(("APPKIT_TEST_PICK", dest.display().to_string()));
-    t.env.push(("MATERIA_TEST_SLOW_CACHE_MS", "2500".into()));
+    t.env.push(("MATERIA_TEST_SLOW_CACHE_MS", "7000".into()));
     t.run(&[]);
     let w = t.window();
     t.press(w, APPLY, "Apply");
@@ -680,8 +681,13 @@ fn tools(t: &mut Test) {
     t.go(w, OPTIONS);
     t.press_later(w, UNINSTALL);
     t.answer("Try again when it's done", OK, "Uninstall waits for the cache");
-    t.answer("Shader cache", OK, "says when it is moved");
     let there = |d: &Path| picture(d).iter().any(|f| f.0.ends_with("a.nvph"));
+    if wine {
+        t.answer("wasn't moved", OK, "says that Wine can't link folders");
+        t.check(read(cache.join("a.nvph")) == "cache" && !there(&dest), "and the cache is where it was");
+        return;
+    }
+    t.answer("Shader cache", OK, "says when it is moved");
     t.check(there(&dest), "the cache is in the new folder");
     t.check(t.settings().contains("ShaderCacheMoved=1"), "and Materia knows that it moved it");
     t.go(w, TOOLS);
@@ -787,8 +793,14 @@ fn guard(t: &mut Test) {
     t.answer("Restore the game to vanilla?", OK, "Restore vanilla");
     t.dismiss(w);
     t.go(w, TOOLS);
-    t.press(w, TEST, "anti-placebo test");
-    t.dismiss(w);
+    t.press_later(w, TEST);
+    t.answer("Not turned on", OK, "the anti-placebo test stays off");
+    t.press_later(w, INDICATOR);
+    t.answer("DLSS indicator", 100, "the DLSS indicator asks where");
+    if let Some((d, _)) = t.dialog() {
+        post(d, WM_COMMAND, OK as usize, 0);
+        until(3000, || !is_window(d));
+    }
     t.go(w, OPTIONS);
     t.press_later(w, UNINSTALL);
     t.answer("Uninstall?", 101, "Uninstall");
@@ -876,16 +888,19 @@ fn update(t: &mut Test) {
     let w = t.window();
     t.go(w, ABOUT);
     t.press(w, UPDATE, "Check for updates");
-    t.check(until(8000, || t.drawn(w, TABS + 6)), "a newer version shows at the top");
+    t.check(until(8000, || t.drawn(w, UPDATE + 3)), "a newer version shows, with its notes");
     t.shot("about update");
     t.fits(w, "About with an update");
     t.press(w, UPDATE, "Install the update");
-    t.answer("Updated to", OK, "the new version starts and says so");
+    t.check(until(20_000, || !is_window(w)), "the old version closes");
+    let w = t.window();
+    t.shot("updated");
     let now = fs::read(t.dir.join(EXE)).unwrap();
     t.check(now == exe && fs::read(t.dir.join("materia_loader.dll")).unwrap() == new_dll, "the exe and the loader are the new ones");
     t.check(t.settings().contains("Later=5"), "the settings are as they were");
     t.app = None;
-    t.window();
+    post(w, WM_CLOSE, 0, 0);
+    t.check(until(5000, || !is_window(w)), "the new version closes");
 }
 fn renumber(exe: &[u8], from: &str, to: &str) -> Vec<u8> {
     let wide = |s: &str| s.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>();

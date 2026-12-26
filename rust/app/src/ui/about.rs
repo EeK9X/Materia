@@ -34,10 +34,15 @@ impl Main {
             ui.text(t, rect(40.0, y + 48.0 + i as f32 * 24.0, 430.0, 22.0), Font::Body, p.text2, LEFT);
         }
         let r = rect(492.0, y, 444.0, 136.0);
-        ui.card(r);
-        update::row(ui, ID_UPDATE, rect(r.x, r.y + 12.0, r.w, update::UPDATE_ROW_H), &mut self.up);
+        setup::card(ui, r, "This preview");
+        ui.text(crate::PREVIEW, rect(r.x + 16.0, y + 40.0, r.w - 32.0, 90.0), Font::Body, p.text2, WRAP);
 
-        let y = v.y + 168.0;
+        // As wide as the page: the line about a new version needs the room.
+        let r = rect(24.0, v.y + 168.0, 912.0, update::UPDATE_ROW_H + 8.0);
+        ui.card(r);
+        update::row(ui, ID_UPDATE, rect(r.x, r.y + 4.0, r.w, update::UPDATE_ROW_H), &mut self.up);
+
+        let y = v.y + 288.0;
         setup::card(ui, rect(24.0, y, 452.0, 204.0), "Links");
         let links = [
             ("Source code", REPO, "Opens the source code in your browser"),
@@ -65,9 +70,5 @@ impl Main {
         for (i, t) in CREDITS.iter().enumerate() {
             ui.text(t, rect(508.0, y + 42.0 + i as f32 * 31.0, 412.0, 20.0), Font::Body, p.text2, LEFT);
         }
-
-        let r = rect(24.0, v.y + 388.0, 912.0, 112.0);
-        setup::card(ui, r, "This preview");
-        ui.text(crate::PREVIEW, rect(40.0, r.y + 38.0, 880.0, 66.0), Font::Body, p.text2, WRAP);
     }
 }
