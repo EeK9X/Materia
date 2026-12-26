@@ -7,6 +7,7 @@ use crate::menu::gui::{Changes, Gui, View};
 use crate::menu::overlay::{MENU, Target, WHITE, takes_input};
 use crate::menu::window::PAGES;
 use crate::menu::{add_to_reshade, dxgi, reshade_is_open, window};
+use crate::safety::{Part, shielded, switch_on};
 use crate::win::{lock, sleep};
 use std::mem::ManuallyDrop;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
@@ -166,7 +167,7 @@ impl Shot {
                 TO_2020.map(|row| {
                     let light: f32 = row.iter().zip(linear).map(|(m, c)| m * c).sum::<f32>() * WHITE / 10000.0;
                     let p = light.powf(0.159_301_76);
-                    ((0.8359375 + 18.8515625 * p) / (1.0 + 18.6875 * p)).powf(78.84375)
+                    ((0.8359375 + 18.851_563 * p) / (1.0 + 18.6875 * p)).powf(78.84375)
                 })
             }
         }
@@ -182,7 +183,7 @@ impl Shot {
         if let Some(folder) = std::env::var_os("MENU_TEST_SHOTS").filter(|_| self.format == DXGI_FORMAT_R8G8B8A8_UNORM)
         {
             let mut file = format!("P6\n{WIDTH} {HEIGHT}\n255\n").into_bytes();
-            self.pixels.chunks_exact(4).for_each(|p| file.extend_from_slice(&p[..3]));
+            self.pixels.as_chunks::<4>().0.iter().for_each(|p| file.extend_from_slice(&p[..3]));
             std::fs::write(std::path::Path::new(&folder).join(name).with_extension("ppm"), file).unwrap();
         }
     }
@@ -522,6 +523,20 @@ fn dx11_swap_chain(game: &GameWindow) {
     assert!(is_open());
     present(&swap_chain);
     assert!(!is_open(), "and so does the key");
+
+    // An error in the menu while it is open: the game goes on without it, and has its keys and mouse back.
+    present(&swap_chain);
+    assert!(is_open());
+    let start = frames();
+    shielded(Part::Menu, || std::panic::resume_unwind(Box::new(())));
+    present(&swap_chain);
+    received();
+    input();
+    assert_eq!((received(), frames()), ((1, 1, 1), start));
+    assert_eq!(set_cursor(200, 200), (200, 200));
+    switch_on(Part::Menu);
+    present(&swap_chain);
+    assert!(!is_open());
 }
 
 // ---- Direct3D 12 ----
@@ -654,7 +669,7 @@ impl Dx12 {
                 Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
             };
             self.list.CopyTextureRegion(&to, 0, 0, 0, &from, None);
-            (ManuallyDrop::into_inner(to.pResource), ManuallyDrop::into_inner(from.pResource));
+            drop([ManuallyDrop::into_inner(to.pResource), ManuallyDrop::into_inner(from.pResource)]);
             self.change_state(texture, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COMMON);
             self.list.Close().unwrap();
             self.queue.ExecuteCommandLists(&[Some(self.list.cast().unwrap())]);

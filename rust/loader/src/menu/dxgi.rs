@@ -86,7 +86,7 @@ fn is_system(address: usize) -> bool {
 pub unsafe fn system_object<T: Interface>(object: Ptr) -> Option<T> {
     /// The table of what could be an object: it leads to code.
     fn table(object: usize) -> Option<usize> {
-        let pointer = |at: usize| (at % 8 == 0).then(|| peek::<usize>(at)).flatten();
+        let pointer = |at: usize| at.is_multiple_of(8).then(|| peek::<usize>(at)).flatten();
         let table = pointer(object)?;
         (!module_of(pointer(table)?).is_invalid()).then_some(table)
     }
@@ -352,12 +352,16 @@ unsafe extern "system" fn create_swap_chain_for_hwnd(
 pub fn install() {
     // Wait until the process has loaded a dxgi.dll by name (the game's import, or ReShade's or Luma's in the game
     // folder): loading the system's copy first could make a later load by name return it instead of theirs.
-    // SAFETY: a NUL-terminated name.
+    let loaded = || {
+        // SAFETY: a NUL-terminated name.
+        unsafe { GetModuleHandleW(w!("dxgi.dll")) }.is_ok()
+    };
     if !(0..12000).any(|_| {
-        unsafe { GetModuleHandleW(w!("dxgi.dll")) }.is_ok() || {
+        let loaded = loaded();
+        if !loaded {
             sleep(50);
-            false
         }
+        loaded
     }) {
         return logln!("menu: the game loaded no dxgi.dll; menu off");
     }

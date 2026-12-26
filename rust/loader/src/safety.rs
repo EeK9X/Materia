@@ -36,6 +36,11 @@ pub fn switch_off(part: Part) {
     OFF.fetch_or(1 << part as u32, Ordering::Relaxed);
 }
 
+#[cfg(test)]
+pub fn switch_on(part: Part) {
+    OFF.fetch_and(!(1 << part as u32), Ordering::Relaxed);
+}
+
 /// Runs a part's own work; `None` when it panicked now or before.
 pub fn shielded<R>(part: Part, work: impl FnOnce() -> R) -> Option<R> {
     if is_off(part) {

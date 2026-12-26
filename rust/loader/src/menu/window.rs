@@ -155,8 +155,8 @@ impl Window {
             (row.value, row.min, row.max) = (fov::value().round() as c_int, FOV_MIN as c_int, FOV_MAX as c_int);
         } else {
             let chosen = self.picked.get(id).copied().filter(|&c| c < option.ch.len()).unwrap_or(0);
-            row.choices = texts.choice_pointers.0.as_ptr();
-            row.choice_count = texts.choice_pointers.0.len() as c_int;
+            row.choices = texts.choices.0.as_ptr();
+            row.choice_count = texts.choices.0.len() as c_int;
             row.chosen = chosen as c_int;
             row.has_slider = option.ch.get(chosen).is_some_and(|c| c.lines.contains("{SCALE}")).into();
             row.max = largest_scale(option);
@@ -204,12 +204,11 @@ impl Window {
 struct Texts {
     label: CString,
     help: CString,
-    #[allow(dead_code)] // owns what `choice_pointers` points to
-    choices: Vec<CString>,
-    choice_pointers: Pointers,
+    choices: Pointers,
 }
+/// Texts that are never freed or changed.
 struct Pointers(Vec<*const c_char>);
-// SAFETY: they point into `Texts::choices` beside them, which never changes.
+// SAFETY: plain addresses of such texts.
 unsafe impl Send for Pointers {}
 // SAFETY: as above.
 unsafe impl Sync for Pointers {}
@@ -220,9 +219,12 @@ fn texts() -> &'static [Texts] {
     static TEXTS: OnceLock<Vec<Texts>> = OnceLock::new();
     TEXTS.get_or_init(|| {
         let of = |option: &Opt| {
-            let choices: Vec<_> = option.ch.iter().map(|c| c_text(cut(c.label, " (box below)"))).collect();
-            let choice_pointers = Pointers(choices.iter().map(|c| c.as_ptr()).collect());
-            Texts { label: c_text(cut(option.label, " (")), help: c_text(option.help), choices, choice_pointers }
+            let choices = option.ch.iter().map(|c| c_text(cut(c.label, " (box below)")).into_raw().cast_const());
+            Texts {
+                label: c_text(cut(option.label, " (")),
+                help: c_text(option.help),
+                choices: Pointers(choices.collect()),
+            }
         };
         OPTS.iter().map(of).collect()
     })
