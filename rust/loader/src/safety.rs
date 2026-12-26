@@ -31,6 +31,11 @@ pub fn is_off(part: Part) -> bool {
     OFF.load(Ordering::Relaxed) & (1 << part as u32) != 0
 }
 
+/// Switches a part off for the rest of the session: it can't work here.
+pub fn switch_off(part: Part) {
+    OFF.fetch_or(1 << part as u32, Ordering::Relaxed);
+}
+
 /// Runs a part's own work; `None` when it panicked now or before.
 pub fn shielded<R>(part: Part, work: impl FnOnce() -> R) -> Option<R> {
     if is_off(part) {
@@ -39,7 +44,7 @@ pub fn shielded<R>(part: Part, work: impl FnOnce() -> R) -> Option<R> {
     match catch_unwind(AssertUnwindSafe(work)) {
         Ok(result) => Some(result),
         Err(payload) => {
-            OFF.fetch_or(1 << part as u32, Ordering::Relaxed);
+            switch_off(part);
             std::mem::forget(payload); // dropping it could panic again
             crate::logln!("internal: {part:?} stopped after an error; the game goes on without it");
             None

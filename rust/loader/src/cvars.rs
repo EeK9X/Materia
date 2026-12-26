@@ -120,7 +120,7 @@ impl Payload {
 }
 
 /// Text of a file in UTF-8 (with or without BOM) or UTF-16 (Notepad's "Unicode").
-fn decode(bytes: &[u8]) -> String {
+pub fn decode(bytes: &[u8]) -> String {
     let utf16 = |from: fn([u8; 2]) -> u16, rest: &[u8]| {
         String::from_utf16_lossy(&rest.as_chunks().0.iter().copied().map(from).collect::<Vec<_>>())
     };
@@ -133,15 +133,15 @@ fn decode(bytes: &[u8]) -> String {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-struct Line<'a> {
-    name: &'a str,
-    value: &'a str,
-    once: bool,
+pub struct Line<'a> {
+    pub name: &'a str,
+    pub value: &'a str,
+    pub once: bool,
 }
 
 /// Reads "name value", "name=value" and "once: name value" lines. ';', '#', '//' and '[' start comment lines; " ;",
 /// " #" and " //" start inline comments.
-fn parse(text: &str) -> Vec<Line<'_>> {
+pub fn parse(text: &str) -> Vec<Line<'_>> {
     const BLANK: [char; 2] = [' ', '\t'];
     let comment = |rest: &str| rest.starts_with([';', '#']) || rest.starts_with("//");
     text.split(['\r', '\n'])
