@@ -16,7 +16,6 @@ START
    - "Windows protected your PC": More info, Run anyway (the files aren't code-signed).
    - Game in Program Files: say Yes to restart as administrator.
 3. Game launch options: leave them empty, or -dx11. Materia sets the mode itself. On the first DX11 launch Steam asks to allow -dx11; once the loader is confirmed, launches skip that. Remove FFVIIHook (Materia offers to) and UE4SS.
-Coming from FF7R Configurator 3.x: say Yes when Materia offers to move the old files aside (to materia\old).
 
 
 MODS

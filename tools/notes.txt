@@ -1,5 +1,1 @@
-- Uninstall, updates and Apply take more care with files that aren't Materia's: your own files in its folders stay
-- Deleting your Mods folder during Uninstall now sends it to the Recycle Bin
-- Keeping a settings copy in a folder that already holds one moves the older copy aside
-- Materia stops and says so when it can't read or back up a settings file
-- Security improvements
+- Uninstall, the in-game window and Restart as administrator take more care with your settings
