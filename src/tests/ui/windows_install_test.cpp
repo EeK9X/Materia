@@ -6,6 +6,7 @@
 // Presses the real Install... button, picks the file in the real file dialog and waits for Materia's question. Each step
 // must be answered within a minute, with the window responsive all along. Exit code: the number of failed checks.
 #include <windows.h>
+#include <commctrl.h>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -75,6 +76,18 @@ static bool until(HWND main, const wstr& want, bool there, DWORD& slow) {
     }
     return false;
 }
+// The lowest text pixel of a graphics mode's description, from its row's top (a row is 54 high at 100%).
+static double description_bottom(HWND main, const wchar_t* mode) {
+    HWND b = button(main, mode); RECT r = {}; if (!b || !GetWindowRect(b, &r) || r.bottom - r.top < 40) return -1;
+    const double u = (r.bottom - r.top) / 54.0; const int x0 = r.left + (int)(42 * u), x1 = x0 + (int)(300 * u);
+    auto lum = [](COLORREF c) { return (GetRValue(c) * 3 + GetGValue(c) * 6 + GetBValue(c)) / 10; };
+    HDC dc = GetDC(nullptr); const int bg = lum(GetPixel(dc, x0 - 2, r.bottom - (int)(4 * u))); int low = -1;
+    for (int y = r.bottom - 1; y > r.top + (r.bottom - r.top) / 2 && low < 0; --y)
+        for (int x = x0; x < x1 && low < 0; ++x) if (abs(lum(GetPixel(dc, x, y)) - bg) > 40) low = y;
+    ReleaseDC(nullptr, dc);
+    return low < 0 ? -1 : (low - r.top) / u;
+}
+static void tab(HWND main, int i) { SendMessageW(FindWindowExW(main, nullptr, L"MateriaNav", nullptr), TCM_SETCURFOCUS, i, 0); Sleep(500); }
 int wmain(int argc, wchar_t** argv) {
     if (argc < 6) return 99;
     const wstr exe = argv[1], dir = exe.substr(0, exe.find_last_of(L'\\') + 1);
@@ -94,6 +107,11 @@ int wmain(int argc, wchar_t** argv) {
     check(main != nullptr, "opens");
     if (!main) { TerminateProcess(g_proc, 1); return g_fail; }
     Sleep(2000);
+    // Windows' own font needs a taller line than Wine's: "settings." has a letter that reaches below the line, "better tested." has none.
+    tab(main, 0);
+    const double tail = description_bottom(main, L"DX12, no mods"), flat = description_bottom(main, L"DX12 + Luma (experimental)");
+    check(flat > 0 && tail - flat > 2, "Setup: mode descriptions show whole letters", L"tail " + std::to_wstring(tail) + L", line " + std::to_wstring(flat));
+    tab(main, 1);
     struct Step { int file; const wchar_t* expect; int answer; const char* name; } steps[] = {
         { 4, L"Luma", IDCANCEL, "Luma zip, first time" }, { 4, L"You already have", IDCANCEL, "the same Luma zip again: keep mine" },
         { 4, L"You already have", IDOK, "the same Luma zip again: replace anyway" }, { 5, L"ReShade", IDCANCEL, "ReShade's setup" },
@@ -175,6 +193,26 @@ int wmain(int argc, wchar_t** argv) {
         check(code == 0 && exists(picked + L"\\Luma\\dxgi.dll"), "a linked mod folder is in use and stays", wstr(a) + L" " + std::to_wstring(code));
     }
     check(!exists(picked + L"\\Async"), "the empty mod folders are gone");
+    // DLLs beside Materia.exe with the names of Windows' own: not even looked at. These are no DLLs at all, so a start that
+    // used one would fail. The folder has a % in its name: Uninstall still removes the exe once Materia has exited.
+    const wstr odd = dir + L"..\\Materia 100%OS%\\";
+    CreateDirectoryW(odd.c_str(), nullptr); CopyFileW(exe.c_str(), (odd + L"Materia.exe").c_str(), FALSE);
+    auto run_odd = [&](const wchar_t* a) {
+        wstr c = L"\"" + odd + L"Materia.exe\" --dir \"" + argv[2] + L"\\.\" --docs \"" + argv[3] + L"\\.\" " + a;
+        STARTUPINFOW s = { sizeof(s) }; PROCESS_INFORMATION p = {}; DWORD code = 1;
+        if (CreateProcessW((odd + L"Materia.exe").c_str(), &c[0], nullptr, nullptr, FALSE, 0, nullptr, odd.c_str(), &s, &p)) { WaitForSingleObject(p.hProcess, 60000); GetExitCodeProcess(p.hProcess, &code); CloseHandle(p.hThread); CloseHandle(p.hProcess); }
+        return code;
+    };
+    SetErrorMode(SEM_FAILCRITICALERRORS);
+    for (const wchar_t* n : { L"bcrypt.dll", L"uxtheme.dll", L"wintrust.dll", L"crypt32.dll", L"gdiplus.dll", L"comctl32.dll", L"dwmapi.dll", L"version.dll" }) {
+        HANDLE f = CreateFileW((odd + n).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr); DWORD w = 0;
+        WriteFile(f, "no DLL", 6, &w, nullptr); CloseHandle(f);
+        check(run_odd(L"--status") == 0, "a DLL lying beside Materia.exe is never loaded", n);
+        DeleteFileW((odd + n).c_str());
+    }
+    check(run_odd(L"--uninstall delete") == 0, "Uninstall from the command line");
+    for (int t = 0; t < 20000 && exists(odd + L"Materia.exe"); t += 250) Sleep(250);   // the folder keeps the log of command-line runs
+    check(!exists(odd + L"Materia.exe"), "Uninstall removes Materia.exe from a folder with a % in its name");
     // Work that never seems to end: the window shows and answers, and X offers a way out.
     SetEnvironmentVariableW(L"MATERIA_TEST_SLOW_MS", L"60000"); cmd = cmd0;
     if (CreateProcessW(exe.c_str(), &cmd[0], nullptr, nullptr, FALSE, 0, nullptr, dir.c_str(), &si, &pi)) {

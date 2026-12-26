@@ -3334,6 +3334,16 @@ int wmain(int argc, wchar_t** argv) {
         ini_str(L"Configurator", L"Upscale", L"", v, 64);
         CHECK(!wcscmp(v, L"Custom (box below)") && ini_int(L"Configurator", L"RenderScale", 0) == 50, "render scale saved for Materia");
         CHECK(strstr(g_win_note, "next start") != nullptr, "no game: note says next start (%s)", g_win_note);
+        {                                                                 // a settings file that can't be read: here one past the 4 MB limit
+            auto put = [](const std::string& d) { HANDLE h = CreateFileW(L"ff7_cvars_dx11.txt", GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr); DWORD w = 0; WriteFile(h, d.data(), (DWORD)d.size(), &w, nullptr); CloseHandle(h); };
+            const std::string big = f + std::string(5 << 20, ';');
+            put(big);
+            win_commit(fc, 0, 0);
+            CHECK(strstr(g_win_note, "Could not save") != nullptr, "settings file that can't be read: says so (%s)", g_win_note);
+            WIN32_FILE_ATTRIBUTE_DATA fa = {}; GetFileAttributesExW(L"ff7_cvars_dx11.txt", GetFileExInfoStandard, &fa);
+            CHECK(!f.empty() && fa.nFileSizeLow == big.size(), "and every other setting in it is still there");
+            put(f);
+        }
         win_commit(fc, 0, 0);
         f.clear(); if (read_whole(L"ff7_cvars_dx11.txt", b, n)) { f.assign(b, n); free(b); }
         CHECK(f.find("MaxFPS") == std::string::npos && f.find("Frame rate cap") == std::string::npos && f.find("r.VSync 1") != std::string::npos, "game-default choice removes its block");

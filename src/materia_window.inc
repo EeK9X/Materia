@@ -176,6 +176,10 @@ static bool payload_update(const wchar_t* path, int i, int c, const std::string&
     char* buf = nullptr; long n = 0;
     std::string in;
     if (read_whole(path, buf, n)) { in.assign(buf, (size_t)n); free(buf); }
+    else {                                                            // there, but not readable now: never replaced by this one option
+        WIN32_FILE_ATTRIBUTE_DATA fa;
+        if (GetFileAttributesExW(path, GetFileExInfoStandard, &fa) && (fa.nFileSizeLow || fa.nFileSizeHigh)) return false;
+    }
     char lab[96], chl[96]; u8(OPTS[i].label, lab, 96); u8(OPTS[i].ch[c].label, chl, 96);
     std::string tag = std::string("; ") + lab + ":";
     std::string out;

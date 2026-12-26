@@ -417,7 +417,8 @@ printf MYDXGI2 > $G/dxgi.dll
 run --mod-install RenoDX --allow-unverified --stack DX12
 run --uninstall-game --stack DX12
 check "T15 rc 0" '[ $RC -eq 0 ]'
-check "T15 loader, mods and settings gone" '[ "$(cat $G/xinput1_3.dll)" = xxFFVIIHookxx -a ! -e $G/version.dll -a ! -e $G/d3d12.dll -a ! -e $G/renodx-ff7remake.addon64 -a ! -e $G/ff7r_loader.ini -a ! -e $G/ff7_cvars_dx12.txt -a ! -e $G/materia/installed.txt ]'
+check "T15 loader, mods and settings gone" '[ "$(cat $G/xinput1_3.dll)" = xxFFVIIHookxx -a ! -e $G/version.dll -a ! -e $G/d3d12.dll -a ! -e $G/renodx-ff7remake.addon64 -a ! -e $G/ff7r_loader.ini -a ! -e $G/ff7_cvars_dx11.txt -a ! -e $G/materia/installed.txt ]'
+check "T15 your own ff7_cvars_dx12.txt from T13 is back" '[ "$(cat $G/ff7_cvars_dx12.txt)" = "$(printf "r.Mine 1\r\n")" -a ! -e $G/ff7_cvars_dx12.txt.bak ]'
 check "T15 original put back" '[ "$(cat $G/dxgi.dll)" = MYDXGI2 ]'
 check "T15 set-aside files stay" 'ls $G/materia/set-aside/*/Paks/other_P.pak >/dev/null'
 check "T15 ~mods clean" '[ -z "$(ls "$PK" 2>/dev/null)" ]'
@@ -1254,6 +1255,105 @@ printf h > "$DL/n/include/sl.h"; printf b > "$DL/n/build.bat"; printf e > "$DL/n
 mx --add "$(dw "$DL/n")"
 check "T61 an SDK: only the DLLs the game can use" '[ $RC -eq 0 -a "$(cd "$MX/Mods/NVIDIA" && find . -type f | sort | tr "\n" " ")" = "./n/bin/x64/nvngx_dlss.dll ./n/bin/x64/sl.interposer.dll " ]'
 mx --add "$(dw "$DL/n")"; check "T61 the same SDK again" '[ $RC -eq 0 ] && compared "same files"'
+
+echo "== T62 Materia's list in the game folder can't lead it to files outside the game's folders"
+fresh t62; mx --apply; IL="$GX/materia/installed.txt"
+printf precious > "$T/t62/precious.txt"; printf kept > "$T/t62/kept.txt"; printf mine > "$GX/ReShade.ini"
+UPS='..\\..\\..\\..'
+{ printf 'F\tLuma\tG\\'"$UPS"'\\precious.txt\t%s\r\n' "$(printf precious | sha256sum | cut -c1-64)"; printf 'F\tLuma\tG\\'"$UPS"'\\kept.txt\t00\r\n'
+  printf 'F\t'"$UPS"'\tG\\a.dll\t00\r\nF\tLuma\tG\t00\r\nF\tLuma\t\t00\r\nF\tLuma\tX\\b.dll\t00\r\nB\tG\\back.txt\t'"$UPS"'\\..\\kept.txt\r\nB\tP\r\nB\t\tbackup\\x\r\nR\t'"$UPS"'\\..\\rs\r\n'; } >> "$IL"
+mx --apply; check "T62 Apply still works" '[ $RC -eq 0 ] && grep -q "xinput1_3.dll" "$IL"'
+check "T62 the lines that lead elsewhere are gone from the list" '! grep -q "\.\.\|b.dll" "$IL"'
+mx --uninstall-game; check "T62 files outside the game are untouched after Uninstall" '[ $RC -eq 0 -a "$(cat "$T/t62/precious.txt")" = precious -a "$(cat "$T/t62/kept.txt")" = kept -a ! -e "$T/t62/rs" -a "$(cat "$GX/ReShade.ini")" = mine ]'
+
+echo "== T63 a list that can't be read is never replaced: it knows where the game's originals are"
+fresh t63; mx --apply; IL="$GX/materia/installed.txt"; truncate -s 300M "$IL"
+mx --apply; check "T63 Apply says so" '[ $RC -ne 0 -a "$(stat -c %s "$IL")" = 314572800 ] && grep -q "Could not read .*installed.txt" $T/cli.log'
+rm -f "$IL"
+
+echo "== T64 another portable program in Materia's folder keeps its Data folder and files"
+fresh t64; mx --apply; mkdir -p "$MX/Data/update" "$MX/Data/saves"; mkdir -p "$MX/Data/update/"{old,new}; printf new | tee "$MX/Data/update/new.exe" "$MX/Data/update/old/a.exe" > "$MX/Data/update/new/a.exe"; printf '[Update]\r\nChannel=Stable\r\n' > "$MX/Data/update.ini"
+printf s > "$MX/Data/settings.ini"; printf s > "$MX/Data/saves/1.sav"; printf theirs > "$MX/version.dll"; printf MIT > "$MX/LICENSE.txt"
+mx --status; check "T64 a start leaves its update.ini alone" '[ $RC -eq 0 -a -f "$MX/Data/update.ini" ]'
+export MATERIA_SETTINGS_COPY="$(dw "$T/t64/copy")"
+mx --uninstall delete
+check "T64 Uninstall takes only Materia's files" '[ $RC -eq 0 -a ! -e "$MX/Data/Materia.ini" -a ! -e "$MX/Data/checked.txt" ] && [ "$(cd "$MX/Data" && find . -type f | sort | tr "\n" " ")" = "./saves/1.sav ./settings.ini ./update.ini ./update/new.exe ./update/new/a.exe ./update/old/a.exe " ]'
+check "T64 its version.dll and LICENSE.txt too" '[ "$(cat "$MX/version.dll")" = theirs -a "$(cat "$MX/LICENSE.txt")" = MIT ]'
+unset MATERIA_SETTINGS_COPY
+
+echo "== T65 an update leaves another program's files alone, and one cut short is put right"
+fresh t65; mx --apply; UP=$T/upd65; mkdir -p $UP; printf MIT > "$MX/LICENSE.txt"; printf 'GNU GENERAL PUBLIC LICENSE' > $T/gpl; printf 'readme 9.9.9' > $T/readme-next.txt; printf old > "$MX/Materia README.txt"
+mkzip $UP/Materia-9.9.9-portable.zip "Materia.exe=$B/fixtures/update/Materia.exe" "version.dll=$M/version.dll" "Materia README.txt=$T/readme-next.txt" "LICENSE.txt=$T/gpl"
+mkzip $UP/Materia-9.9.8-portable.zip "Materia README.txt=$T/readme-next.txt"
+python3 -I "$(dirname "$0")/update_server.py" $UP 18434 & S4=$!; sleep 1
+upd(){ latest $UP $1 Materia-$1-portable.zip $(sha256sum $UP/Materia-$1-portable.zip | cut -c1-64); mx --install-update --update-base http://127.0.0.1:18434/; }
+export MATERIA_TEST_STOP=after-first-move; upd 9.9.9; unset MATERIA_TEST_STOP
+check "T65 cut short: Materia.exe is still there and the old one" '[ $RC -eq 99 ] && cmp -s "$MX/Materia.exe" $M/Materia.exe && [ ! -e "$MX/version.dll" -o ! -e "$MX/Materia README.txt" ]'
+upd 9.9.8                                                                  # refused: it has no Materia.exe; what was moved out goes back first
+check "T65 the files it had moved out are back" '[ $RC -ne 0 ] && cmp -s "$MX/version.dll" $M/version.dll && [ "$(cat "$MX/Materia README.txt")" = old -a ! -e "$MX/Data/update" ]'
+export MATERIA_TEST_STOP=before-exe; upd 9.9.9; unset MATERIA_TEST_STOP
+check "T65 cut short later: other files are new, Materia.exe is not" '[ $RC -eq 99 -a "$(cat "$MX/Materia README.txt")" = "readme 9.9.9" ] && cmp -s "$MX/Materia.exe" $M/Materia.exe'
+mkdir "$MX/x"; mv "$MX/Materia README.txt" "$MX/x/"; mkdir -p "$MX/Materia README.txt/in"; upd 9.9.8    # its place is taken: it can't go back
+check "T65 a file that can't go back is kept" '[ $RC -ne 0 ] && grep -q "Could not put back" $T/cli.log && [ "$(cat "$MX/Data/update/old/Materia README.txt")" = old ]'
+rm -r "$MX/Materia README.txt"; mv "$MX/x/Materia README.txt" "$MX/"; rmdir "$MX/x"; upd 9.9.8
+check "T65 the next try puts the old version's files back" '[ "$(cat "$MX/Materia README.txt")" = old -a ! -e "$MX/Data/update" ]'
+printf broken > $T/broken.exe; mkzip $UP/Materia-9.9.7-portable.zip "Materia.exe=$T/broken.exe" "version.dll=$T/broken.exe" "Materia README.txt=$T/readme-next.txt"; upd 9.9.7
+check "T65 a new version that doesn't start: the old one is back, whole" '[ $RC -ne 0 ] && grep -q "was put back" $T/cli.log && cmp -s "$MX/Materia.exe" $M/Materia.exe && cmp -s "$MX/version.dll" $M/version.dll && [ "$(cat "$MX/Materia README.txt")" = old -a ! -e "$MX/Materia.old.exe" -a ! -e "$MX/Data/update" ]'
+upd 9.9.9
+for i in $(seq 1 60); do [ ! -e "$MX/Materia.old.exe" ] && grep -q "^updated:" "$MX/materia_cli.log" 2>/dev/null && break; sleep 1; done
+check "T65 updated, the other program's LICENSE.txt is as it was" 'cmp -s "$MX/Materia.exe" $B/fixtures/update/Materia.exe && [ "$(cat "$MX/Materia README.txt")" = "readme 9.9.9" -a "$(cat "$MX/LICENSE.txt")" = MIT ]'
+kill $S4 2>/dev/null; wait $S4 2>/dev/null
+
+echo "== T66 Uninstall keeps a mod file you replaced by hand"
+fresh t66; mx --apply; luma3 "$MX/Mods/Luma"; mx --mod-install Luma --allow-unverified --stack DX11
+printf MYOWN > "$GX/dxgi.dll"; mx --mod-remove Luma --stack DX11; mx --uninstall-game
+check "T66 it is in set-aside" '[ $RC -eq 0 -a "$(cat "$GX/materia/set-aside/G/dxgi.dll")" = MYOWN -a ! -e "$GX/materia/keep" ]'
+
+echo "== T67 Uninstall removes only the ff7 files Materia makes, and your own settings files come back"
+fresh t67; printf 'r.Mine 1' > "$GX/ff7_cvars_dx12.txt"; printf note > "$GX/ff7_notes.txt"; mkdir -p "$GX/ff7r_save_editor"; printf e > "$GX/ff7r_save_editor/a.txt"
+mx --apply; check "T67 your file is kept as .bak" '[ $RC -eq 0 -a "$(cat "$GX/ff7_cvars_dx12.txt.bak")" = "r.Mine 1" ] && grep -q "saved as ff7_cvars_dx12.txt.bak" $T/cli.log'
+printf 'r.Mine 2' > "$GX/ff7_cvars_dx12.txt"; mx --apply
+check "T67 a second one is kept too" '[ $RC -eq 0 -a "$(cat "$GX/ff7_cvars_dx12.txt.bak")" = "r.Mine 1" -a "$(cat "$GX/ff7_cvars_dx12.txt.bak.2")" = "r.Mine 2" ]'
+truncate -s 300M "$GX/ff7_cvars_dx12.txt"; mx --apply
+check "T67 one that can't be read is left alone" '[ $RC -ne 0 -a "$(stat -c %s "$GX/ff7_cvars_dx12.txt")" = 314572800 ]'; rm -f "$GX/ff7_cvars_dx12.txt"
+mx --apply; mx --uninstall-game
+check "T67 Uninstall: your file is back, other programs' files are untouched" '[ $RC -eq 0 -a "$(cat "$GX/ff7_cvars_dx12.txt")" = "r.Mine 1" -a "$(cat "$GX/ff7_notes.txt")" = note -a -f "$GX/ff7r_save_editor/a.txt" -a ! -e "$GX/ff7_cvars_dx11.txt" -a ! -e "$GX/ff7_cvars_user.txt" -a ! -e "$GX/ff7r_loader.ini" ]'
+
+echo "== T68 Engine.ini and the game's options file: never without a backup, never half written"
+fresh t68; rm -f "$E" "$E.ff7r-backup"; printf '[Mine]\r\na=1\r\n' > "$E"; cp "$E" $T/engine.mine
+ln -s "$T/t68/nowhere/x" "$E.ff7r-backup"; mx --apply --stack DX12
+check "T68 no backup possible: left as it is" '[ $RC -ne 0 ] && cmp -s "$E" $T/engine.mine && grep -q "Could not back up .*Engine.ini" $T/cli.log'
+rm -f "$E.ff7r-backup"; I1=$(stat -c %i "$E"); ln "$E" $T/engine.hold; mx --apply --stack DX12
+check "T68 written beside it, then swapped in" '[ $RC -eq 0 -a "$(stat -c %i "$E")" != $I1 -a ! -e "$E.tmp" ] && cmp -s $T/engine.hold $T/engine.mine && cmp -s "$E.ff7r-backup" $T/engine.mine'
+rm -f $T/engine.hold; truncate -s 300M "$E"; mx --uninstall-game
+check "T68 Uninstall keeps the backup while Engine.ini can't be put right" '[ $RC -ne 0 -a -f "$E.ff7r-backup" ]'
+rm -f "$E" "$E.ff7r-backup"; printf '\376\377\0[\0M\0]\0\r\0\n' > "$E"; cp "$E" $T/engine.be; mx --apply --stack DX12
+check "T68 an encoding Materia doesn't know: left as it is" '[ $RC -ne 0 ] && cmp -s "$E" $T/engine.be && grep -q "encoding" $T/cli.log'
+mx --uninstall-game; check "T68 Uninstall doesn't need it when nothing in it is Materia's" '[ $RC -eq 0 ] && cmp -s "$E" $T/engine.be'; rm -f "$E" "$E.ff7r-backup"
+rm -f "$SV/ff7remakedevice.sav.ff7r-backup"; cp $T/sav.before "$SV/ff7remakedevice.sav"; ln -s "$T/t68/nowhere/x" "$SV/ff7remakedevice.sav.ff7r-backup"; mx --apply --stack DX12 --set GameMenu=1
+check "T68 no backup of the options file possible: left as it is" 'cmp -s "$SV/ff7remakedevice.sav" $T/sav.before'; rm -f "$SV/ff7remakedevice.sav.ff7r-backup"
+
+echo "== T69 a settings copy never replaces another copy's settings"
+fresh t69; mx --apply; SC9="$T/t69/copy"; mkdir -p "$SC9"; printf '[Preset1]\r\nName=Old one\r\n' > "$SC9/Materia.ini"; printf old > "$SC9/ff7r_loader.ini"
+mx --settings-copy "$(dw "$SC9")"
+check "T69 Settings copy: the older settings are in a folder of their own" '[ $RC -eq 0 ] && grep -q "Old one" "$SC9/Older settings "*/Materia.ini && [ "$(cat "$SC9/Older settings "*/ff7r_loader.ini)" = old ] && ! grep -q "Old one" "$SC9/Materia.ini"'
+SCB="$T/t69/blocked"; mkdir -p "$SCB"; printf '[Preset1]\r\nName=Old one\r\n' > "$SCB/Materia.ini"; printf old > "$SCB/ff7r_loader.ini"
+"$WINE" cmd.exe /c "ping -n 15 127.0.0.1 >nul <$(dw "$SCB/Materia.ini")" & HOLD=$!; sleep 2      # a program has the file open
+mx --settings-copy "$(dw "$SCB")"; wait $HOLD
+check "T69 one that can't all move aside stays whole" '[ $RC -ne 0 -a "$(cat "$SCB/ff7r_loader.ini")" = old -a "$(ls "$SCB" | wc -l)" -eq 2 ] && grep -q "Old one" "$SCB/Materia.ini"'
+mx --settings-copy "$(dw "$SC9")"; mx --apply; mx --settings-copy "$(dw "$SC9")"; check "T69 its own copy is just updated" '[ $RC -eq 0 -a $(ls -d "$SC9/Older settings "* | wc -l) -eq 1 ]'
+fresh t69b; mx --apply; mkdir -p "$T/t69b/copy"; printf '[Preset1]\r\nName=Old one\r\n' > "$T/t69b/copy/Materia.ini"; export MATERIA_SETTINGS_COPY="$(dw "$T/t69b/copy")"
+mx --uninstall keep
+check "T69 Uninstall and keep my settings: the older ones stay too" '[ $RC -eq 0 ] && grep -q "Old one" "$T/t69b/copy/Older settings "*/Materia.ini && [ -f "$T/t69b/copy/ff7r_loader.ini" ]'
+unset MATERIA_SETTINGS_COPY
+
+echo "== T70 Install: a download that links to another folder is refused, and that folder is untouched"
+fresh t70; mx --apply; OUT="$T/t70/outside"; mkdir -p "$OUT"; printf precious > "$OUT/keep.txt"; luma3 "$MX/Mods/dl"; ln -s "$OUT" "$MX/Mods/dl/extra"
+mx --add "$(dw "$MX/Mods/dl")"
+check "T70 a link inside" '[ $RC -ne 0 -a "$(cat "$OUT/keep.txt")" = precious -a -f "$MX/Mods/dl/dxgi.dll" -a ! -e "$MX/Mods/_adding" ] && grep -q "link to another folder" $T/cli.log'
+rm "$MX/Mods/dl/extra"; luma3 "$OUT"; ln -s "$OUT" "$MX/Mods/dl2"; mx --add "$(dw "$MX/Mods/dl2")"
+check "T70 the folder is itself a link" '[ $RC -ne 0 -a "$(cat "$OUT/keep.txt")" = precious -a -f "$OUT/dxgi.dll" ]'
+mx --add "$(dw "$MX/Mods/dl")"; check "T70 without links it goes in" '[ $RC -eq 0 -a -f "$MX/Mods/Luma/dxgi.dll" ]'
 
 echo; echo "TOTAL FAILURES: $FAIL"
 [ $FAIL -eq 0 ]
