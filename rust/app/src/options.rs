@@ -832,7 +832,7 @@ pub static OPTS: &[Opt] = &[
     Opt {
         key: "ConsoleInput",
         page: Page::Fixes,
-        label: "Freeze game controls in console",
+        label: "Freeze controls in console",
         help: "Your character stays still while you type in the console.",
         tgt: Tgt::Loader,
         modes: ALL,
@@ -952,7 +952,7 @@ pub static OPTS: &[Opt] = &[
     Opt {
         key: "OwnMenu",
         page: Page::Fixes,
-        label: "Materia menu in game (experimental)",
+        label: "In-game menu (experimental)",
         help: "Experimental. Opens Materia's settings in game with a key, no ReShade needed.",
         tgt: Tgt::Loader,
         modes: ALL,

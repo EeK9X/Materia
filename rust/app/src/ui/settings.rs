@@ -13,9 +13,9 @@ const ID_OPT_RESET: u32 = 500;
 
 const ROW: f32 = 40.0;
 const COL: f32 = 424.0;
-const LABEL: f32 = 190.0;
-const FIELD_X: f32 = 234.0;
-const FIELD: f32 = 190.0;
+const LABEL: f32 = 193.0;
+const FIELD_X: f32 = 226.0;
+const FIELD: f32 = 198.0;
 
 const KEYS: [&str; 31] = [
     "None", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12", "NumPlus", "NumMinus", "Num0", "Num1",
@@ -52,6 +52,25 @@ fn help(i: usize) -> String {
         t += &format!(" Used in: {}.", used.join(", "));
     }
     t
+}
+
+/// A choice as its box shows it. The files keep the label, which has to stay what the normal Materia writes.
+fn shown(label: &str) -> &str {
+    match label {
+        "Auto (for the render scale)" => "Auto (by render scale)",
+        "L (Transformer 2, Ultra Perf.)" => "L (for Ultra Perf.)",
+        "120 fps (max, for 144 Hz+ VRR)" => "120 fps (144 Hz+ VRR)",
+        "116 fps (120 Hz VRR displays)" => "116 fps (120 Hz VRR)",
+        "On (recommended, with VRR too)" => "On (recommended)",
+        "Off (lowest latency, tears)" => "Off (tears)",
+        "Native 100% (dynamic off)" => "Native (dynamic off)",
+        "On at launch (if supported)" => "On at launch",
+        "Borderless (game default)" => "Borderless (default)",
+        "Game default (render thread)" => "Default (render thread)",
+        "Keep running (game default)" => "Keep running (default)",
+        "Backup patterns (experimental)" => "Backup patterns",
+        l => l,
+    }
 }
 
 impl Main {
@@ -135,17 +154,14 @@ impl Main {
                 let ink = if !on { p.text3 } else if off { p.warning } else { p.text };
                 ui.text(o.label, label, Font::Body, ink, LEFT);
                 if off {
-                    let b = rect(r.x + LABEL + 6.0, r.y + 6.0, 28.0, 28.0);
+                    let b = rect(r.x + LABEL + 2.0, r.y + 6.0, 28.0, 28.0);
                     if reset_button(ui, ID_OPT_RESET + i as u32, b) {
                         self.core.sel[i] = base;
                         self.changed(format!("{} is back to the preset value.", o.label));
                     }
-                    ui.tip("Back to the preset's value.");
+                    ui.tip(&format!("Back to the preset's value: {}.", o.ch[base].label));
                 }
-                let marked: Vec<String> = (o.ch.iter().enumerate())
-                    .map(|(k, c)| if k == base { format!("{}  (preset)", c.label) } else { c.label.into() })
-                    .collect();
-                let items: Vec<&str> = marked.iter().map(String::as_str).collect();
+                let items: Vec<&str> = o.ch.iter().map(|c| shown(c.label)).collect();
                 let id = ID_OPT + i as u32 * 40;
                 if let Some(k) = ui.enabled(on, |ui| ui.dropdown(id, field, &items, self.core.sel[i])) {
                     self.core.sel[i] = k;
@@ -156,8 +172,12 @@ impl Main {
             Row::Resolution => {
                 let on = self.core.picks("Resolution", "{CUSTOM}");
                 ui.text("Custom resolution", label, Font::Body, if on { p.text } else { p.text3 }, LEFT);
+                if !on {
+                    gray_box(ui, ID_RES, field, &self.core.res);
+                    return false;
+                }
                 let t = TextBox { hint: "3440x1440", max: 11, ..Default::default() };
-                if ui.enabled(on, |ui| ui.text_box(ID_RES, field, &mut self.core.res, t)).is_some() {
+                if ui.text_box(ID_RES, field, &mut self.core.res, t).is_some() {
                     self.changed("Changed. Press Apply to save.");
                 }
                 ui.focused(ID_RES)
@@ -168,12 +188,16 @@ impl Main {
                 ui.text("Custom render scale (%)", label, Font::Body, if on { p.text } else { p.text3 }, LEFT);
                 let now = self.core.render_scale().unwrap_or(67).clamp(33, 100);
                 ui.enabled(on, |ui| {
-                    let bar = rect(field.x - 6.0, field.y, FIELD - 52.0, 32.0);
+                    // Its number is in the box, not beside it.
+                    let bar = rect(field.x - 8.0, field.y, FIELD - 54.0 + 58.0, 32.0);
                     if let Some(to) = ui.slider(ID_SCALE, bar, (33.0, 100.0), 1.0, now as f32, "") {
                         self.core.scale = format!("{to:.0}");
                         self.changed(format!("Render scale {to:.0}%. Press Apply to save."));
                     }
                     let b = rect(field.right() - 54.0, field.y, 54.0, 32.0);
+                    if !on {
+                        return gray_box(ui, ID_SCALE_BOX, b, &self.core.scale);
+                    }
                     let t = TextBox { number: true, max: 3, ..Default::default() };
                     if ui.text_box(ID_SCALE_BOX, b, &mut self.core.scale, t).is_some() {
                         self.changed("Changed. Press Apply to save.");
@@ -191,7 +215,7 @@ impl Main {
                         items.push(&now); // set by hand in the file
                         items.len() - 1
                     });
-                    let b = rect(field.x + (k - first) as f32 * 99.0, field.y, 91.0, 32.0);
+                    let b = rect(field.x + (k - first) as f32 * 103.0, field.y, 95.0, 32.0);
                     if let Some(i) = ui.dropdown(ID_KEY + k as u32 * 40, b, &items, sel) {
                         self.core.keys[k] = items[i].to_string();
                         self.changed("Changed. Press Apply to save.");
@@ -204,6 +228,10 @@ impl Main {
     }
 }
 
+/// A text box that isn't used now.
+fn gray_box(ui: &mut Ui, id: u32, r: Rect, text: &str) {
+    ui.enabled(false, |ui| ui.text_box(id, r, &mut String::new(), TextBox { hint: text, ..Default::default() }));
+}
 /// A round arrow.
 fn reset_button(ui: &mut Ui, id: u32, r: Rect) -> bool {
     use appkit::canvas::{Canvas, Path, Place};

@@ -379,9 +379,9 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [from, work, what, shots @ ..] = &args[..] else { panic!("uitest <files> <work folder> all|sizes|shots [pictures]") };
     let mut t = Test {
-        from: from.into(),
-        work: work.into(),
-        shots: shots.first().map(PathBuf::from),
+        from: from.replace('/', "\\").into(),
+        work: work.replace('/', "\\").into(),
+        shots: shots.first().map(|s| s.replace('/', "\\").into()),
         dir: PathBuf::new(),
         game: PathBuf::new(),
         docs: PathBuf::new(),
@@ -390,13 +390,534 @@ fn main() {
         fails: 0,
     };
     let start = Instant::now();
-    let parts: [(&str, fn(&mut Test)); 1] = [("sizes", sizes)];
+    type Part = fn(&mut Test);
+    let parts: [(&str, Part); 9] = [
+        ("first", first_start),
+        ("setup", setup),
+        ("mods", mods),
+        ("tools", tools),
+        ("options", options),
+        ("guard", guard),
+        ("uninstall", uninstall),
+        ("update", update),
+        ("sizes", sizes),
+    ];
     for (_, run) in parts.iter().filter(|p| what == "all" || what.split(',').any(|w| w == p.0)) {
         run(&mut t);
         t.stop();
     }
     println!("{} failed, {} s", t.fails, start.elapsed().as_secs());
     std::process::exit(t.fails.min(1) as i32);
+}
+
+fn title(w: HWND) -> String {
+    let mut t = [0u16; 100];
+    // SAFETY: fills the buffer.
+    let n = unsafe { GetWindowTextW(w, &mut t) } as usize;
+    String::from_utf16_lossy(&t[..n])
+}
+fn names(dir: &Path) -> Vec<String> {
+    let mut v: Vec<String> =
+        fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    v.sort();
+    v
+}
+/// Every file under a folder with its bytes and date.
+fn picture(dir: &Path) -> Vec<(PathBuf, Vec<u8>, std::time::SystemTime)> {
+    let mut out = Vec::new();
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            out.extend(picture(&p));
+        } else {
+            out.push((p.clone(), fs::read(&p).unwrap_or_default(), e.metadata().unwrap().modified().unwrap()));
+        }
+    }
+    out.sort();
+    out
+}
+
+fn first_start(t: &mut Test) {
+    // The normal Materia is in the folder beside this one.
+    t.fresh("first");
+    let old = t.at("Materia");
+    write(old.join("Data/Materia.ini"), "[Materia]\r\nTheme=Light\r\n[Preset1]\r\nName=My look\r\nStack=DX12\r\n");
+    write(old.join("Data/checked.txt"), "x");
+    // Files with the names of Windows' own DLLs in the app's folder: loading one would end the start. Wine always looks
+    // there first, so this is for Windows.
+    let windows = std::env::var_os("WINEPREFIX").is_none();
+    if windows {
+        let planted = ["uxtheme.dll", "dwmapi.dll", "version.dll", "winmm.dll", "comctl32.dll", "bcrypt.dll", "winhttp.dll", "userenv.dll"];
+        planted.iter().for_each(|f| write(t.dir.join(f), "not a program"));
+    }
+    let before = picture(&old);
+    t.run(&[]);
+    t.answer("Restore saved settings?", 100, "first start: finds the normal Materia's settings");
+    t.answer("Keep a copy of your settings", 102, "first start: asks about a copy outside the folder");
+    let w = t.window();
+    if windows {
+        t.check(true, "DLLs lying beside the exe are never loaded");
+    }
+    t.check(t.settings().contains("My look") && t.q(w, query::DARK) == 0, "its presets and theme are here now");
+    t.check(picture(&old) == before, "the normal Materia's files are as they were, dates too");
+    let name = title(w);
+    t.check(name == format!("Materia (Rust preview) {VERSION}"), &format!("the title has the version: {name}"));
+    t.shot("first start");
+    t.check(names(&t.dir.join("Mods")).len() == 7, "the Mods folder has a folder for each mod");
+    // A second start shows the window that is there.
+    let mut second = t.command(&[]).spawn().unwrap();
+    t.check(until(8000, || matches!(second.try_wait(), Ok(Some(_)))), "a second start ends by itself");
+    t.stop();
+    t.run(&[]);
+    let w = t.window();
+    t.check(t.q(w, query::DARK) == 0, "opens again without questions");
+}
+
+fn setup(t: &mut Test) {
+    let w = t.open("setup", "");
+    t.press(w, MODE + 2, "DX12, no mods");
+    t.check(t.own(w, 2) == 1, "another graphics mode is a change to apply");
+    t.shot("mode picked");
+    t.press(w, APPLY, "Apply");
+    t.dismiss(w);
+    t.check(
+        t.own(w, 2) == 0 && t.game.join("xinput1_3.dll").is_file() && t.loader_ini().contains("Mode=DX12"),
+        "Apply puts the loader and the settings in the game",
+    );
+    t.check(t.game.join("ff7_cvars_dx12.txt").is_file(), "and the settings files of the modes");
+    t.shot("applied");
+
+    // A setting, by mouse and keyboard.
+    t.go(w, SETTINGS);
+    t.press(w, SUB + 2, "Quality");
+    let pages = |t: &Test| (0..60).filter(|i| t.drawn(w, OPT + i * 40)).collect::<Vec<_>>();
+    let opts = pages(t);
+    t.check(opts.len() > 8, "the Quality page has its settings");
+    let first = OPT + opts[1] * 40;
+    post(w, WM_TEST_PRESS, first, 0);
+    wait(100);
+    t.press(w, first, "a choice");
+    t.check(t.own(w, 2) == 1 && t.drawn(w, PAGE_RESET), "a changed setting can be put back");
+    t.shot("setting changed");
+    t.press(w, PAGE_RESET, "Reset page");
+    t.check(!t.drawn(w, PAGE_RESET), "Reset page puts the preset's values back");
+    t.press(w, first, "a choice");
+
+    // Presets.
+    t.go(w, SETUP);
+    t.press(w, SAVE_AS, "Save as preset");
+    t.shot("name panel");
+    t.fits(w, "the name panel");
+    type_text(w, "My night look");
+    t.shot("name typed");
+    key(w, VK_RETURN.0);
+    t.check(until(3000, || t.settings().contains("My night look")), "a preset is saved under its name");
+    t.press(w, RENAME, "Rename");
+    key(w, VK_ESCAPE.0);
+    t.check(!t.drawn(w, NAME_SAVE), "Esc closes the name panel");
+    t.press(w, PRESET + 1, "the first own preset is third");
+    t.check(t.own(w, 2) == 1, "picking another preset is a change");
+    t.press(w, PRESET + 2, "the saved preset");
+    t.press_later(w, DELETE);
+    t.answer("Delete preset", CANCEL, "Delete asks first");
+    t.check(t.settings().contains("My night look"), "Cancel keeps it");
+    t.press_later(w, DELETE);
+    t.answer("Delete preset", OK, "Delete asks again");
+    t.check(until(3000, || !t.settings().contains("My night look")), "the preset is gone");
+    t.press(w, RESET_ALL, "Reset all");
+    t.press(w, MODE + 2, "DX12, no mods");
+
+    // X with changes.
+    t.press(w, PRESET, "Vanilla");
+    t.check(t.own(w, 2) == 1, "Vanilla is a change");
+    post(w, WM_CLOSE, 0, 0);
+    t.answer("Save your changes before closing?", CANCEL, "X asks about changes");
+    t.check(is_window(w), "Cancel keeps the window");
+    post(w, WM_CLOSE, 0, 0);
+    t.answer("Save your changes before closing?", OK, "X asks again");
+    t.dismiss(w);
+    t.check(until(10_000, || !is_window(w)), "Apply, then it closes");
+    t.app = None;
+    t.check(t.data("ff7r_loader.ini").is_file(), "the game's settings are kept in Data too");
+    t.run(&[]);
+    let w = t.window();
+    t.press(w, PLAY, "Apply and play");
+    t.dismiss(w);
+    t.check(until(5000, || t.links().contains("ff7remake.exe")), "Apply and play starts the game");
+    // The game's folder is there no more at the next start.
+    t.stop();
+}
+
+/// Rows of the mods list start at 135 and are 28 high; row 2 is Luma.
+fn mods(t: &mut Test) {
+    t.fresh("mods");
+    t.settled("");
+    luma(&t.dir.join("Mods/Luma"));
+    let down = t.at("downloads/Luma new");
+    luma(&down);
+    write(down.join("Luma/Shaders/b.hlsl"), "more");
+    write(down.join("readme.txt"), "read me");
+    t.env.push(("APPKIT_TEST_PICK", down.join("dxgi.dll").display().to_string()));
+    t.run(&[]);
+    let w = t.window();
+    t.press(w, MODE, "DX11 + Luma");
+    t.go(w, MODS);
+    t.check(send(w, WM_TEST_PRESS, SWITCH, 0) == 0, "no mod picked: Enable is off");
+    click(w, 100.0, 205.0);
+    t.check(t.own(w, 1) == 3, "a click picks Luma's row");
+    t.shot("mods Luma picked");
+    t.fits(w, "Mods with a mod picked");
+    t.press_later(w, SWITCH);
+    t.answer("Use this build of Luma?", CANCEL, "files nobody checked: Materia asks");
+    t.idle(w, 5000);
+    t.check(!t.game.join("dxgi.dll").exists(), "Not now changes nothing");
+    t.press_later(w, SWITCH);
+    t.answer("Use this build of Luma?", OK, "asks again");
+    t.idle(w, 20_000);
+    t.dismiss(w);
+    t.check(read(t.game.join("dxgi.dll")) == "LUMADXGI", "Enable puts Luma in the game");
+    t.shot("mods Luma on");
+    t.press(w, SWITCH, "Disable");
+    t.dismiss(w);
+    t.check(!t.game.join("dxgi.dll").exists(), "Disable takes it out");
+    // The keyboard: headings are skipped.
+    click(w, 100.0, 205.0);
+    key(w, VK_END.0);
+    let last = t.own(w, 1);
+    key(w, VK_HOME.0);
+    t.check(last == 11 && t.own(w, 1) == 2, &format!("End and Home reach the last and the first mod ({last})"));
+    key(w, VK_DOWN.0);
+    t.check(t.own(w, 1) == 3, "Down goes to the next");
+    t.press(w, DOWNLOAD, "Download");
+    t.check(t.links().contains("https://"), "Download opens the mod's page");
+    t.press_later(w, QUICK);
+    t.idle(w, 20_000);
+    t.dismiss(w);
+    t.check(t.game.join("dxgi.dll").is_file(), "Quick setup enables what is there");
+    t.shot("quick setup");
+    t.press(w, REFRESH, "Refresh");
+
+    // Another Mods folder, with the mods.
+    t.stop();
+    let to = t.at("other mods");
+    fs::create_dir_all(&to).unwrap();
+    t.env.retain(|e| e.0 != "APPKIT_TEST_PICK");
+    t.env.push(("APPKIT_TEST_PICK", to.display().to_string()));
+    t.run(&[]);
+    let w = t.window();
+    t.go(w, MODS);
+    t.press_later(w, MODS_FOLDER);
+    t.answer("Move your mods to the new folder?", OK, "Change Mods folder offers to move the mods");
+    t.idle(w, 20_000);
+    t.check(to.join("Luma/dxgi.dll").is_file() && !t.dir.join("Mods/Luma/dxgi.dll").exists(), "the mods moved along");
+    t.press(w, DLSS_FOLDER, "DLSS folder");
+    t.dismiss(w);
+    t.check(t.settings().contains("DLSS") || t.loader_ini().contains("DLSS"), "the DLSS folder is remembered");
+    t.press_later(w, DLSS_FOLDER);
+    t.answer("DLSS folder", 100, "DLSS folder: Stop using it");
+
+    // A download, picked with Install.
+    t.stop();
+    t.env.retain(|e| e.0 != "APPKIT_TEST_PICK");
+    write(t.at("downloads/renodx-ff7remake.addon64"), "reno");
+    t.env.push(("APPKIT_TEST_PICK", t.at("downloads/renodx-ff7remake.addon64").display().to_string()));
+    t.run(&[]);
+    let w = t.window();
+    t.go(w, MODS);
+    t.press_later(w, INSTALL);
+    t.answer("is ready to use", CANCEL, "Install adds the download and offers to enable it");
+    t.idle(w, 10_000);
+    t.check(to.join("RenoDX/renodx-ff7remake.addon64").is_file(), "the download is in the mod's folder");
+    t.check(t.at("downloads/renodx-ff7remake.addon64").is_file(), "and the picked file stays where it was");
+    t.press_later(w, INSTALL);
+    t.answer("You already have", CANCEL, "the same download again: Keep mine");
+    t.idle(w, 10_000);
+    t.check(!to.join("_adding").exists(), "nothing is left in Mods\\_adding");
+}
+
+fn tools(t: &mut Test) {
+    t.fresh("tools");
+    t.settled("");
+    let cache = t.at("local/NVIDIA/DXCache");
+    write(cache.join("a.nvph"), "cache");
+    let dest = t.at("fast disk");
+    fs::create_dir_all(&dest).unwrap();
+    t.env.push(("APPKIT_TEST_PICK", dest.display().to_string()));
+    t.env.push(("MATERIA_TEST_SLOW_CACHE_MS", "2500".into()));
+    t.run(&[]);
+    let w = t.window();
+    t.press(w, APPLY, "Apply");
+    t.dismiss(w);
+    t.go(w, TOOLS);
+    t.press(w, REPORT, "Copy report");
+    let text = clipboard();
+    t.check(text.contains(VERSION) && text.contains("GPU"), "Copy report puts the report on the clipboard");
+    t.press(w, TEST, "anti-placebo test");
+    t.check(t.game.join("ff7_cvars_test.txt").is_file(), "the anti-placebo test is on");
+    t.shot("test on");
+    t.press(w, TEST, "anti-placebo test");
+    t.check(!t.game.join("ff7_cvars_test.txt").exists(), "and off again");
+    t.press_later(w, INDICATOR);
+    let (d, text) = t.dialog().expect("a dialog");
+    t.shot("dialog indicator");
+    let here = text.contains("Only in this game");
+    post(d, WM_COMMAND, if here { 100 } else { 2 }, 0);
+    until(5000, || !is_window(d));
+    t.idle(w, 5000);
+    t.check(!here || t.loader_ini().contains("DLSSIndicator=1"), "the DLSS indicator, only in this game");
+    t.press(w, LOG, "Open log file");
+
+    t.press_later(w, CACHE);
+    t.answer("Where shaders are saved", 100, "Shader cache asks what to do");
+    wait(400);
+    t.shot("cache moving");
+    post(w, WM_CLOSE, 0, 0);
+    t.answer("still moving", CANCEL, "X while the cache moves: asks");
+    t.check(is_window(w), "Keep waiting keeps the window");
+    t.go(w, OPTIONS);
+    t.press_later(w, UNINSTALL);
+    t.answer("Try again when it's done", OK, "Uninstall waits for the cache");
+    t.answer("Shader cache", OK, "says when it is moved");
+    let there = |d: &Path| picture(d).iter().any(|f| f.0.ends_with("a.nvph"));
+    t.check(there(&dest), "the cache is in the new folder");
+    t.check(t.settings().contains("ShaderCacheMoved=1"), "and Materia knows that it moved it");
+    t.go(w, TOOLS);
+    t.press_later(w, CACHE);
+    t.answer("Move back", 101, "Shader cache offers to move it back");
+    t.answer("Shader cache", OK, "moved back");
+    t.check(read(cache.join("a.nvph")) == "cache" && !there(&dest), "the cache is where it was");
+}
+
+fn options(t: &mut Test) {
+    t.fresh("options");
+    t.settled("Later=5\r\nTextSize=200\r\n[FromLater]\r\nx=1\r\n");
+    let outside = t.at("outside");
+    fs::create_dir_all(&outside).unwrap();
+    t.env.push(("APPKIT_TEST_PICK", outside.display().to_string()));
+    t.run(&[]);
+    let w = t.window();
+    t.check(t.q(w, query::TEXT_SIZE) == 150, "an old text size of 200% loads as 150%");
+    t.go(w, OPTIONS);
+    t.press(w, THEME + 1, "Light");
+    t.press(w, TEXT_SIZE + 3, "125%");
+    t.check(t.q(w, query::DARK) == 0 && t.q(w, query::TEXT_SIZE) == 125, "theme and text size apply at once");
+    let s = t.settings();
+    t.check(s.contains("Theme=Light") && s.contains("TextSize=125"), "and are saved");
+    t.check(s.contains("Later=5") && s.contains("[FromLater]"), "settings of a later version stay in the file");
+    t.shot("options light 125");
+    t.press(w, APPLY, "Apply");
+    t.dismiss(w);
+
+    t.press_later(w, BACKUP);
+    t.answer("Settings saved", OK, "Back up settings says where");
+    let made = names(&outside);
+    let dir = outside.join(made.first().cloned().unwrap_or_default());
+    t.check(dir.join("Materia.ini").is_file() && dir.join("ff7r_loader.ini").is_file(), "the backup has both settings files");
+    t.press(w, THEME, "Dark");
+    t.stop();
+    t.env.retain(|e| e.0 != "APPKIT_TEST_PICK");
+    t.env.push(("APPKIT_TEST_PICK", dir.display().to_string()));
+    t.run(&[]);
+    let w = t.window();
+    t.check(t.q(w, query::DARK) == 1 && t.q(w, query::TEXT_SIZE) == 125, "both are there after a restart");
+    let before = picture(&dir);
+    t.go(w, OPTIONS);
+    t.press_later(w, RESTORE);
+    t.answer("Replace your current settings?", OK, "Restore asks before it replaces anything");
+    t.idle(w, 10_000);
+    t.check(t.q(w, query::DARK) == 0 && t.settings().contains("Theme=Light"), "the restored theme shows at once");
+    t.check(picture(&dir) == before, "the backup is only read");
+    t.press(w, APPLY, "Apply");
+    t.dismiss(w);
+
+    t.press_later(w, COPY);
+    t.answer("Keep a copy of your settings", 101, "Settings copy asks where");
+    let copy = dir.join("Materia-Rust Settings");
+    t.check(until(3000, || copy.join("Materia.ini").is_file() && copy.join("ff7r_loader.ini").is_file()), "the copy is there");
+    t.press(w, THEME, "Dark");
+    t.check(until(2000, || read(copy.join("Materia.ini")).contains("Theme=Dark")), "a change goes into the copy too");
+    t.shot("options with a copy");
+    t.fits(w, "Options with a copy");
+
+    t.press_later(w, VANILLA);
+    t.answer("Restore the game to vanilla?", OK, "Restore vanilla asks first");
+    t.idle(w, 20_000);
+    t.check(!t.game.join("xinput1_3.dll").exists(), "the loader is out of the game");
+    t.shot("vanilla");
+    t.press(w, APPLY, "Apply");
+    t.dismiss(w);
+    t.check(t.game.join("xinput1_3.dll").is_file(), "Apply puts it back");
+    t.go(w, ABOUT);
+    for i in 0..3 {
+        t.press(w, LINK + i, "a link");
+    }
+    let l = t.links();
+    t.check(l.contains("Materia/tree/rust") && l.contains("LICENSE") && l.contains("issues/new"), "the links open their pages");
+    t.press_later(w, LINK + 3);
+    t.answer("without administrator rights", OK, "About says when Windows asks for administrator rights");
+}
+
+/// The normal Materia manages the game: nothing of it may change.
+fn guard(t: &mut Test) {
+    t.fresh("guard");
+    t.settled("");
+    let files = [
+        ("materia/installed.txt", "# Materia\r\nF\tLoader\tG\\xinput1_3.dll\t00\r\n"),
+        ("materia/backup/G/dxgi.dll", "an original"),
+        ("xinput1_3.dll", "xx FF7R Loader v3.9 xx"),
+        ("ff7r_loader.ini", "[Configurator]\r\nVersion=4.17.1\r\n[Stack]\r\nMode=DX11\r\n"),
+        ("ff7_cvars_dx11.txt", "; Generated by Materia 4.17.1\r\nr.A 1\r\n"),
+    ];
+    files.iter().for_each(|(f, text)| write(t.game.join(f), text));
+    let engine = t.docs.join("My Games/FINAL FANTASY VII REMAKE/Saved/Config/WindowsNoEditor/Engine.ini");
+    write(&engine, "[SystemSettings]\r\nr.Mine=1\r\n");
+    let (game, docs) = (t.game.clone(), t.docs.clone());
+    let before = (picture(&game), picture(&docs));
+    t.run(&[]);
+    let w = t.window();
+    t.press(w, MODE + 2, "DX12, no mods");
+    t.press_later(w, APPLY);
+    t.answer("Not saved", OK, "Apply refuses a game the normal Materia manages");
+    t.shot("guard");
+    t.go(w, OPTIONS);
+    t.press_later(w, VANILLA);
+    t.answer("Restore the game to vanilla?", OK, "Restore vanilla");
+    t.dismiss(w);
+    t.go(w, TOOLS);
+    t.press(w, TEST, "anti-placebo test");
+    t.dismiss(w);
+    t.go(w, OPTIONS);
+    t.press_later(w, UNINSTALL);
+    t.answer("Uninstall?", 101, "Uninstall");
+    wait(3000);
+    t.shot("after");
+    t.check(until(20_000, || !t.dir.join(EXE).exists()), "Uninstall works beside the normal Materia");
+    t.app = None;
+    let after = (picture(&game), picture(&docs));
+    t.check(after == before, "every file of the normal Materia is as it was, dates too");
+}
+
+fn uninstall(t: &mut Test) {
+    t.fresh("remove 100% new");
+    t.settled("");
+    luma(&t.dir.join("Mods/Luma"));
+    // Another portable program shares the folder and its Data folder.
+    for (f, text) in [("Data/settings.ini", "s"), ("Data/saves/1.sav", "s"), ("Data/update.ini", "u"), ("notes.txt", "n"), ("LICENSE.txt", "MIT")] {
+        write(t.dir.join(f), text);
+    }
+    write(t.game.join("dxgi.dll"), "MINE");
+    let before = picture(&t.game);
+    t.run(&[]);
+    let w = t.window();
+    t.press(w, MODE + 2, "DX12, no mods");
+    t.press(w, APPLY, "Apply");
+    t.dismiss(w);
+    t.go(w, OPTIONS);
+    t.press_later(w, UNINSTALL);
+    t.answer("Uninstall?", CANCEL, "Uninstall asks first");
+    t.check(t.dir.join(EXE).is_file() && t.game.join("xinput1_3.dll").is_file(), "Cancel changes nothing");
+    t.press_later(w, UNINSTALL);
+    t.answer("Uninstall?", 101, "Uninstall, delete everything");
+    t.answer("Also delete your mod downloads?", CANCEL, "asks about the mod downloads");
+    t.check(until(20_000, || !t.dir.join(EXE).exists()), "the exe is gone, from a folder with a % in its name");
+    t.app = None;
+    t.check(picture(&t.game).iter().map(|f| (&f.0, &f.1)).eq(before.iter().map(|f| (&f.0, &f.1))), "the game folder is as it was before");
+    let left: Vec<_> = picture(&t.dir).into_iter().map(|f| f.0.strip_prefix(&t.dir).unwrap().display().to_string()).collect();
+    let mods = left.iter().filter(|f| f.starts_with("Mods")).count();
+    let rest: Vec<_> = left.iter().filter(|f| !f.starts_with("Mods")).collect();
+    t.check(mods == 4, "the mod downloads stay");
+    t.check(
+        rest == ["Data\\saves\\1.sav", "Data\\settings.ini", "Data\\update.ini", "LICENSE.txt", "notes.txt"],
+        &format!("only the other program's files are left: {rest:?}"),
+    );
+
+    // Keep the settings.
+    t.fresh("keep");
+    t.settled("Theme=Light\r\n");
+    let outside = t.at("kept");
+    fs::create_dir_all(&outside).unwrap();
+    t.env.push(("APPKIT_TEST_PICK", outside.display().to_string()));
+    t.run(&[]);
+    let w = t.window();
+    t.press(w, APPLY, "Apply");
+    t.dismiss(w);
+    t.go(w, OPTIONS);
+    t.press_later(w, UNINSTALL);
+    t.answer("Uninstall?", 100, "Uninstall and keep the settings");
+    t.answer("Your settings are kept", OK, "it says where they are");
+    t.check(until(20_000, || !t.dir.exists()), "the app's folder is gone");
+    t.app = None;
+    let kept = outside.join("Materia-Rust Settings");
+    t.check(kept.join("Materia.ini").is_file() && kept.join("ff7r_loader.ini").is_file(), "both settings files are kept");
+    t.check(names(&t.game) == ["ff7remake_.exe"], "nothing of Materia is left in the game");
+}
+
+/// An older copy updates itself from a server on this PC.
+fn update(t: &mut Test) {
+    let older = VERSION.strip_suffix(char::is_numeric).unwrap().to_string() + "0";
+    t.fresh("update");
+    t.settled("Later=5\r\n");
+    let exe = fs::read(t.from.join(EXE)).unwrap();
+    fs::write(t.dir.join(EXE), renumber(&exe, VERSION, &older)).unwrap();
+    let dll = fs::read(t.from.join("materia_loader.dll")).unwrap();
+    let new_dll = [&dll[..], b"new"].concat();
+    let zip = appkit::zip::build_stored(&[
+        (EXE, &exe),
+        ("materia_loader.dll", &new_dll),
+        ("README.txt", b"Materia (Rust preview)\r\nnew\r\n"),
+    ]);
+    let hash = appkit::sys::sha256(&zip).unwrap();
+    let latest = format!(r#"{{"version":"{VERSION}","notes":"A test.","zip":"new.zip","sha256":"{hash}"}}"#);
+    t.env.push(("APPKIT_TEST_UPDATE_SERVER", serve(latest.into_bytes(), zip)));
+    t.run(&[]);
+    let w = t.window();
+    t.go(w, ABOUT);
+    t.press(w, UPDATE, "Check for updates");
+    t.check(until(8000, || t.drawn(w, TABS + 6)), "a newer version shows at the top");
+    t.shot("about update");
+    t.fits(w, "About with an update");
+    t.press(w, UPDATE, "Install the update");
+    t.answer("Updated to", OK, "the new version starts and says so");
+    let now = fs::read(t.dir.join(EXE)).unwrap();
+    t.check(now == exe && fs::read(t.dir.join("materia_loader.dll")).unwrap() == new_dll, "the exe and the loader are the new ones");
+    t.check(t.settings().contains("Later=5"), "the settings are as they were");
+    t.app = None;
+    t.window();
+}
+fn renumber(exe: &[u8], from: &str, to: &str) -> Vec<u8> {
+    let wide = |s: &str| s.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>();
+    let mut out = exe.to_vec();
+    for (a, b) in [(from.as_bytes().to_vec(), to.as_bytes().to_vec()), (wide(from), wide(to))] {
+        let mut i = 0;
+        while i + a.len() <= out.len() {
+            if out[i..].starts_with(&a) {
+                out[i..i + a.len()].copy_from_slice(&b);
+            }
+            i += 1;
+        }
+    }
+    out
+}
+fn serve(latest: Vec<u8>, zip: Vec<u8>) -> String {
+    use std::io::{Read, Write};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = format!("http://{}", l.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for mut s in l.incoming().flatten() {
+            let mut head = Vec::new();
+            let mut b = [0; 1024];
+            while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                match s.read(&mut b) {
+                    Ok(n) if n > 0 => head.extend(&b[..n]),
+                    _ => break,
+                }
+            }
+            let body = if String::from_utf8_lossy(&head).contains(".zip") { &zip } else { &latest };
+            _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+            _ = s.write_all(body);
+        }
+    });
+    at
 }
 
 /// Every tab and settings page at every text size.
@@ -409,7 +930,7 @@ fn sizes(t: &mut Test) {
         for (n, tab) in TAB_NAMES.into_iter().enumerate() {
             t.go(w, n);
             if n == SETTINGS {
-                for page in 0..4 {
+                for page in 0..5 {
                     t.press(w, SUB + page, "a settings page");
                     t.fits(w, &format!("Settings page {} at {size}%", page + 1));
                     t.shot(&format!("{size} {tab} {}", page + 1));

@@ -27,7 +27,7 @@ impl Main {
         ui.text("Materia", rect(40.0, y + 12.0, 420.0, 30.0), Font::Title, p.text, LEFT);
         let lines = [
             format!("Version {VERSION}, a preview of the Rust version"),
-            "Settings and mod manager for FINAL FANTASY VII REMAKE INTERGRADE".into(),
+            "Settings and mods for FINAL FANTASY VII REMAKE INTERGRADE".into(),
             "\u{00A9} 2026 EeK9X. Free software under the GPL.".into(),
         ];
         for (i, t) in lines.iter().enumerate() {

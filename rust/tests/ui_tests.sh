@@ -15,5 +15,5 @@ while sleep 0.1; do
     for f in "$W"/shots/*.ask; do [ -f "$f" ] && import -window root "${f%.ask}.png" && rm "$f"; done
 done & P=$!
 timeout "${UI_TIMEOUT:-600}" wine "$B/uitest.exe" "Z:$W/files" "Z:$W/run" "$PARTS" "Z:$W/shots"; RC=$?
-kill $P; wine wineserver -k 2>/dev/null; wineserver -k; wait $P 2>/dev/null; kill $X; wait $X 2>/dev/null
+kill $P; env -i PATH="$PATH" HOME="$HOME" WINEPREFIX="$WINEPREFIX" wineserver -k 2>/dev/null; wait $P 2>/dev/null; kill $X; wait $X 2>/dev/null
 exit $RC
