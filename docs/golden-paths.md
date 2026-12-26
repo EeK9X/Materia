@@ -1,7 +1,7 @@
 # Golden paths
 
 What "works" means for Materia, one test per line. Started with 4.17.0; older behavior is covered by
-`src/tests/configurator_tests.sh` (T1-T61), `src/tests/golden_tests.sh` and `src/tests/ui_tests.sh`.
+`src/tests/configurator_tests.sh` (T1-T70), `src/tests/golden_tests.sh` and `src/tests/ui_tests.sh`.
 
 - Luma 3.x whose Luma folder was moved into Mods\Luma and dxgi.dll left loose in Mods is still Luma, and Install moves dxgi.dll in (T40)
 - Luma 3.x's own Streamline and DLSS files never mark its folder "Wrong folder" (T40)
