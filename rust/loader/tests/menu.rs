@@ -176,7 +176,8 @@ fn plays(api: &str) {
     }
     assert!(!log.contains("internal:"), "{log}");
     let (cvars, ini) = (folder.text("ff7_cvars_dx11.txt"), folder.text("ff7r_loader.ini"));
-    assert!(cvars.starts_with("; Frame rate cap: 60 fps\r\nt.MaxFPS 60\r\n"), "{cvars}");
+    assert!(cvars.ends_with("; Frame rate cap: 60 fps\r\nt.MaxFPS 60\r\n"), "{cvars}");
+    assert!(cvars.contains("r.MotionBlur.Max "), "the new file starts from the settings in use: {cvars}");
     assert!(ini.contains("FrameCap=60 fps"), "{ini}");
 }
 
