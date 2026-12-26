@@ -26,7 +26,6 @@ static wstr g_update_base;          // --update-base <url> (tests): <url><file> 
 static bool g_upd_busy = false;     // a check or download is running
 
 static wstr data_dir()   { return g_self_dir + L"Data\\"; }
-static wstr update_ini() { return data_dir() + L"update.ini"; }
 static wstr update_dir() { return data_dir() + L"update\\"; }
 
 // ---------------------------------------------------------------- versions
@@ -94,11 +93,6 @@ static str hex_of(const BYTE* p, size_t n) {
     static const char* d = "0123456789abcdef"; str s;
     for (size_t i = 0; i < n; ++i) { s += d[p[i] >> 4]; s += d[p[i] & 15]; }
     return s;
-}
-// Builds before the public release kept an encrypted access token in Data\update.ini. Public builds need none: that file
-// is deleted on start. An update.ini without one belongs to another program in the same folder.
-static void remove_old_token() {
-    if (!ini_read(update_ini(), L"Update", L"TokenEnc").empty()) { DeleteFileW(update_ini().c_str()); RemoveDirectoryW(data_dir().c_str()); }
 }
 // A file with a name Materia uses beside Materia.exe that another program put there: not replaced, not deleted.
 static bool others_file(const wstr& name) {
@@ -456,17 +450,9 @@ static bool update_download(const UpdInfo& u, Staged& st, wstr& err) {
     mkdirs(nd);
     std::vector<wstr> files;
     if (!unzip_to(h.body, nd, files, err)) return false;
-    wstr prefix;                                                     // a zip with one top folder: use what is inside
-    if (!is_file(nd + L"Materia.exe")) {
-        std::vector<wstr> top = list_dir(nd, L"*", true);
-        if (top.size() == 1 && is_file(nd + top[0] + L"\\Materia.exe")) prefix = top[0] + L"\\";
-        else { err = L"The update has no Materia.exe."; return false; }
-    }
-    st.new_dir = nd + prefix; st.files.clear(); st.version = u.version;
-    for (const wstr& f : files) {
-        if (!prefix.empty() && ieq(f.substr(0, prefix.size()), prefix)) { wstr r = f.substr(prefix.size()); if (!keep_user_path(r)) st.files.push_back(r); }
-        else if (prefix.empty() && !keep_user_path(f)) st.files.push_back(f);
-    }
+    if (!is_file(nd + L"Materia.exe")) { err = L"The update has no Materia.exe."; return false; }
+    st.new_dir = nd; st.files.clear(); st.version = u.version;
+    for (const wstr& f : files) if (!keep_user_path(f)) st.files.push_back(f);
     // settings backup (kept: the next update replaces it)
     mkdirs(data_dir());
     bool ok = !is_file(app_ini()) || CopyFileW(app_ini().c_str(), (data_dir() + L"settings.pre-update.Materia.ini").c_str(), FALSE);
@@ -622,9 +608,7 @@ static int task_dialog(HWND h, const wchar_t* main, const wstr& content, const T
     tc.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW;
     tc.pszWindowTitle = APP_TITLE; tc.pszMainInstruction = main; tc.pszContent = content.c_str();
     tc.pButtons = b; tc.cButtons = nb; tc.dwCommonButtons = common; tc.pszMainIcon = icon; tc.nDefaultButton = def;
-    int btn = 0;
-    td_task_dialog(&tc, &btn, nullptr, nullptr);
-    return btn;
+    return td_task_dialog(&tc);
 }
 // Results of the worker threads, on the UI thread.
 static void on_update_msg(HWND h, UpdMsg* m) {

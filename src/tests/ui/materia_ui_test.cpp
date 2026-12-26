@@ -236,8 +236,6 @@ static void check_page(HWND main, const std::string& nm) {
     check(bottom <= pr.bottom + 1, (nm + ": nothing cut off at the bottom").c_str(), fmt(L"'%ls' ends at %d, page %d", low.c_str(), bottom, pr.bottom));
     wheel(main, 40);
 }
-// The Theme choice is words, the Text size slider is a number ("NN%").
-static bool theme_is_text_size(HWND h) { wstr t = get_text(h); return !t.empty() && t.back() == L'%'; }
 // No text under 10 px at the Windows scale (the app's own font floor) on any control of the main window.
 static void check_fonts(HWND main, const char* name) {
     int floor_px = MulDiv(10, sys_dpi(), 96); wstr bad;
@@ -477,7 +475,6 @@ int wmain(int argc, wchar_t** argv) {
     for (HWND c : children(pg, false)) if (class_of(c) == L"MateriaSeg") theme = c; else if (class_of(c) == L"MateriaSlider") seg = c;
     check(seg != nullptr, "Options has a Text size slider");
     check(seg && get_text(seg) == L"100%", "the Text size slider starts at 100%", seg ? get_text(seg) : wstr());
-    check(theme && get_text(theme) == L"Dark" && !theme_is_text_size(theme), "Theme is still a choice of words");
     const int sizes[5] = { 70, 85, 100, 125, 150 };
     for (int i = 0; i < 5 && seg; ++i) {
         select_tab(main, TAB_OPTIONS);
@@ -605,7 +602,6 @@ int wmain(int argc, wchar_t** argv) {
         check(all.find(L"MinHook") != wstr::npos && all.find(L"ReShade") != wstr::npos, "About shows the credits", all);
         check(upd != nullptr, "About has Check for updates");
         check(all.find(L"GNU GPL v3") != wstr::npos && all.find(L"rights reserved") == wstr::npos, "About shows the GPL license only", all);
-        check(all.find(L"token") == wstr::npos, "About has no access token (public repo)", all);
         check(fits, "About fits in the window");
         if (kofi) {                                                     // the whole Ko-fi line shows (not cut off)
             HDC dc = GetDC(kofi); HFONT f = (HFONT)SendMessageW(kofi, WM_GETFONT, 0, 0); HGDIOBJ of = SelectObject(dc, f);

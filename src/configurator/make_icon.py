@@ -27,7 +27,6 @@ def orb(size):
             b = min(255, int(20 + 60 * depth + 40 * core))
             edge = 1.0 if d2 < 0.92 else max(0.0, (1.0 - d2) / 0.08)
             px[x, y] = (rr, g, b, int(255 * min(1.0, edge + 0.0)))
-    d = ImageDraw.Draw(img)
     # specular highlight
     hl = Image.new("RGBA", (S, S), (0, 0, 0, 0))
     hd = ImageDraw.Draw(hl)

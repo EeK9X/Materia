@@ -13,7 +13,7 @@ V=$(grep -o 'define APP_VERSION L"[0-9.]*"' "$(dirname "$0")/../configurator/ff7
 TOTAL=0
 run_at() {   # run_at <WxH> <dpi> <name>
     local geo=$1 dpi=$2 name=$3 disp
-    local T=$B/uitest-$name; rm -rf "$T"; mkdir -p "$T/Materia" "$T/game/End/Binaries/Win64" "$T/docs" "$T/shared"
+    local T=$B/uitest-$name; rm -rf "$T"; mkdir -p "$T/Materia" "$T/game/End/Binaries/Win64" "$T/docs"
     cp "$B/Materia.exe" "$B/version.dll" "$T/Materia/"
     ln "$B/ff7remake_.exe" "$T/game/End/Binaries/Win64/" 2>/dev/null || cp "$B/ff7remake_.exe" "$T/game/End/Binaries/Win64/"
     Xvfb -displayfd 3 -screen 0 ${geo}x24 3>"$T/display" >/dev/null 2>&1 & local XP=$!       # a free display number
@@ -21,7 +21,6 @@ run_at() {   # run_at <WxH> <dpi> <name>
     export DISPLAY=$disp
     "$WINE" reg add 'HKCU\Control Panel\Desktop' /v LogPixels /t REG_DWORD /d $dpi /f >/dev/null 2>&1
     "$WS" -w 2>/dev/null
-    export MATERIA_HOME="$("$WINE" winepath -w "$T/shared" | tr -d '\r')"
     local wexe wgame wdocs; wexe=$("$WINE" winepath -w "$T/Materia/Materia.exe" | tr -d '\r')
     wgame=$("$WINE" winepath -w "$T/game/End/Binaries/Win64" | tr -d '\r'); wdocs=$("$WINE" winepath -w "$T/docs" | tr -d '\r')
     mkdir -p "$T/builds"                                                    # the stand-in update server for the check at startup
@@ -30,7 +29,8 @@ run_at() {   # run_at <WxH> <dpi> <name>
     export MATERIA_UI_MARK=own-mods-$name-$$.dat
     export MATERIA_UI_UPDATE_BASE=http://127.0.0.1:$((18440 + dpi))/
     echo "== UI tests at $geo, $dpi dpi"
-    timeout 600 "$WINE" "$B/materia_ui_test.exe" "$wexe" "$wgame" "$wdocs" "$V" ${SHOTS:+shots} | while IFS= read -r line; do
+    # The wineserver goes too: a Materia window left open when the tests stop early holds the pipe, and the run never ends.
+    { timeout 600 "$WINE" "$B/materia_ui_test.exe" "$wexe" "$wgame" "$wdocs" "$V" ${SHOTS:+shots}; "$WS" -k 2>/dev/null; } | while IFS= read -r line; do
         line="${line%$'\r'}"
         case "$line" in
             SHOT\ *) [ -n "$SHOTS" ] && mkdir -p "$SHOTS" && import -display $disp -window root "$SHOTS/$name-${line#SHOT }.png"; touch "$T/Materia/shot.ok" ;;
@@ -39,7 +39,8 @@ run_at() {   # run_at <WxH> <dpi> <name>
     done | tee "$T/ui.log"
     if [ -n "$(find "${XDG_DATA_HOME:-$HOME/.local/share}/Trash/files" -name "$MATERIA_UI_MARK" 2>/dev/null)" ]; then echo "PASS the downloads in Materia's own Mods folder are in the Recycle Bin"
     else echo "FAIL the downloads in Materia's own Mods folder are in the Recycle Bin"; fi | tee -a "$T/ui.log"
-    local f; f=$(grep -c '^FAIL' "$T/ui.log"); grep -q '^UI TESTS:' "$T/ui.log" || f=$((f + 1))
+    grep -q '^UI TESTS:' "$T/ui.log" || echo "FAIL the UI tests stopped before the end; the last check: $(grep '^PASS\|^FAIL' "$T/ui.log" | grep -v 'Recycle Bin$' | tail -n 1)" | tee -a "$T/ui.log"
+    local f; f=$(grep -c '^FAIL' "$T/ui.log")
     TOTAL=$((TOTAL + f))
     "$WINE" reg add 'HKCU\Control Panel\Desktop' /v LogPixels /t REG_DWORD /d 96 /f >/dev/null 2>&1
     "$WS" -k 2>/dev/null

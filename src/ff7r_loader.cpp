@@ -1,53 +1,5 @@
 // ff7r_loader.cpp -- FINAL FANTASY VII REMAKE INTERGRADE all-in-one loader (version.dll proxy)
 //
-// History
-//   v2.0  replaces FFVIIHook with our own loader for every game build
-//         and the v1.3 CVar proxy; every game address found by byte signature.
-//   v2.1  switchable graphics stack ([Stack] Mode); the game's command line is
-//         rewritten through its GetCommandLineW import.
-//   v3.0  audit release:
-//         - KeepIniResolution now matches the engine's own rule: the game's
-//           settings code (ECVF_SetByCode) is blocked only while r.SetRes holds
-//           a value that came from an ini file. v2.x compared the NEW value and
-//           so blocked the in-game resolution menu entirely.
-//         - all hooks enabled in one MH_ApplyQueued pass
-//         - game profiles (exe name, file names, signatures, struct offsets) so
-//           FFVII Rebirth / later games are a new table, not a new loader
-//         - layered CVar files: stack file (or ff7_cvars.txt) + ff7_cvars_user.txt,
-//           UTF-8 BOM / UTF-16 files and inline comments accepted
-//         - stack Auto detects Luma by its .addon file, not by dxgi.dll
-//         - optional process priority and V-Cache CCD affinity (dual-CCD X3D)
-//         - exit guard only tracks the real game window (class UnrealWindow)
-//         - usefullscreen.txt looked up next to the DLL and in the game root
-//         - d3d12.dll next to scskiller.ini / scskiller.cfg is SCSKiller's recorder, not Async
-//           Shader Compile: it is labeled as such and never forces DX12
-//         - the log moves to %LOCALAPPDATA%\FF7R Loader when the game folder is
-//           read-only (Epic's default Program Files install)
-//         - FF7R Configurator.exe replaces the v2.1 .bat/.ps1 stack switcher
-//   v3.1  DLSS 5: renodx-dlss5.addon64 is logged as DLSS 5, no longer as RenoDX HDR
-//         (RenoDX means renodx-ff7*); warnings for DLSS 5 without Luma or
-//         nvngx_dlssnr.dll, DLSS 5 in the DX12 stack, and OptiScaler; RenoDX line
-//         reports Streamline and nvngx_dlssnr.dll (its DLAA / FG / Neural Rendering)
-//   v3.2  RenoDX (DLAA, Frame Generation, Neural Rendering) support in the configurator:
-//         NVIDIA DLLs shared by both modes, Luma's ReShade copied for RenoDX
-//   v3.3  SCSKiller: "Record alongside" (d3d12.scskiller-next.dll) is logged
-//   v3.4  configurator: shader cache button sets 100 GB (SCSKiller's default) instead of unlimited
-//   v3.5  [FOV]: gameplay field of view (cutscenes untouched) with in-game hotkeys, saved to the ini
-//         one DLL for two names: Materia installs it as xinput1_3.dll (a compatibility setting on the
-//         exe makes Windows preload System32 version.dll, so a version.dll proxy never ran)
-//   v3.6  Materia window in the ReShade overlay (Home): render scale, frame cap, FOV and the other live
-//         settings change in game and are saved for Materia (ff7r_loader.ini, ff7_cvars_*.txt)
-//         [FOV] KeyRecommended (F10) switches to [FOV] Recommended (90) and back to your own value
-//   v3.7  render scale guard: r.ScreenPercentage pinned to 100 with a fixed scale (the game writes it too, and it
-//         multiplies with the dynamic resolution fraction); changes logged and set back; window shows the scale.
-//         F9 resets the FOV to the game's instead of toggling; SCSKiller 1.4.7 recorder (scskiller.cfg) recognized
-//   v3.9  game updates: every patch point is checked before use (function start per the game's function table,
-//         section, CVar vtable slot, cutscene camera calls the camera function, not already hooked by another mod)
-//         and cross-checked by fallback signatures (relaxed prologues, in-function anchors, cross-references); on a
-//         build not listed here a disagreement turns the feature off. [Advanced] Fallbacks=1 (experimental, off by
-//         default) lets a fallback stand in for a primary that finds nothing. Safe mode: on an unlisted build, the
-//         start after one the game did not survive runs without game features. "summary:" log line for Materia.
-//
 // What it does at startup (DllMain of the game process, before WinMain):
 //   * Signatures: one pass over .text finds every function/global it needs.
 //     A signature that is missing or ambiguous disables only its own feature;
@@ -72,10 +24,6 @@
 //   * Exit guard: force-terminates a quit that stalls after the game window closes.
 //
 // Build (MinGW-w64 GCC 13-win32): bash build.sh [outdir] [test]   (loader, test harness and configurator)
-//   x86_64-w64-mingw32-gcc -O2 -c minhook/buffer.c minhook/hook.c minhook/trampoline.c minhook/hde/hde64.c
-//   x86_64-w64-mingw32-g++ -O2 -shared -s -static -static-libgcc -static-libstdc++
-//     -o version.dll ff7r_loader.cpp buffer.o hook.o trampoline.o hde64.o version.def -luser32
-//   Offline test harness: add -DFF7R_TEST, build an .exe, run under Wine with the game EXE as argument.
 
 #define __USE_MINGW_ANSI_STDIO 0
 #include <windows.h>
@@ -212,118 +160,20 @@ asm(R"ASM(
 safe_stub:
     xorl %eax, %eax
     ret
+    .macro thunks names:vararg
+    .irp name, \names
     .balign 16
-    .globl thunk_GetFileVersionInfoA
-thunk_GetFileVersionInfoA:
-    jmp *real_GetFileVersionInfoA(%rip)
-    .balign 16
-    .globl thunk_GetFileVersionInfoByHandle
-thunk_GetFileVersionInfoByHandle:
-    jmp *real_GetFileVersionInfoByHandle(%rip)
-    .balign 16
-    .globl thunk_GetFileVersionInfoExA
-thunk_GetFileVersionInfoExA:
-    jmp *real_GetFileVersionInfoExA(%rip)
-    .balign 16
-    .globl thunk_GetFileVersionInfoExW
-thunk_GetFileVersionInfoExW:
-    jmp *real_GetFileVersionInfoExW(%rip)
-    .balign 16
-    .globl thunk_GetFileVersionInfoSizeA
-thunk_GetFileVersionInfoSizeA:
-    jmp *real_GetFileVersionInfoSizeA(%rip)
-    .balign 16
-    .globl thunk_GetFileVersionInfoSizeExA
-thunk_GetFileVersionInfoSizeExA:
-    jmp *real_GetFileVersionInfoSizeExA(%rip)
-    .balign 16
-    .globl thunk_GetFileVersionInfoSizeExW
-thunk_GetFileVersionInfoSizeExW:
-    jmp *real_GetFileVersionInfoSizeExW(%rip)
-    .balign 16
-    .globl thunk_GetFileVersionInfoSizeW
-thunk_GetFileVersionInfoSizeW:
-    jmp *real_GetFileVersionInfoSizeW(%rip)
-    .balign 16
-    .globl thunk_GetFileVersionInfoW
-thunk_GetFileVersionInfoW:
-    jmp *real_GetFileVersionInfoW(%rip)
-    .balign 16
-    .globl thunk_VerFindFileA
-thunk_VerFindFileA:
-    jmp *real_VerFindFileA(%rip)
-    .balign 16
-    .globl thunk_VerFindFileW
-thunk_VerFindFileW:
-    jmp *real_VerFindFileW(%rip)
-    .balign 16
-    .globl thunk_VerInstallFileA
-thunk_VerInstallFileA:
-    jmp *real_VerInstallFileA(%rip)
-    .balign 16
-    .globl thunk_VerInstallFileW
-thunk_VerInstallFileW:
-    jmp *real_VerInstallFileW(%rip)
-    .balign 16
-    .globl thunk_VerLanguageNameA
-thunk_VerLanguageNameA:
-    jmp *real_VerLanguageNameA(%rip)
-    .balign 16
-    .globl thunk_VerLanguageNameW
-thunk_VerLanguageNameW:
-    jmp *real_VerLanguageNameW(%rip)
-    .balign 16
-    .globl thunk_VerQueryValueA
-thunk_VerQueryValueA:
-    jmp *real_VerQueryValueA(%rip)
-    .balign 16
-    .globl thunk_VerQueryValueW
-thunk_VerQueryValueW:
-    jmp *real_VerQueryValueW(%rip)
-    .balign 16
-    .globl thunk_XInputGetState
-thunk_XInputGetState:
-    jmp *real_XInputGetState(%rip)
-    .balign 16
-    .globl thunk_XInputSetState
-thunk_XInputSetState:
-    jmp *real_XInputSetState(%rip)
-    .balign 16
-    .globl thunk_XInputGetCapabilities
-thunk_XInputGetCapabilities:
-    jmp *real_XInputGetCapabilities(%rip)
-    .balign 16
-    .globl thunk_XInputEnable
-thunk_XInputEnable:
-    jmp *real_XInputEnable(%rip)
-    .balign 16
-    .globl thunk_XInputGetDSoundAudioDeviceGuids
-thunk_XInputGetDSoundAudioDeviceGuids:
-    jmp *real_XInputGetDSoundAudioDeviceGuids(%rip)
-    .balign 16
-    .globl thunk_XInputGetBatteryInformation
-thunk_XInputGetBatteryInformation:
-    jmp *real_XInputGetBatteryInformation(%rip)
-    .balign 16
-    .globl thunk_XInputGetKeystroke
-thunk_XInputGetKeystroke:
-    jmp *real_XInputGetKeystroke(%rip)
-    .balign 16
-    .globl thunk_XInputGetStateEx
-thunk_XInputGetStateEx:
-    jmp *real_XInputGetStateEx(%rip)
-    .balign 16
-    .globl thunk_XInputWaitForGuideButton
-thunk_XInputWaitForGuideButton:
-    jmp *real_XInputWaitForGuideButton(%rip)
-    .balign 16
-    .globl thunk_XInputCancelGuideButtonWait
-thunk_XInputCancelGuideButtonWait:
-    jmp *real_XInputCancelGuideButtonWait(%rip)
-    .balign 16
-    .globl thunk_XInputPowerOffController
-thunk_XInputPowerOffController:
-    jmp *real_XInputPowerOffController(%rip)
+    .globl thunk_\name
+thunk_\name:
+    jmp *real_\name(%rip)
+    .endr
+    .endm
+    thunks GetFileVersionInfoA, GetFileVersionInfoByHandle, GetFileVersionInfoExA, GetFileVersionInfoExW
+    thunks GetFileVersionInfoSizeA, GetFileVersionInfoSizeExA, GetFileVersionInfoSizeExW, GetFileVersionInfoSizeW
+    thunks GetFileVersionInfoW, VerFindFileA, VerFindFileW, VerInstallFileA, VerInstallFileW, VerLanguageNameA
+    thunks VerLanguageNameW, VerQueryValueA, VerQueryValueW, XInputGetState, XInputSetState, XInputGetCapabilities
+    thunks XInputEnable, XInputGetDSoundAudioDeviceGuids, XInputGetBatteryInformation, XInputGetKeystroke
+    thunks XInputGetStateEx, XInputWaitForGuideButton, XInputCancelGuideButtonWait, XInputPowerOffController
 )ASM");
 
 // --- logging: raw Win32 file I/O, safe from DllMain and from any thread ---
@@ -829,18 +679,14 @@ static void in_dir(wchar_t* out, const wchar_t* name) {
 static bool dir_has(const wchar_t* name) {
     wchar_t p[MAX_PATH]; in_dir(p, name); return file_exists(p);
 }
-// First file in the DLL folder matching a wildcard pattern, or false.
-static bool dir_match(const wchar_t* pattern, wchar_t* found = nullptr, size_t cap = 0) {
+// True when a file in the DLL folder matches a wildcard pattern.
+static bool dir_match(const wchar_t* pattern) {
     wchar_t p[MAX_PATH]; in_dir(p, pattern);
     WIN32_FIND_DATAW fd;
     HANDLE h = FindFirstFileW(p, &fd);
     if (h == INVALID_HANDLE_VALUE) return false;
     bool ok = false;
-    do {
-        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
-        if (found && cap) { wcsncpy(found, fd.cFileName, cap - 1); found[cap-1] = 0; }
-        ok = true; break;
-    } while (FindNextFileW(h, &fd));
+    do ok = !(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY); while (!ok && FindNextFileW(h, &fd));
     FindClose(h);
     return ok;
 }
@@ -885,26 +731,24 @@ static void ini_str(const wchar_t* sec, const wchar_t* key, const wchar_t* def, 
 
 // Detected mod files in the game folder.
 struct ModScan {
-    bool d3d12, scskiller, scs_chain, dxgi, luma, luma3, renodx, dlss5, dlssnr, streamline, optiscaler, reshade_ini, ffviihook, ue4ss, asi_dsound, asi_winmm;
-    wchar_t luma_name[MAX_PATH], renodx_name[MAX_PATH];
+    bool d3d12, scskiller, scs_chain, dxgi, luma, luma3, renodx, dlss5, dlssnr, streamline, optiscaler, ffviihook, ue4ss, asi_dsound, asi_winmm;
 };
 static ModScan g_mods;
 static void scan_mods() {
     memset(&g_mods, 0, sizeof(g_mods));
     g_mods.d3d12  = dir_has(L"d3d12.dll");
     g_mods.scskiller = dir_has(L"scskiller.cfg") || dir_has(L"scskiller.ini");   // .cfg since SCSKiller 1.4.7
-    g_mods.scs_chain = dir_has(L"d3d12.scskiller-next.dll");   // "Record alongside": the mod's d3d12.dll, renamed    // then d3d12.dll is SCSKiller's recorder, not Async Shader Compile
+    g_mods.scs_chain = dir_has(L"d3d12.scskiller-next.dll");   // "Record alongside": the mod's d3d12.dll, renamed; d3d12.dll is then SCSKiller's recorder
     g_mods.dxgi   = dir_has(L"dxgi.dll");
-    g_mods.luma   = dir_match(L"Luma*.addon*", g_mods.luma_name, MAX_PATH);
+    g_mods.luma   = dir_match(L"Luma*.addon*");
     wchar_t bin[MAX_PATH]; in_dir(bin, L"Luma\\Bin");
     DWORD at = GetFileAttributesW(bin);
     g_mods.luma3  = at != INVALID_FILE_ATTRIBUTES && (at & FILE_ATTRIBUTE_DIRECTORY);               // Luma 3.x: its dxgi.dll needs no add-on. Not Luma.toml: that stays when Luma leaves
-    g_mods.renodx = dir_match(L"renodx-ff7*.addon*", g_mods.renodx_name, MAX_PATH);   // the game's HDR add-on only
-    g_mods.dlss5  = dir_match(L"renodx-dlss5*.addon*", nullptr, 0);                    // DLSS 5 Neural Rendering add-on
+    g_mods.renodx = dir_match(L"renodx-ff7*.addon*");   // the game's HDR add-on only
+    g_mods.dlss5  = dir_match(L"renodx-dlss5*.addon*");                 // DLSS 5 Neural Rendering add-on
     g_mods.dlssnr = dir_has(L"nvngx_dlssnr.dll");
     g_mods.streamline = dir_has(L"sl.interposer.dll");
     g_mods.optiscaler = dir_has(L"OptiScaler.ini");
-    g_mods.reshade_ini = dir_has(L"ReShade.ini");
     g_mods.ffviihook   = dir_has(L"xinput1_3.dll") && _wcsicmp(g_proxy_name, L"xinput1_3.dll") != 0;
     g_mods.ue4ss       = dir_has(L"dwmapi.dll") || dir_has(L"ue4ss\\UE4SS.dll");
     g_mods.asi_dsound  = dir_has(L"dsound.dll");
@@ -1527,17 +1371,19 @@ static bool is_numeric(const wchar_t* v) {
     while (end && (*end == L' ' || *end == L'\t')) ++end;
     return end && *end == 0 && end != v;
 }
-static void add_entry(const wchar_t* name, const wchar_t* val, bool once, char src) {
+// The entry, new or updated; null when the list is full.
+static Entry* add_entry(const wchar_t* name, const wchar_t* val, bool once, char src) {
     for (int i = 0; i < g_count; ++i)
         if (_wcsicmp(g_entries[i].name, name) == 0) {          // later layers override earlier ones
             g_entries[i].val = val; g_entries[i].once = once; g_entries[i].src = src;
             g_entries[i].numeric = is_numeric(val);
-            return;
+            return &g_entries[i];
         }
-    if (g_count >= MAX_ENTRIES) return;
+    if (g_count >= MAX_ENTRIES) return nullptr;
     Entry& e = g_entries[g_count++];
     e.name = name; e.val = val; e.once = once; e.applied = false; e.numeric = is_numeric(val); e.src = src;
     e.has_orig = false; e.orig = 0.0f;
+    return &e;
 }
 // Parses "name value", "name=value", "once: name value"; ';', '#', '//' and
 // '[' start comment lines; " ;" / " #" / " //" start inline comments.
@@ -2641,7 +2487,7 @@ static void ovl_imgui_tests() {
     int win = mgui::frame_headless(1280, 720, OVL_CONTENT);
     CHECK(win > 400, "menu: the window with its tabs draws (%d vertices)", win);
     inst = saved;
-    mgui::shutdown_headless();
+    mgui::shutdown();
     CHECK(!mgui::ready(), "menu: Dear ImGui context ends");
 }
 
@@ -3029,11 +2875,9 @@ int wmain(int argc, wchar_t** argv) {
     dll_dir(g_dir, MAX_PATH);
     _snwprintf(g_logpath, MAX_PATH, L"%lsff7r_loader_test.log", g_dir);
     DeleteFileW(g_logpath);
-    g_prof = &PROFILES[0];
     scan_mods();
     load_config();                       // no ini next to the test exe: defaults
     if (argc >= 2 && !wcscmp(argv[1], L"--overlay")) {         // the drawing tests: run on a display (Xvfb)
-        g_prof = &PROFILES[0];
         MH_Initialize();
         ovl_graphics_tests();
         ovl_dx12_tests();

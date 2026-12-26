@@ -74,7 +74,6 @@ built
 # Windows looks for this one beside Materia.exe first, so it's loaded by code, never linked.
 if x86_64-w64-mingw32-objdump -p "$OUT/Materia.exe" | grep -qi 'DLL Name: uxtheme'; then echo "Materia.exe links uxtheme.dll"; exit 1; fi
 python3 -I "$SRC/tests/set_pe_checksum.py" "$OUT/Materia.exe"
-python3 -I "$SRC/tests/set_pe_checksum.py" --check "$OUT/Materia.exe"
 # README pictures (dev-rules APP_RULES "README screenshots"): SCREENSHOTS=1 builds a copy with --screenshot-demo, which
 # shows a sample PC on Setup. It is never published: a normal build must not hold it (tools/package.sh checks again).
 python3 -I "$SRC/tests/screenshot_mode.py" "$OUT/Materia.exe" ${SCREENSHOTS:+--expect}

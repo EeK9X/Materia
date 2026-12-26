@@ -458,8 +458,5 @@ int frame_headless(int w, int h, const Content& c) {
     ImDrawData* dd = ImGui::GetDrawData();
     return dd ? dd->TotalVtxCount : 0;
 }
-void shutdown_headless() {
-    if (g_ctx && g_headless) { ImGui::DestroyContext(g_ctx); g_ctx = nullptr; g_headless = false; }
-}
 
 }   // namespace mgui

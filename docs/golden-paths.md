@@ -1,7 +1,7 @@
 # Golden paths
 
 What "works" means for Materia, one test per line. Started with 4.17.0; older behavior is covered by
-`src/tests/configurator_tests.sh` (T1-T38), `src/tests/golden_tests.sh` and `src/tests/ui_tests.sh`.
+`src/tests/configurator_tests.sh` (T1-T70), `src/tests/golden_tests.sh` and `src/tests/ui_tests.sh`.
 
 - Luma 3.x whose Luma folder was moved into Mods\Luma and dxgi.dll left loose in Mods is still Luma, and Install moves dxgi.dll in (T40)
 - Luma 3.x's own Streamline and DLSS files never mark its folder "Wrong folder" (T40)
@@ -39,7 +39,7 @@ What "works" means for Materia, one test per line. Started with 4.17.0; older be
 - A newer DLSS nobody checked waits for your OK, and Luma gets its own DLSS meanwhile (T49)
 - A DLSS folder that is Mods\DLSS stays where it is (T50)
 - Install…: a download left by an interrupted run goes to the Recycle Bin; a folder that holds the Mods or game folder, or no mod, is refused before anything is copied (T51)
-- Luma\Luma.toml survives Restore vanilla and Apply; Uninstall removes it and Luma.log, also when Luma was taken out before (T52, T38); one that Luma never wrote to goes with Luma (T4, golden G5)
+- Luma\Luma.toml survives Restore vanilla and Apply; Uninstall removes it and Luma.log, also when Luma was taken out before (T52, T38); one that Luma never wrote to goes with Luma (golden G2)
 - Preset names and folders in any script are saved and found again (T53)
 - An Engine.ini Materia can't read is never overwritten: Apply says so (T54)
 - Quick setup also installs a needed mod that was on before its download came (T55)

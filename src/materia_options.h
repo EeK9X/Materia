@@ -3,6 +3,7 @@
 // preset choices and the choices with the lines they write. Keep labels stable: both programs match them.
 #pragma once
 #include <wchar.h>
+#include <string>
 
 // ---------------------------------------------------------------- option schema
 // Pages of Materia's window (P_DISPLAY..P_FIXES are the Settings tab's sub-pages; the in-game window shows four of them).
@@ -401,6 +402,32 @@ static const int OPT_COUNT = (int)(sizeof(OPTS) / sizeof(OPTS[0]));
 static_assert(sizeof(OPTS) / sizeof(OPTS[0]) <= 64, "raise the per-option arrays");
 static inline int nchoices(int i) { int n = 0; while (n < (int)(sizeof(OPTS[i].ch) / sizeof(OPTS[i].ch[0])) && OPTS[i].ch[n].label) ++n; return n; }
 static inline int opt_index(const wchar_t* key) { for (int i = 0; i < OPT_COUNT; ++i) if (wcscmp(OPTS[i].key, key) == 0) return i; return -1; }
+// "Quality (67%)" -> "Quality": matches a choice whose bracketed part changed in a later version.
+static inline std::wstring label_stem(const std::wstring& l) { size_t p = l.find(L" ("); return p == std::wstring::npos ? l : l.substr(0, p); }
+// Choice of option i stored as v (its label, the label's stem or a number); -1 when unknown.
+static inline int choice_of(int i, const std::wstring& v) {
+    if (v.empty()) return -1;
+    const int n = nchoices(i);
+    for (int c = 0; c < n; ++c) if (!_wcsicmp(v.c_str(), OPTS[i].ch[c].label)) return c;
+    for (int c = 0; c < n; ++c) if (!_wcsicmp(label_stem(v).c_str(), label_stem(OPTS[i].ch[c].label).c_str())) return c;
+    const int k = v.find_first_not_of(L"0123456789") == std::wstring::npos ? _wtoi(v.c_str()) : -1;
+    return k < n ? k : -1;
+}
+// {AUTOPOOL}: texture pool in MB for that much VRAM; 0 when unknown.
+static inline unsigned auto_pool(unsigned long long vram_mb) {
+    if (!vram_mb) return 0;
+    unsigned long long a = vram_mb * 5 / 10, b = vram_mb > 3584 ? vram_mb - 3584 : 1024, p = a < b ? a : b;
+    if (p > 12288) p = 12288;
+    if (p < 1536) p = 1536;
+    return (unsigned)(p / 256 * 256);
+}
+// {SCALE}: a fixed render scale of sc percent.
+static inline std::string scale_lines(int sc) {
+    const std::string s = std::to_string(sc);
+    if (sc == 100) return "r.DynamicRes.OperationMode 0\nr.DynamicRes.MinScreenPercentage 100\nr.DynamicRes.MaxScreenPercentage 100\nr.ScreenPercentage 100\n";
+    return "r.DynamicRes.OperationMode 2\nr.DynamicRes.PausingDenied 1\nr.DynamicRes.MinScreenPercentage " + s + "\nr.DynamicRes.MaxScreenPercentage " + s +
+           "\nr.DynamicRes.CPUBoundScreenPercentage " + s + "\nr.ScreenPercentage 100\n";
+}
 
 // folder: whose ReShade settings the mode uses (the two Luma modes share them).
 struct StackDef { const wchar_t* id; const wchar_t* label; const wchar_t* desc; const wchar_t* folder; const wchar_t* mode; };

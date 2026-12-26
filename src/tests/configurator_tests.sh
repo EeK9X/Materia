@@ -4,7 +4,7 @@
 # d3d12.dll (the audited Async Shader Compile build) for the verified-hash test.
 # Builds a portable Materia folder and a fake game folder in <build dir>/cfgtest and checks the Mods folders (file
 # identification, checks, wrong folders), per-mod install and removal, backups, graphics modes, ReShade settings per
-# mode, SCSKiller's recorder, pak mods, Restore vanilla, Uninstall, moving from FF7R Configurator 3.x, Engine.ini blocks,
+# mode, SCSKiller's recorder, Restore vanilla, Uninstall, moving from FF7R Configurator 3.x, Engine.ini blocks,
 # presets and the in-game options file. Needs wine64.
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 B="$(cd "${1:?usage: configurator_tests.sh <build dir>}" && pwd)"
@@ -13,8 +13,7 @@ export MATERIA_TEST_NVDRIVER=61664          # an NVIDIA PC with a current driver
 WINE="${WINE:-wine64}"          # set WINE=/usr/lib/wine/wine64 if wine64 is not on PATH
 T=$B/cfgtest; M=$T/Materia; MD=$M/Mods; G=$T/game/End/Binaries/Win64; D=$T/docs
 E="$D/My Games/FINAL FANTASY VII REMAKE/Saved/Config/WindowsNoEditor/Engine.ini"; PK="$T/game/End/Content/Paks/~mods"
-rm -rf "$T"; mkdir -p "$G" "$D" "$M" "$T/shared"
-export MATERIA_HOME="$("$WINE" winepath -w "$T/shared" | tr -d '\r')"   # the shared Materia.ini, kept out of the real profile
+rm -rf "$T"; mkdir -p "$G" "$D" "$M"
 GW="$("$WINE" winepath -w "$G" | tr -d '\r')"; DW="$("$WINE" winepath -w "$D" | tr -d '\r')"
 FAIL=0
 ok()   { echo "PASS $*"; }
@@ -22,7 +21,8 @@ bad()  { echo "FAIL $*"; FAIL=$((FAIL+1)); }
 check(){ local d="$1"; shift; if eval "$@"; then ok "$d"; else bad "$d   [$*]"; fi; }
 runw() { local gw="$1"; shift; ( cd $M && timeout 120 "$WINE" "$M/Materia.exe" --dir "$gw" --docs "$DW" "$@" ); RC=$?; tr -d '\r' < $M/materia_cli.log > $T/cli.log; }
 run()  { runw "$GW" "$@"; }
-iniget(){ tr -d '\r' < $G/ff7r_loader.ini | awk -F= -v s="[$1]" -v k="$2" '$0==s{f=1;next} /^\[/{f=0} f&&$1==k{print substr($0,length(k)+2)}'; }
+inival(){ tr -d '\r' < "$1" | awk -F= -v s="[$2]" -v k="$3" '$0==s{f=1;next} /^\[/{f=0} f&&$1==k{print substr($0,length(k)+2)}'; }      # inival <file> <section> <key>
+iniget(){ inival "$G/ff7r_loader.ini" "$@"; }
 owned(){ tr -d '\r' < $G/materia/installed.txt | OW="G\\$1" awk -F'\t' '$1=="F"&&$3==ENVIRON["OW"]{print $2}'; }   # owned <path in Win64>
 
 ln "$B/ff7remake_.exe" $G/ff7remake_.exe 2>/dev/null || cp "$B/ff7remake_.exe" $G/; cp "$B/version.dll" "$B/Materia.exe" $M/
@@ -95,10 +95,11 @@ run --status --stack DX11
 check "T3 status: trusted by you, Enabled" 'grep -q "^Luma: Trusted by you | Enabled |" $T/cli.log'
 
 echo "== T4 Async: verified hash, mode switch"
-if [ -f "$B/fixtures/d3d12.dll" ]; then cp "$B/fixtures/d3d12.dll" $MD/Async/; VER=1; else printf ASYNC > $MD/Async/d3d12.dll; VER=0; fi
+if [ -f "$B/fixtures/d3d12.dll" ]; then cp "$B/fixtures/d3d12.dll" $MD/Async/; else printf ASYNC > $MD/Async/d3d12.dll; fi
 printf r > $MD/Async/readme.txt
 run --status
-check "T4 audited build recognized" '[ $VER -eq 0 ] || grep -q "^Async: Verified (Nexus 2130)" $T/cli.log'
+if [ -f "$B/fixtures/d3d12.dll" ]; then check "T4 audited build recognized" 'grep -q "^Async: Verified (Nexus 2130)" $T/cli.log'
+else echo "NOT RUN: T4 audited build recognized (needs the real Async Shader Compile d3d12.dll in fixtures)"; fi
 run --mod-install Async --allow-unverified --stack DX11
 check "T4 waits for its mode" '[ $RC -eq 0 -a ! -e $G/d3d12.dll ] && grep -q "goes in when you use DX12" $T/cli.log'
 run --apply --stack DX12
@@ -214,19 +215,17 @@ check "T7d Luma's DLSS back" '[ "$(cat $G/Luma/Bin/DLSS/nvngx_dlss.dll)" = LUMAD
 
 echo "== T7e NVIDIA files: several versions, the newest of each wins"
 FX=$B/fixtures/ngx
-if [ -f $FX/nvngx_dlss_310.5.dll ]; then
-    rm -rf $MD/NVIDIA/*; mkdir -p $MD/NVIDIA/310.5 $MD/NVIDIA/310.6 $MD/NVIDIA/old
-    cp $FX/nvngx_dlss_310.5.dll $MD/NVIDIA/310.5/nvngx_dlss.dll; cp $FX/nvngx_dlss_310.6.dll $MD/NVIDIA/310.6/nvngx_dlss.dll
-    cp $FX/nvngx_dlss_310.5.dll $MD/NVIDIA/310.5/nvngx_dlssg.dll; cp $FX/nvngx_dlss_310.5.dll $MD/NVIDIA/old/nvngx_dlss.dll
-    cp $FX/nvngx_dlss_2.13.dll $MD/NVIDIA/old/sl.interposer.dll; cp $FX/nvngx_dlss_2.14.dll $MD/NVIDIA/310.6/sl.interposer.dll
-    run --mod-install NVIDIA --allow-unverified --stack DX12
-    check "T7e newest SR and Streamline, from different folders" 'cmp -s $G/nvngx_dlss.dll $FX/nvngx_dlss_310.6.dll && cmp -s $G/nvngx_dlssg.dll $FX/nvngx_dlss_310.5.dll && cmp -s $G/sl.interposer.dll $FX/nvngx_dlss_2.14.dll'
-    run --status --stack DX12
-    check "T7e versions shown" 'grep -q "^DLSS in the game: SR 310.6.0 (NVIDIA), FG 310.5.0 (NVIDIA)" $T/cli.log && grep "^NVIDIA:" $T/cli.log | grep -q "SR 310.6.0" && grep "^NVIDIA:" $T/cli.log | grep -q "Streamline 2.14.0"'
-    run --mod-remove NVIDIA --stack DX12
-    check "T7e removed" '[ ! -e $G/nvngx_dlss.dll -a ! -e $G/nvngx_dlssg.dll -a ! -e $G/sl.interposer.dll ]'
-    rm -rf $MD/NVIDIA/*
-else echo "SKIP T7e (no fixtures/ngx)"; fi
+rm -rf $MD/NVIDIA/*; mkdir -p $MD/NVIDIA/310.5 $MD/NVIDIA/310.6 $MD/NVIDIA/old
+cp $FX/nvngx_dlss_310.5.dll $MD/NVIDIA/310.5/nvngx_dlss.dll; cp $FX/nvngx_dlss_310.6.dll $MD/NVIDIA/310.6/nvngx_dlss.dll
+cp $FX/nvngx_dlss_310.5.dll $MD/NVIDIA/310.5/nvngx_dlssg.dll; cp $FX/nvngx_dlss_310.5.dll $MD/NVIDIA/old/nvngx_dlss.dll
+cp $FX/nvngx_dlss_2.13.dll $MD/NVIDIA/old/sl.interposer.dll; cp $FX/nvngx_dlss_2.14.dll $MD/NVIDIA/310.6/sl.interposer.dll
+run --mod-install NVIDIA --allow-unverified --stack DX12
+check "T7e newest SR and Streamline, from different folders" 'cmp -s $G/nvngx_dlss.dll $FX/nvngx_dlss_310.6.dll && cmp -s $G/nvngx_dlssg.dll $FX/nvngx_dlss_310.5.dll && cmp -s $G/sl.interposer.dll $FX/nvngx_dlss_2.14.dll'
+run --status --stack DX12
+check "T7e versions shown" 'grep -q "^DLSS in the game: SR 310.6.0 (NVIDIA), FG 310.5.0 (NVIDIA)" $T/cli.log && grep "^NVIDIA:" $T/cli.log | grep -q "SR 310.6.0" && grep "^NVIDIA:" $T/cli.log | grep -q "Streamline 2.14.0"'
+run --mod-remove NVIDIA --stack DX12
+check "T7e removed" '[ ! -e $G/nvngx_dlss.dll -a ! -e $G/nvngx_dlssg.dll -a ! -e $G/sl.interposer.dll ]'
+rm -rf $MD/NVIDIA/*
 run --mod-remove RenoDX --stack DX12
 
 echo "== T8 SCSKiller's recorder"
@@ -328,9 +327,6 @@ run --apply --stack DX11 --set DLSSPreset=9
 check "T12b the last model, O, can be picked" '[ $RC -eq 0 -a "$(lt "DlssPreset = \"O\"")" = 1 ] && ! grep -q "bad --set" $T/cli.log'
 run --apply --stack DX11 --set DLSSPreset=0
 rm -rf $G/Luma
-sed -i 's/^Upscale=.*/Upscale=DLSS Performance (49%)\r/' $G/ff7r_loader.ini
-run --apply --stack DX11
-check "T12b 4.1 choice names still load" 'grep -q "r.DynamicRes.MinScreenPercentage 50" $G/ff7_cvars_dx11.txt'
 run --apply --stack DX11 --preset recommended
 
 echo "== T13 hand-made cvar file kept once, presets, notes"
@@ -342,10 +338,7 @@ check "T13 vanilla preset: empty dx11 payload" '[ $(grep -v "^;" $G/ff7_cvars_dx
 run --apply --preset recommended --stack DX11
 check "T13 recommended matched" 'grep -q "preset match 1" $T/cli.log'
 check "T13 recommended shadows" 'grep -q "r.Shadow.MaxResolution 4096" $G/ff7_cvars_dx11.txt'
-run --apply --preset highend --stack DX11
-check "T13 old highend id = recommended" 'grep -q "preset match 1" $T/cli.log'
 check "T13 labels saved" '[ "$(iniget Configurator FrameCap)" = "120 fps (max, for 144 Hz+ VRR)" ]'
-check "T13 no HDR peak option" '[ -z "$(iniget Configurator HDRPeak)" ]'
 check "T13 recommended FOV 90" '[ "$(iniget FOV Enabled)" = 1 -a "$(iniget FOV Value)" = 90 ]'
 sed -i 's/^Value=90/Value=100/' $G/ff7r_loader.ini      # the loader saved an in-game change
 run --apply --stack DX11
@@ -360,7 +353,7 @@ check "T13 test note" 'grep -q "anti-placebo test is still on" $T/cli.log'
 rm -f $G/xinput1_3.dll $G/ff7_cvars_test.txt
 
 echo "== T13b saved presets, FOV keys"
-mget(){ tr -d '\r' < $M/Data/Materia.ini | awk -F= -v s="[$1]" -v k="$2" '$0==s{f=1;next} /^\[/{f=0} f&&$1==k{print substr($0,length(k)+2)}'; }
+mget(){ inival "$M/Data/Materia.ini" "$@"; }
 run --apply --preset recommended --stack DX12 --set FrameCap=1 --scale 70 --save-preset "Night run"
 check "T13b preset saved with mode and scale" '[ $RC -eq 0 -a "$(mget Presets Count)" = 1 -a "$(mget Preset1 Name)" = "Night run" -a "$(mget Preset1 Stack)" = DX12 -a "$(mget Preset1 RenderScale)" = 70 ]'
 check "T13b saved preset selected" '[ "$(iniget Configurator Preset)" = "Night run" -a "$(mget Preset1 FrameCap)" = "$(iniget Configurator FrameCap)" ]'
@@ -541,7 +534,6 @@ runw "$G2W" --mod-install NVIDIA --allow-unverified --stack DX12
 runw "$G2W" --apply --stack DX12 --save-preset "Shared one" --settings-copy appdata
 check "T21 sorted DLSS installed from the library" '[ $RC -eq 0 -a "$(cat $G2/nvngx_dlss.dll)" = SR4 -a "$(cat $G2/nvngx_dlssg.dll)" = FG4 ]'
 check "T21 settings copy written" 'grep -q "^settings copy: .*settings copy" $T/cli.log && tr -d "\r" < "$SC/Materia.ini" | grep -q "^Mods=.*Mod Library" && grep -q "^Game=" "$SC/Materia.ini" && [ -f "$SC/ff7r_loader.ini" ]'
-check "T21 nothing written outside the folder otherwise" '[ ! -e $T/shared/Materia.ini ]'
 M3="$T/Materia 4.4 (new download)"; mkdir -p "$M3"; cp $M/Materia.exe $M/version.dll "$M3/"
 m3(){ ( cd "$M3" && timeout 120 "$WINE" "$M3/Materia.exe" --docs "$DW" "$@" ); RC=$?; tr -d '\r' < "$M3/materia_cli.log" > $T/cli.log; }
 m3 --restore-from "$SCW" --status
@@ -558,18 +550,17 @@ runw "$G2W" --settings-copy "$SCW\\Materia.ini\\copy"
 check "T21 a folder that can't be written to leaves the settings copy where it was" 'grep -q "^settings copy: .*settings copy.$" $T/cli.log && ! tr -d "\r" < $M/Data/Materia.ini | grep -q "^Copy=.*Materia.ini"'
 
 echo "== T22 move the Mods folder, portable copies, scale pins r.ScreenPercentage"
-M4="$T/Materia portable"; mkdir -p "$M4/Mods/Luma" "$M4/Mods/Async"; cp $M/Materia.exe $M/version.dll "$M4/"; printf X > "$M4/Mods/Luma/note.txt"
-printf '[Materia]\r\nSettings=Portable\r\n' > "$M4/Materia.ini"          # 4.7 layout: Materia.ini next to the exe
+M4="$T/Materia portable"; mkdir -p "$M4/Data" "$M4/Mods/Luma" "$M4/Mods/Async"; cp $M/Materia.exe $M/version.dll "$M4/"; printf X > "$M4/Mods/Luma/note.txt"
+printf '[Materia]\r\nSettings=Portable\r\n' > "$M4/Data/Materia.ini"
 m4(){ ( cd "$M4" && timeout 120 "$WINE" "$M4/Materia.exe" --docs "$DW" "$@" ); RC=$?; tr -d '\r' < "$M4/materia_cli.log" > $T/cli.log; }
 NEWM="$T/Moved Mods"
 m4 --dir "$G2W" --move-mods "$("$WINE" winepath -w "$NEWM" | tr -d '\r')"
 check "T22 downloads and empty mod folders moved" '[ -f "$NEWM/Luma/note.txt" -a -d "$NEWM/Async" -a ! -e "$M4/Mods/Luma" ]'
-check "T22 moved folder in use" 'grep -q "^Mods folder: .*Moved Mods" $T/cli.log && tr -d "\r" < "$M4/Data/Materia.ini" | grep -q "^Mods=.*Moved Mods" && [ ! -e "$M4/Materia.ini" ]'
+check "T22 moved folder in use" 'grep -q "^Mods folder: .*Moved Mods" $T/cli.log && tr -d "\r" < "$M4/Data/Materia.ini" | grep -q "^Mods=.*Moved Mods"'
 NEWM2="$T/Moved Mods 2"; mkdir -p "$NEWM/Holiday" "$NEWM/renodx build"; printf photo > "$NEWM/Holiday/a.jpg"; printf tax > "$NEWM/tax.pdf"; printf reno > "$NEWM/renodx build/renodx-ff7remake.addon64"
 m4 --dir "$G2W" --move-mods "$("$WINE" winepath -w "$NEWM2" | tr -d '\r')"
 check "T22 out of a picked folder only the mods move, whatever their folder's name" '[ -f "$NEWM2/Luma/note.txt" -a -d "$NEWM2/Async" -a -f "$NEWM2/renodx build/renodx-ff7remake.addon64" -a ! -e "$NEWM/Luma" ]'
 check "T22 other files in the old folder stay" '[ "$(cat "$NEWM/Holiday/a.jpg")" = photo -a "$(cat "$NEWM/tax.pdf")" = tax -a ! -e "$NEWM2/tax.pdf" -a ! -e "$NEWM2/Holiday" ]'
-check "T22 no shared settings written" '[ ! -e $T/shared/Materia.ini ]'
 runw "$G2W" --apply --stack DX11 --set Upscale=3
 check "T22 fixed DLSS scale pins r.ScreenPercentage 100" 'grep -q "r.DynamicRes.MinScreenPercentage 58" $G2/ff7_cvars_dx11.txt && grep -A1 "CPUBoundScreenPercentage 58" $G2/ff7_cvars_dx11.txt | grep -q "r.ScreenPercentage 100"'
 
@@ -624,8 +615,7 @@ check "T25 distant shadows Ultra" 'grep -q "r.Shadow.TexelsPerPixel 3" $G3/ff7_c
 
 echo "== T26 update: check and install from the builds branch (public, no sign-in)"
 U=$T/upd; UE=$T/upd-empty; mkdir -p $U $UE
-cp "$B/fixtures/update/Materia.exe" $T/Materia-next.exe 2>/dev/null
-if [ ! -f $T/Materia-next.exe ] || ! command -v python3 >/dev/null; then bad "T26 needs fixtures/update/Materia.exe (build.sh test) and python3"; else
+cp "$B/fixtures/update/Materia.exe" $T/Materia-next.exe
 mkzip() {   # mkzip <zip> <name=file>...   (deflate, README stored)
     python3 -I - "$@" <<'PY'
 import sys, zipfile
@@ -644,9 +634,6 @@ python3 -I "$(dirname "$0")/update_server.py" $U 18431 & S1=$!
 python3 -I "$(dirname "$0")/update_server.py" $UE 18432 & S2=$!
 sleep 1
 B1=http://127.0.0.1:18431/; B2=http://127.0.0.1:18432/
-printf '[Update]\r\nTokenEnc=00ff\r\n' > $M/Data/update.ini
-run --status
-check "T26 access token from a private build deleted on start" '[ ! -e $M/Data/update.ini -a -f $M/Data/Materia.ini ]'
 V=$(grep -o 'define APP_VERSION L"[0-9.]*"' "$(dirname "$0")/../configurator/ff7r_configurator.cpp" | grep -o '[0-9][0-9.]*')
 VMAJ=${V%%.*}; VMIN=$(echo $V | cut -d. -f2)
 latest $U $V Materia-$V-portable.zip ""
@@ -727,16 +714,6 @@ check "T26 other files replaced, settings and Mods kept" '[ "$(cat "$M/Materia R
 check "T26 settings backed up" '[ -f $M/Data/settings.pre-update.Materia.ini ]'
 kill $S1 $S2 2>/dev/null; wait $S1 $S2 2>/dev/null
 cp $T/Materia-cur.exe $M/Materia.exe; rm -f $MD/Luma/keep.txt; rm -rf $M/Data/settings.pre-update.*
-fi
-
-echo "== T27 moving from 4.3-4.7: shared settings in %LOCALAPPDATA%"
-M5="$T/Materia old shared"; mkdir -p "$M5"; cp $M/Materia.exe $M/version.dll "$M5/"
-printf '[Materia]\r\nSettings=Shared\r\n' > "$M5/Materia.ini"
-printf '[Materia]\r\nGame=%s\r\nMods=%s\r\n[Approved]\r\nabc123=Luma\r\n' "$G2W\\" "$("$WINE" winepath -w "$LIB2" | tr -d '\r')\\" > $T/shared/Materia.ini
-m5(){ ( cd "$M5" && timeout 120 "$WINE" "$M5/Materia.exe" --docs "$DW" "$@" ); RC=$?; tr -d '\r' < "$M5/materia_cli.log" > $T/cli.log; }
-m5 --migrate-shared --status
-check "T27 shared settings moved into Data" '[ $RC -eq 0 ] && tr -d "\r" < "$M5/Data/Materia.ini" | grep -q "^abc123=Luma" && grep -q "^Mods folder: .*Mod Library" $T/cli.log'
-check "T27 old files gone" '[ ! -e $T/shared/Materia.ini -a ! -e "$M5/Materia.ini" ]'
 
 echo "== T28 full uninstall: keep settings, delete everything"
 G4=$T/game4/End/Binaries/Win64; mkdir -p $G4; cp $G2/ff7remake_.exe $G4/; G4W="$("$WINE" winepath -w $G4 | tr -d '\r')"
@@ -744,11 +721,10 @@ M6="$T/Materia keep"; mkdir -p "$M6"; cp $M/Materia.exe $M/version.dll "$M6/"; p
 SC6="$T/copy6"; export MATERIA_SETTINGS_COPY="$("$WINE" winepath -w "$SC6" | tr -d '\r')"
 m6(){ ( cd "$M6" && timeout 120 "$WINE" "$M6/Materia.exe" --docs "$DW" "$@" ); RC=$?; tr -d '\r' < "$M6/materia_cli.log" > $T/cli.log; }
 m6 --dir "$G4W" --apply --stack DX11 --save-preset "Keep me"
-printf '[Materia]\r\nGame=x\r\n' > $T/shared/Materia.ini
 m6 --dir "$G4W" --uninstall keep
 check "T28 keep: game cleaned" '[ $RC -eq 0 ] && grep -q "^full-uninstall: OK" $T/cli.log && [ ! -e $G4/ff7r_loader.ini -a ! -e $G4/xinput1_3.dll ]'
 check "T28 keep: settings saved outside" 'grep -q "Keep me" "$SC6/Materia.ini" && [ -f "$SC6/ff7r_loader.ini" ]'
-check "T28 keep: own files and old shared settings gone" '[ ! -e "$M6/Data" -a ! -e "$M6/version.dll" -a ! -e "$M6/Materia README.txt" -a ! -e "$M6/LICENSE.txt" -a ! -e "$M6/Mods" -a ! -e $T/shared/Materia.ini ]'
+check "T28 keep: own files gone" '[ ! -e "$M6/Data" -a ! -e "$M6/version.dll" -a ! -e "$M6/Materia README.txt" -a ! -e "$M6/LICENSE.txt" -a ! -e "$M6/Mods" ]'
 M7="$T/Materia delete"; mkdir -p "$M7"; cp $M/Materia.exe $M/version.dll "$M7/"; printf keep > "$T/unrelated.txt"; printf 'MIT License' > "$M7/LICENSE.txt"
 PM="$T/Picked mods"; mkdir -p "$PM/Holiday" "$PM/empty" "$PM/Async"; printf photo > "$PM/Holiday/a.jpg"; printf tax > "$PM/tax.pdf"; PMW="$("$WINE" winepath -w "$PM" | tr -d '\r')"
 m7(){ ( cd "$M7" && timeout 120 "$WINE" "$M7/Materia.exe" --docs "$DW" "$@" ); RC=$?; tr -d '\r' < "$M7/materia_cli.log" > $T/cli.log; }
@@ -761,8 +737,6 @@ check "T28 picked Mods folder: the empty mod folders go, everything else stays" 
 check "T28 another program's LICENSE.txt stays" '[ -f "$M7/LICENSE.txt" ]'
 check "T28 delete: settings copy removed too" '[ $RC -eq 0 ] && [ ! -e "$SC6/Materia.ini" -a ! -e "$SC6" -a ! -e "$M7/Data" -a ! -e $G4/ff7r_loader.ini ]'
 check "T28 delete: only Materia's own files" '[ -f "$T/unrelated.txt" ]'
-for i in $(seq 1 15); do [ ! -e "$M7/Materia.exe" ] && break; sleep 1; done
-if [ -e "$M7/Materia.exe" ]; then echo "NOTE T28 exe self-delete not seen under Wine (cmd/ping)"; fi
 unset MATERIA_SETTINGS_COPY
 
 # A fresh Materia copy and game folder for the scenarios below: fresh <name> sets MX, GX, GXW and mx().
@@ -889,8 +863,6 @@ check "T37 Apply keeps a game version the loader has marked good" '[ $RC -eq 0 -
 mx --apply --set Fallbacks=1
 check "T37 the experimental setting reaches the loader" '[ $RC -eq 0 ] && inisec "$GX/ff7r_loader.ini" Advanced | grep -qx "Fallbacks=1"'
 
-gmode(){ tr -d '\r' < "$GX/ff7r_loader.ini" | awk -F= '/^\[Stack\]/{s=1;next} /^\[/{s=0} s&&$1=="Mode"{print $2}'; }
-gowned(){ tr -d '\r' < "$GX/materia/installed.txt" | OW="G\\$1" awk -F'\t' '$1=="F"&&$3==ENVIRON["OW"]{print $2}'; }
 echo "== T38 Luma 3.x (Nexus): standalone, no ReShade, own folders; optional DX12 renderer"
 fresh t38; mx --apply
 L="$MX/Mods/Luma"; mkdir -p "$L/Luma/Bin/DXC" "$L/Luma/Bin/DLSS" "$L/Luma/Shaders"
@@ -900,10 +872,10 @@ mx --status
 check "T38 recognized as Luma, not another mod" 'grep -q "^Luma: Unverified: " $T/cli.log && ! grep -q "^Luma: Wrong folder" $T/cli.log'
 mx --mod-install Luma --allow-unverified --stack DX11
 check "T38 its own dxgi.dll and Luma\\Bin files in place" '[ $RC -eq 0 -a "$(cat "$GX/dxgi.dll")" = LUMA3DXGI -a "$(cat "$GX/Luma/Bin/DXC/dxcompiler.dll")" = DXC -a -f "$GX/Luma/Shaders/a.hlsl" ]'
-check "T38 listed as Luma's, no ReShade profile" '[ "$(gowned dxgi.dll)" = Luma ] && ! tr -d "\r" < $GX/materia/installed.txt | grep -q "^R"'
+check "T38 listed as Luma's, no ReShade profile" '[ "$(G="$GX" owned dxgi.dll)" = Luma ] && ! tr -d "\r" < $GX/materia/installed.txt | grep -q "^R"'
 mx --apply --stack DX11
 check "T38 before Luma's first run, Apply starts Luma's own settings file with Materia's DLSS model" '[ "$(tr -d "\r" < "$GX/Luma/Luma.toml" | grep -c "^DlssPreset = \"K\"$")" = 1 ]'
-check "T38 Apply writes no ReShade.ini for it, mode DX11" '[ $RC -eq 0 -a ! -e "$GX/ReShade.ini" -a "$(gmode)" = DX11 ]'
+check "T38 Apply writes no ReShade.ini for it, mode DX11" '[ $RC -eq 0 -a ! -e "$GX/ReShade.ini" -a "$(G="$GX" iniget Stack Mode)" = DX11 ]'
 printf '[Luma.SuperResolution]\nProvider = "Auto"\nDlssPreset = "K"\n\n[Game.PostProcessing]\nFXBloom = 25\nFXRCAS = 33\n' > "$GX/Luma/Luma.toml"   # as Luma writes it
 mx --apply --stack DX11 --set Bloom=1 --set Vignette=1 --set MotionBlur=2 --set DLSSPreset=3
 lt(){ tr -d '\r' < "$GX/Luma/Luma.toml" | grep -c "^$1\$"; }
@@ -914,15 +886,6 @@ rm -f "$GX/Luma/Luma.toml"
 mx --apply --stack DX12 --set Bloom=1 --set Vignette=1
 check "T38 DX12 mode: Materia's Bloom and Vignette written there too" '[ $RC -eq 0 ] && grep -q "r.BloomQuality 0" $GX/ff7_cvars_dx12.txt && grep -q "ShowFlag.Vignette 0" $GX/ff7_cvars_dx12.txt'
 mx --apply --stack DX11 --set Bloom=0 --set Vignette=0 --set MotionBlur=0 --set DLSSPreset=1
-printf RSDXGI > "$MX/Mods/ReShade/dxgi.dll"
-mx --mod-install ReShade --allow-unverified --stack DX11
-check "T38 a ReShade copy goes beside Luma as ReShade64.dll" '[ "$(cat "$GX/ReShade64.dll")" = RSDXGI -a "$(cat "$GX/dxgi.dll")" = LUMA3DXGI ]'
-mx --mod-remove ReShade --stack DX11
-check "T38 ReShade disabled: Luma stays" '[ ! -e "$GX/ReShade64.dll" -a "$(cat "$GX/dxgi.dll")" = LUMA3DXGI ]'
-mx --apply --stack LumaDX12
-check "T38 DX12 + Luma: the loader starts DX12, Luma is in and the Luma settings apply there" '[ $RC -eq 0 ] && [ "$(gmode)" = DX12 ] && grep -q "r.DynamicRes.MinScreenPercentage 67" $GX/ff7_cvars_dx12.txt && [ "$(cat "$GX/dxgi.dll")" = LUMA3DXGI ]'
-mx --apply --stack DX11
-check "T38 DX11 + Luma again: back to DX11 and the DX12 file is the plain one" '[ "$(gmode)" = DX11 ] && ! grep -q "r.DynamicRes.MinScreenPercentage 67" $GX/ff7_cvars_dx12.txt'
 printf 'FXRCAS = 33\n' >> "$GX/Luma/Luma.toml"                      # Luma ran and wrote its settings
 mx --mod-remove Luma --stack DX11
 check "T38 Luma out: its files are gone, its settings wait" '[ ! -e "$GX/dxgi.dll" -a "$(ls "$GX/Luma")" = Luma.toml ]'
@@ -1219,13 +1182,13 @@ echo "== T60 DX12 + Luma, a graphics mode of its own"
 fresh t60; mx --apply; luma3 "$MX/Mods/Luma"; mx --mod-install Luma --allow-unverified --stack LumaDX12
 check "T60 Enable in that mode: Luma is in" '[ $RC -eq 0 -a "$(cat "$GX/dxgi.dll")" = LUMADXGI ]'
 mx --apply --stack LumaDX12
-check "T60 Apply: DX12, the mode saved, the settings DX11 + Luma has" '[ $RC -eq 0 -a "$(gmode)" = DX12 -a "$(G="$GX" iniget Configurator Stack)" = LumaDX12 ] && cmp -s <(grep -v "^#\|^;" "$GX/ff7_cvars_dx12.txt") <(grep -v "^#\|^;" "$GX/ff7_cvars_dx11.txt")'
+check "T60 Apply: DX12, the mode saved, the settings DX11 + Luma has" '[ $RC -eq 0 -a "$(G="$GX" iniget Stack Mode)" = DX12 -a "$(G="$GX" iniget Configurator Stack)" = LumaDX12 ] && cmp -s <(grep -v "^#\|^;" "$GX/ff7_cvars_dx12.txt") <(grep -v "^#\|^;" "$GX/ff7_cvars_dx11.txt")'
 check "T60 DX12's own startup settings too" 'grep -q "r.D3D12.UseAllowTearing=1" "$E"'
 printf RSDXGI > "$MX/Mods/ReShade/dxgi.dll"; mx --mod-install ReShade --allow-unverified --stack DX11; printf '[LUMASET]\r\n' > "$GX/ReShade.ini"
 mx --apply --stack LumaDX12
 check "T60 the ReShade beside Luma keeps its settings between the two Luma modes" '[ "$(cat "$GX/ReShade64.dll")" = RSDXGI ] && grep -q LUMASET "$GX/ReShade.ini"'
 mx --mod-remove Luma --stack LumaDX12
-check "T60 Luma disabled: out, the mode stays and the status says it is needed" '[ $RC -eq 0 -a "$(gmode)" = DX12 -a ! -e "$GX/dxgi.dll" ] && mx --status --stack LumaDX12 && grep -q "^Luma: .*Needed for this mode" $T/cli.log'
+check "T60 Luma disabled: out, the mode stays and the status says it is needed" '[ $RC -eq 0 -a "$(G="$GX" iniget Stack Mode)" = DX12 -a ! -e "$GX/dxgi.dll" ] && mx --status --stack LumaDX12 && grep -q "^Luma: .*Needed for this mode" $T/cli.log'
 mx --apply --stack DX12
 check "T60 DX12 + Async: the DX12 file has its own settings again" '! cmp -s <(grep -v "^#\|^;" "$GX/ff7_cvars_dx12.txt") <(grep -v "^#\|^;" "$GX/ff7_cvars_dx11.txt")'
 

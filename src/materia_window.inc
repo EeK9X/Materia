@@ -63,20 +63,8 @@ static bool win_live(int i) {
 static bool is_scale_opt(int i) { return !wcscmp(OPTS[i].key, L"Upscale") || !wcscmp(OPTS[i].key, L"ResScale"); }
 static int  scale_max(int i) { return !wcscmp(OPTS[i].key, L"Upscale") ? 67 : 100; }   // Luma's DLSS: 33-67%, or 100
 
-// The stored choice like Materia reads it: the label, a 4.1 label stem, or an index; else the preset's choice.
-static std::wstring label_stem_w(const std::wstring& l) {
-    std::wstring t = l.compare(0, 5, L"DLSS ") == 0 ? l.substr(5) : l;
-    size_t p = t.find(L" ("); return p == std::wstring::npos ? t : t.substr(0, p);
-}
-static int stored_choice(int i, const wchar_t* v, int preset) {
-    int n = nchoices(i);
-    if (v[0]) {
-        for (int c = 0; c < n; ++c) if (!_wcsicmp(v, OPTS[i].ch[c].label)) return c;
-        for (int c = 0; c < n; ++c) if (!_wcsicmp(label_stem_w(v).c_str(), label_stem_w(OPTS[i].ch[c].label).c_str())) return c;
-        if (wcsspn(v, L"0123456789") == wcslen(v)) { int k = _wtoi(v); if (k >= 0 && k < n) return k; }
-    }
-    return OPTS[i].pre[preset];
-}
+// The stored choice, else the preset's.
+static int stored_choice(int i, const wchar_t* v, int preset) { int c = choice_of(i, v); return c >= 0 ? c : OPTS[i].pre[preset]; }
 
 static unsigned vram_mb() {
     typedef HRESULT (WINAPI *CreateFactoryFn)(REFIID, void**);
@@ -98,14 +86,6 @@ static unsigned vram_mb() {
     f->Release();
     return best;
 }
-// Same rule as Materia's Auto texture pool.
-static unsigned auto_pool_for(unsigned long long v) {
-    if (!v) return 0;
-    unsigned long long a = v * 5 / 10, b = v > 3584 ? v - 3584 : 1024, p = a < b ? a : b;
-    if (p > 12288) p = 12288;
-    if (p < 1536) p = 1536;
-    return (unsigned)(p / 256 * 256);
-}
 
 // The lines a choice writes ("name value\n"...), with Materia's placeholders filled; false when not possible here.
 static bool choice_lines(int i, int c, int scale, std::string& out) {
@@ -114,19 +94,11 @@ static bool choice_lines(int i, int c, int scale, std::string& out) {
     size_t p = out.find("{SCALE}");
     if (p != std::string::npos) {
         if (scale < 33 || scale > 100) return false;
-        char b[320];
-        if (scale == 100)
-            _snprintf(b, sizeof(b), "r.DynamicRes.OperationMode 0\nr.DynamicRes.MinScreenPercentage 100\n"
-                                    "r.DynamicRes.MaxScreenPercentage 100\nr.ScreenPercentage 100\n");
-        else
-            _snprintf(b, sizeof(b), "r.DynamicRes.OperationMode 2\nr.DynamicRes.PausingDenied 1\nr.DynamicRes.MinScreenPercentage %d\n"
-                                    "r.DynamicRes.MaxScreenPercentage %d\nr.DynamicRes.CPUBoundScreenPercentage %d\nr.ScreenPercentage 100\n", scale, scale, scale);
-        b[sizeof(b) - 1] = 0;
-        out.replace(p, 7, b);
+        out.replace(p, 7, scale_lines(scale));
     }
     p = out.find("{AUTOPOOL}");
     if (p != std::string::npos) {
-        unsigned mb = auto_pool_for(vram_mb());
+        unsigned mb = auto_pool(vram_mb());
         if (!mb) return false;
         out.replace(p, 10, std::to_string(mb));
     }
@@ -249,15 +221,13 @@ static void live_apply(int i, const std::string& lines) {
         const wchar_t* wv = pool_dup(nv[b].val.c_str(), (int)nv[b].val.size());
         if (!wn || !wv) continue;
         void* cv = find_cvar(m, wn);
-        int found = -1;
-        for (int e = 0; e < g_count; ++e) if (!_wcsicmp(g_entries[e].name, wn)) found = e;
         int oi; float of;
         bool ro = cv && is_numeric(wv) && readback(cv, oi, of);
-        add_entry(wn, wv, false, 'w');                               // held by the re-assert loop like the payload
-        if (found < 0 && ro) for (int e = 0; e < g_count; ++e)
-            if (!_wcsicmp(g_entries[e].name, wn)) { g_entries[e].has_orig = true; g_entries[e].orig = of; }
+        const int had = g_count;
+        Entry* en = add_entry(wn, wv, false, 'w');                   // held by the re-assert loop like the payload
+        if (g_count > had && ro) { en->has_orig = true; en->orig = of; }
         bool ok = set_on(cv, wv);
-        for (int e = 0; e < g_count; ++e) if (!_wcsicmp(g_entries[e].name, wn)) g_entries[e].applied = ok;
+        if (en) en->applied = ok;
         logln("window: %ls = %ls%s", wn, wv, ok ? "" : "  (no such CVar)");
     }
     ReleaseSRWLockExclusive(&g_cvlock);
