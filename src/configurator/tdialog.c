@@ -447,18 +447,6 @@ static void move_focus(TdDlg *d, int step)
     InvalidateRect(d->hwnd, NULL, FALSE);
 }
 
-/* uxtheme.dll is not linked, so that Windows can't load one lying beside the exe before the app runs. */
-static void set_window_theme(HWND h, LPCWSTR app, LPCWSTR ids)
-{
-    typedef HRESULT(WINAPI * SetThemeFn)(HWND, LPCWSTR, LPCWSTR);
-    static SetThemeFn fn = (SetThemeFn)-1;
-    if (fn == (SetThemeFn)-1) {
-        HMODULE m = LoadLibraryExW(L"uxtheme.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
-        fn = m ? (SetThemeFn)(void *)GetProcAddress(m, "SetWindowTheme") : NULL;
-    }
-    if (fn) fn(h, app, ids);
-}
-
 static void set_dark_frame(HWND h, int dark)
 {
     typedef HRESULT(WINAPI * DwmSetFn)(HWND, DWORD, LPCVOID, DWORD);
