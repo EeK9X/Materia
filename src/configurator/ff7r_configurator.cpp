@@ -471,14 +471,6 @@ static DWORD find_process(const wchar_t* name, size_t chars = MAX_PATH) {
 }
 static DWORD game_pid() { return find_process(L"ff7remake_.exe"); }
 static bool game_running() { return game_pid() != 0; }
-static unsigned auto_pool_mb() {
-    if (!g_sys.vram_mb) return 0;
-    unsigned long long v = g_sys.vram_mb, a = v * 5 / 10, b = v > 3584 ? v - 3584 : 1024;
-    unsigned long long p = a < b ? a : b;
-    if (p > 12288) p = 12288;
-    if (p < 1536) p = 1536;
-    return (unsigned)(p / 256 * 256);
-}
 static bool ffviihook_present() { return file_has(g_game + L"xinput1_3.dll", "FFVIIHook") && !file_has(g_game + L"xinput1_3.dll", "FF7R Loader v"); }
 
 // JSON / VDF string value after "key" (enough for Epic manifests and Steam library files).
@@ -558,10 +550,6 @@ static bool ini_set(const wchar_t* sec, const wchar_t* key, const wstr& v) {
     if (ini_write(g_ini, sec, key, v.c_str())) return true;
     note_error(); return false;
 }
-// "DLSS Quality (67%)" -> "Quality": matches a choice renamed in a later version.
-static wstr label_stem(const wstr& l) {
-    size_t p = l.find(L" ("); return p == wstr::npos ? l : l.substr(0, p);
-}
 static int  preset_count() { return PR_COUNT + (int)g_user.size(); }
 static bool is_user(int p) { return p >= PR_COUNT && p < preset_count(); }
 static int  pre_val(int p, int i) { return is_user(p) ? g_user[p - PR_COUNT].sel[i] : OPTS[i].pre[p >= 0 && p < PR_COUNT ? p : PR_RECOMMENDED]; }
@@ -573,15 +561,6 @@ static void load_preset_opts(int pr) { for (int i = 0; i < OPT_COUNT; ++i) g_sel
 static void load_preset(int pr) {
     load_preset_opts(pr);
     if (is_user(pr)) { const UserPreset& u = g_user[pr - PR_COUNT]; g_stack = u.stack; set_res_scale(u.res, u.scale); }
-}
-// Choice of option i stored as v (its label, a 4.1 name or a number); -1 when unknown.
-static int choice_of(int i, const wstr& v) {
-    if (v.empty()) return -1;
-    int n = nchoices(i), k = -1;
-    for (int c = 0; c < n; ++c) if (ieq(v, OPTS[i].ch[c].label)) k = c;
-    for (int c = 0; c < n && k < 0; ++c) if (ieq(label_stem(v), label_stem(OPTS[i].ch[c].label))) k = c;
-    if (k < 0 && v.find_first_not_of(L"0123456789") == wstr::npos) k = _wtoi(v.c_str());
-    return k >= 0 && k < n ? k : -1;
 }
 // Materia's own settings (game folder, Mods folder, trusted files, saved presets): Data\Materia.ini in its folder.
 static wstr app_ini() { return g_self_dir + L"Data\\Materia.ini"; }
@@ -809,13 +788,10 @@ static str expand(int i, int c, int mode, wstr* err) {
             }
             sc = 67;                                                         // the box is for the no-Luma scale now
         }
-        s = sc == 100 ? str("r.DynamicRes.OperationMode 0\nr.DynamicRes.MinScreenPercentage 100\nr.DynamicRes.MaxScreenPercentage 100\nr.ScreenPercentage 100\n")
-                      : "r.DynamicRes.OperationMode 2\nr.DynamicRes.PausingDenied 1\nr.DynamicRes.MinScreenPercentage " +
-                        std::to_string(sc) + "\nr.DynamicRes.MaxScreenPercentage " + std::to_string(sc) +
-                        "\nr.DynamicRes.CPUBoundScreenPercentage " + std::to_string(sc) + "\nr.ScreenPercentage 100\n";
+        s = scale_lines(sc);
     }
     if (s.find("{AUTOPOOL}") != str::npos) {
-        unsigned p = auto_pool_mb();
+        unsigned p = auto_pool(g_sys.vram_mb);
         if (!p) return "";                                    // VRAM unknown: keep the game default
         replace_all(s, "{AUTOPOOL}", std::to_string(p));
     }
@@ -6378,7 +6354,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
             cli_log(fmt(L"result: %ls", ok ? L"OK" : L"FAILED"));
             cli_log(L"summary: " + summary);
             cli_log(L"stack: " + wstr(STACKS[g_stack].id) + fmt(L", preset match %d", matching_preset()));
-            cli_log(L"gpu: " + g_sys.gpu + fmt(L" %llu MB, auto pool %u MB", g_sys.vram_mb, auto_pool_mb()));
+            cli_log(L"gpu: " + g_sys.gpu + fmt(L" %llu MB, auto pool %u MB", g_sys.vram_mb, auto_pool(g_sys.vram_mb)));
             if (!ok) rc = 1;
         }
         if ((uninstall || vanilla) && rc == 0) {

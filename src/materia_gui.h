@@ -46,7 +46,6 @@ LRESULT wndproc(HWND h, UINT m, WPARAM w, LPARAM l);   // feed the mouse and key
 // vertices the frame drew, or -1 when the context is not up.
 bool init_headless(float text_px);
 int  frame_headless(int w, int h, const Content& c);
-void shutdown_headless();
 
 // Waits until the fence has reached v (a signal left over from an earlier wait doesn't count). False: not within ms.
 bool wait_fence(ID3D12Fence* fence, HANDLE event, UINT64 v, DWORD ms);

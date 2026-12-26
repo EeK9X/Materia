@@ -236,8 +236,9 @@ static void ovl_frame(IDXGISwapChain* sc) {
     bool was = g_ovl.open;
     bool open = ovl_step(g_ovl, in);
     if (open && !was) {
+        const bool first = g_win_started == 0;                        // win_start loads them itself the first time
         if (!win_start()) { g_ovl.open = false; return; }
-        win_load();                                                   // the choices as saved now (Materia may have changed them)
+        if (!first) win_load();                                       // the choices as saved now (Materia may have changed them)
         ovl_hook_window(hwnd);
         g_ovl_pct_tick = 0;
         InterlockedExchange(&g_ovl_open_flag, 1);
@@ -304,9 +305,7 @@ static bool ovl_hook_fn(void* target, void* detour, void** orig, const char* wha
     return true;
 }
 static bool ovl_readable(const void* p, size_t n) {
-    MEMORY_BASIC_INFORMATION mi;
-    return p && !((uintptr_t)p & 7) && VirtualQuery(p, &mi, sizeof(mi)) && mi.State == MEM_COMMIT && !(mi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) &&
-           (const char*)p + n <= (const char*)mi.BaseAddress + mi.RegionSize;
+    return p && !((uintptr_t)p & 7) && readable(p, n);
 }
 // The system's object behind a mod's stand-in (ReShade hands out its own factories and swap chains, Luma and Streamline
 // their own swap chains): a stand-in keeps a pointer to the real one among its first fields. A system object is itself.
