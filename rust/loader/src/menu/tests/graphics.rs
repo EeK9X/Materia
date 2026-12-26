@@ -306,7 +306,6 @@ fn dx11_pictures_and_mouse() {
     }
     draw(&mut gui, 0..PAGES.len(), DXGI_FORMAT_R8G8B8A8_UNORM);
 
-    // The mouse, on the Display page.
     let mut mouse = |message, at: (i32, i32)| {
         let l = LPARAM((at.1 << 16 | at.0) as isize);
         gui.message(game.0, message, WPARAM(usize::from(message == WM_LBUTTONDOWN)), l);
@@ -318,19 +317,19 @@ fn dx11_pictures_and_mouse() {
         mouse(WM_MOUSEMOVE, to);
         mouse(WM_LBUTTONUP, to);
     };
-    let places = Places::find();
-    drag(places.scale(0.0), places.scale(1.0));
+    drag(places::FIRST_TAB, places::FIRST_TAB); // the last picture was of another page
+    drag(places::SCALE[0], places::SCALE[1]);
     wait_for("the scale's last value is saved", || ini().int("Configurator", "RenderScale", 0) == 67);
     assert_eq!(ini().text("Configurator", "Upscale", ""), "Custom (box below)");
     wait_for("the window says what happened", || window::testing::note().starts_with("Game not ready: saved"));
-    drag(places.fov_switch, places.fov_switch);
+    drag(places::FOV_SWITCH, places::FOV_SWITCH);
     assert!(fov::is_live());
     wait_for("the FOV is saved", || ini().int("FOV", "Enabled", 0) == 1);
-    drag(places.fov(0.5), places.fov(1.0));
+    drag(places::FOV[0], places::FOV[1]);
     assert_eq!(fov::value(), 130.0);
     wait_for("the FOV's last value is saved", || ini().int("FOV", "Value", 0) == 130);
-    drag(places.cap, places.cap); // opens the list
-    drag(places.cap_list_first, places.cap_list_first);
+    drag(places::CAP, places::CAP); // opens the list
+    drag(places::FIRST_IN_CAP_LIST, places::FIRST_IN_CAP_LIST);
     wait_for("the choice is saved", || !ini().text("Configurator", "FrameCap", "").is_empty());
     assert_eq!(ini().text("Configurator", "FrameCap", ""), option("FrameCap").ch[0].label);
     let text = std::fs::read_to_string(file("ff7_cvars_dx11.txt")).unwrap();
@@ -357,36 +356,15 @@ fn this_program() -> HMODULE {
     unsafe { GetModuleHandleW(None) }.unwrap()
 }
 
-/// Where things are on the Display page at 14 px, from the order of its rows.
-struct Places {
-    scale_row: i32,
-    fov_row: i32,
-    fov_switch: (i32, i32),
-    cap: (i32, i32),
-    cap_list_first: (i32, i32),
-}
-
-impl Places {
-    const ROW: i32 = 31; // 14 px text, 2 x 5 padding, 7 between rows
-    fn find() -> Self {
-        let live: Vec<&str> = OPTS
-            .iter()
-            .filter(|o| o.page == PAGES[0].0 && shows(o, M_DX11) && is_live(o, M_DX11))
-            .map(|o| o.key)
-            .collect();
-        assert_eq!(&live[..2], ["Upscale", "FrameCap"], "the slider is the second row, the cap the third");
-        assert!(!fov::is_hooked(), "without the game the FOV is one for the next start");
-        todo!()
-    }
-    fn scale(&self, part: f32) -> (i32, i32) {
-        (Self::on_slider(560.0, 930.0, part), self.scale_row)
-    }
-    fn fov(&self, part: f32) -> (i32, i32) {
-        (Self::on_slider(590.0, 930.0, part), self.fov_row)
-    }
-    fn on_slider(left: f32, right: f32, part: f32) -> i32 {
-        (left + (right - left) * part) as i32
-    }
+/// Where things are on the Display page at 14 px. Every row is 24 px high with 7 between them, in any font.
+mod places {
+    pub const CLOSE: (i32, i32) = (932, 120);
+    pub const FIRST_TAB: (i32, i32) = (382, 178);
+    pub const SCALE: [(i32, i32); 2] = [(562, 240), (931, 240)];
+    pub const CAP: (i32, i32) = (700, 271);
+    pub const FIRST_IN_CAP_LIST: (i32, i32) = (700, 302);
+    pub const FOV_SWITCH: (i32, i32) = (568, 416);
+    pub const FOV: [(i32, i32); 2] = [(760, 416), (931, 416)];
 }
 
 // ---- the way from the game's swap chain ----
@@ -533,9 +511,8 @@ fn dx11_swap_chain(game: &GameWindow) {
     assert_eq!((frames(), theirs.buffers.get()), (start + 3, 0), "after a hitch too, never on the other mod's buffer");
 
     // Its [x].
-    let corner = close_button();
     for message in [WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP] {
-        game.mouse(message, corner);
+        game.mouse(message, places::CLOSE);
         present(&swap_chain);
     }
     present(&swap_chain);
@@ -545,10 +522,6 @@ fn dx11_swap_chain(game: &GameWindow) {
     assert!(is_open());
     present(&swap_chain);
     assert!(!is_open(), "and so does the key");
-}
-
-fn close_button() -> (i32, i32) {
-    todo!()
 }
 
 // ---- Direct3D 12 ----
