@@ -29,7 +29,8 @@ run_at() {   # run_at <WxH> <dpi> <name>
     export MATERIA_UI_MARK=own-mods-$name-$$.dat
     export MATERIA_UI_UPDATE_BASE=http://127.0.0.1:$((18440 + dpi))/
     echo "== UI tests at $geo, $dpi dpi"
-    timeout 600 "$WINE" "$B/materia_ui_test.exe" "$wexe" "$wgame" "$wdocs" "$V" ${SHOTS:+shots} | while IFS= read -r line; do
+    # The wineserver goes too: a Materia window left open when the tests stop early holds the pipe, and the run never ends.
+    { timeout 600 "$WINE" "$B/materia_ui_test.exe" "$wexe" "$wgame" "$wdocs" "$V" ${SHOTS:+shots}; "$WS" -k 2>/dev/null; } | while IFS= read -r line; do
         line="${line%$'\r'}"
         case "$line" in
             SHOT\ *) [ -n "$SHOTS" ] && mkdir -p "$SHOTS" && import -display $disp -window root "$SHOTS/$name-${line#SHOT }.png"; touch "$T/Materia/shot.ok" ;;
@@ -38,7 +39,8 @@ run_at() {   # run_at <WxH> <dpi> <name>
     done | tee "$T/ui.log"
     if [ -n "$(find "${XDG_DATA_HOME:-$HOME/.local/share}/Trash/files" -name "$MATERIA_UI_MARK" 2>/dev/null)" ]; then echo "PASS the downloads in Materia's own Mods folder are in the Recycle Bin"
     else echo "FAIL the downloads in Materia's own Mods folder are in the Recycle Bin"; fi | tee -a "$T/ui.log"
-    local f; f=$(grep -c '^FAIL' "$T/ui.log"); grep -q '^UI TESTS:' "$T/ui.log" || f=$((f + 1))
+    grep -q '^UI TESTS:' "$T/ui.log" || echo "FAIL the UI tests stopped before the end; the last check: $(grep '^PASS\|^FAIL' "$T/ui.log" | grep -v 'Recycle Bin$' | tail -n 1)" | tee -a "$T/ui.log"
+    local f; f=$(grep -c '^FAIL' "$T/ui.log")
     TOTAL=$((TOTAL + f))
     "$WINE" reg add 'HKCU\Control Panel\Desktop' /v LogPixels /t REG_DWORD /d 96 /f >/dev/null 2>&1
     "$WS" -k 2>/dev/null
