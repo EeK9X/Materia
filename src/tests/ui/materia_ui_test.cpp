@@ -184,6 +184,32 @@ static void check_default_size(HWND main, int pct, const char* name) {
           (std::string(name) + ": inside the work area").c_str());
 }
 
+// The footer on the Setup tab: Check for updates (or "Update to X"), the status line, Apply and Apply and play.
+static HWND update_button(HWND main) {
+    for (HWND c : children(main, false)) { wstr t = get_text(c); if (class_of(c) == L"Button" && (t == L"Check for updates" || t.rfind(L"Update to ", 0) == 0)) return c; }
+    return nullptr;
+}
+static std::vector<RECT> footer(HWND main) {                                  // where each child of the window sits
+    std::vector<RECT> v;
+    for (HWND c : children(main, true)) if (GetParent(c) == main) { RECT r; GetWindowRect(c, &r); MapWindowPoints(nullptr, main, (POINT*)&r, 2); v.push_back(r); }
+    return v;
+}
+static void check_update_button(HWND main, const wchar_t* text, const std::string& when) {   // shown whole, on top of nothing
+    HWND b = update_button(main);
+    wstr is = b ? get_text(b) : wstr(L"none");
+    check(b && IsWindowVisible(b) && is == text, ("the update button reads right, " + when).c_str(), is);
+    if (!b) return;
+    RECT r, m, x; GetWindowRect(b, &r); MapWindowPoints(nullptr, main, (POINT*)&r, 2); GetClientRect(main, &m);
+    HDC dc = GetDC(b); HGDIOBJ of = SelectObject(dc, (HFONT)SendMessageW(b, WM_GETFONT, 0, 0)); SIZE sz;
+    GetTextExtentPoint32W(dc, is.c_str(), (int)is.size(), &sz); SelectObject(dc, of); ReleaseDC(b, dc);
+    bool clear = r.left >= 0 && r.right <= m.right && r.bottom <= m.bottom;
+    for (HWND c : children(main, true)) if (c != b && GetParent(c) == main) {
+        RECT o; GetWindowRect(c, &o); MapWindowPoints(nullptr, main, (POINT*)&o, 2);
+        if (IntersectRect(&x, &r, &o)) clear = false;
+    }
+    check(clear && sz.cx + 8 <= r.right - r.left && sz.cy <= r.bottom - r.top, ("the update button fits and covers nothing, " + when).c_str(),
+          fmt(L"text %d x %d, button %d,%d-%d,%d", sz.cx, sz.cy, r.left, r.top, r.right, r.bottom));
+}
 static HWND shown_page(HWND main) {
     for (HWND c : children(main, true)) if (class_of(c) == L"MateriaPage") return c;
     return nullptr;
@@ -329,6 +355,8 @@ int wmain(int argc, wchar_t** argv) {
     check(!exists(g_dir + L"Materia.ini"), "nothing written beside the exe");
     check(get_text(main) == L"Materia " + g_version, "title shows the version", get_text(main));
     check_default_size(main, 100, "opens at the default size (100%)");
+    check_update_button(main, L"Check for updates", "without an update");
+    const std::vector<RECT> footer_before = footer(main);
     {   // a second copy only brings this one to the front
         HANDLE p2 = start_other(L"");
         bool gone = p2 && WaitForSingleObject(p2, 20000) == WAIT_OBJECT_0;
@@ -354,7 +382,7 @@ int wmain(int argc, wchar_t** argv) {
         HWND hd = lv ? (HWND)SendMessageW(lv, LVM_GETHEADER, 0, 0) : nullptr;
         check(hd != nullptr, "Mods tab has the mods list");
         {   // the buttons in the order a user needs them: get it, install it, enable it; then Open folder and Quick setup
-            const wchar_t* names[] = { L"Download", L"Install\x2026", L"Enable", L"Open folder", L"Quick setup" };
+            const wchar_t* names[] = { L"Download", L"Install", L"Enable", L"Open folder", L"Quick setup" };
             int last = -100000; bool order = true; wstr got;
             for (const wchar_t* n : names) {
                 HWND b = child_by_text(pg, n);
@@ -583,17 +611,16 @@ int wmain(int argc, wchar_t** argv) {
         }
     }
 
-    // ---- About tab: version, developer, links (repo, license, Ko-fi), credits, Check for updates; all inside the page
+    // ---- About tab: version, developer, links (repo, license, Ko-fi), credits; all inside the page
     select_tab(main, TAB_ABOUT); pg = shown_page(main);
     {
-        wstr all; bool fits = true; HWND kofi = nullptr, upd = nullptr;
+        wstr all; bool fits = true; HWND kofi = nullptr;
         RECT pr; GetClientRect(pg, &pr);
         for (HWND c : children(pg, true)) {
             wstr ct = get_text(c); all += ct + L"\n";
             RECT r; GetWindowRect(c, &r); MapWindowPoints(nullptr, pg, (POINT*)&r, 2);
             if (r.right > pr.right || r.bottom > pr.bottom) fits = false;
             if (ct == L"Support me on Ko-fi: ko-fi.com/eek9x") kofi = c;
-            if (ct == L"Check for updates") upd = c;
         }
         check(all.find(L"Version " + g_version) != wstr::npos, "About shows the version", all);
         check(all.find(L"Developed by EeK9X") != wstr::npos, "About shows the developer", all);
@@ -621,7 +648,7 @@ int wmain(int argc, wchar_t** argv) {
             check(g.right <= m.right && sz.cx <= g.right - g.left, "the Guide link fits at the top right", fmt(L"text %d px, link %d px", sz.cx, g.right - g.left));
         }
         DeleteFileW(links.c_str()); select_tab(main, TAB_ABOUT);
-        check(upd != nullptr, "About has Check for updates");
+        check(all.find(L"Check for updates") == wstr::npos, "About has no update button: it is on Setup", all);
         check(all.find(L"GNU GPL v3") != wstr::npos && all.find(L"rights reserved") == wstr::npos, "About shows the GPL license only", all);
         check(fits, "About fits in the window");
         if (kofi) {                                                     // the whole Ko-fi line shows (not cut off)
@@ -668,15 +695,15 @@ int wmain(int argc, wchar_t** argv) {
             return ind ? get_text(ind) : wstr(L"no button");
         };
         wstr ask, l = pick(IDCANCEL, &ask);
-        check(l == L"DLSS indicator: Off\x2026" && global() == -1 && !here(), "DLSS indicator: off at first, Cancel changes nothing", l);
+        check(l == L"DLSS indicator: Off" && global() == -1 && !here(), "DLSS indicator: off at first, Cancel changes nothing", l);
         check(ask.find(L"all games") != wstr::npos && ask.find(L"admin rights") != wstr::npos && ask.find(L"Stays on after the game and Materia close") != wstr::npos,
               "DLSS indicator: 'In every game' says what it changes and that it stays on", ask);
         l = pick(100);
-        check(l == L"DLSS indicator: This game\x2026" && here() && global() == -1, "DLSS indicator only in this game: nothing in Windows changes", l);
+        check(l == L"DLSS indicator: This game" && here() && global() == -1, "DLSS indicator only in this game: nothing in Windows changes", l);
         l = pick(101);
-        check(l == L"DLSS indicator: Every game\x2026" && global() == 0x400, "DLSS indicator in every game", l + fmt(L" %d", global()));
+        check(l == L"DLSS indicator: Every game" && global() == 0x400, "DLSS indicator in every game", l + fmt(L" %d", global()));
         l = pick(102);
-        check(l == L"DLSS indicator: Off\x2026" && global() == -1 && !here(), "DLSS indicator off: the Windows setting is gone again, as before", l + fmt(L" %d", global()));
+        check(l == L"DLSS indicator: Off" && global() == -1 && !here(), "DLSS indicator off: the Windows setting is gone again, as before", l + fmt(L" %d", global()));
         DWORD one = 1; RegSetValueExW(k, L"ShowDlssIndicator", 0, REG_DWORD, (BYTE*)&one, sizeof(one));
         pick(101); l = pick(100);
         check(global() == 1 && here(), "DLSS indicator from every game to this game: the earlier Windows value is back", l + fmt(L" %d", global()));
@@ -686,7 +713,7 @@ int wmain(int argc, wchar_t** argv) {
     }
     // ---- Uninstall, Cancel: nothing changes
     select_tab(main, TAB_OPTIONS); pg = shown_page(main);
-    HWND un = child_by_text(pg, L"Uninstall\x2026");
+    HWND un = child_by_text(pg, L"Uninstall");
     check(un != nullptr, "Options has Uninstall");
     if (un) {
         PostMessageW(main, WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(un), BN_CLICKED), (LPARAM)un);
@@ -723,7 +750,7 @@ int wmain(int argc, wchar_t** argv) {
         if (cb) { SendMessageW(cb, CB_SHOWDROPDOWN, FALSE, 0); pump(300); }
     }
 
-    // ---- Install… over an earlier download: asks first; Keep mine keeps it, Replace keeps only the new one (old files to the
+    // ---- Install over an earlier download: asks first; Keep mine keeps it, Replace keeps only the new one (old files to the
     // Recycle Bin); the same files again are called that; a big download leaves the window responsive
     {
         wstr mods = g_dir + L"Mods\\", old = mods + L"RenoDX\\renodx-old.addon64", fresh = mods + L"RenoDX\\renodx-ff7remake.addon64";
@@ -854,29 +881,35 @@ int wmain(int argc, wchar_t** argv) {
     check(start(wstr(L"--update-base ") + base), "starts again");
     main = find_top(L"Materia", 30000);
     check(main != nullptr, "opens again without questions");
-    if (main) {   // ---- the check at startup: a newer Materia shows as a dot and a line on About, nothing else
-        HWND nav = child_by_class(main, L"MateriaNav");
-        auto dot = [&] { DWORD_PTR q = 0; SendMessageTimeoutW(nav, WM_APP + 43, 0, 0, SMTO_ABORTIFHUNG, 5000, &q); return q != 0; };
-        for (int t = 0; t < 15000 && !dot(); t += 200) Sleep(200);
-        check(dot(), "a newer version puts a dot on the About tab");
-        shot("about-dot");
+    if (main) {   // ---- the check at startup: a newer Materia changes the button on Setup, nothing else
+        auto newer = [&] { HWND b = update_button(main); return b && get_text(b) == L"Update to 9.9.9"; };
+        for (int t = 0; t < 15000 && !newer(); t += 200) Sleep(200);
+        check(newer(), "a newer version turns the button into Update to");
+        shot("setup-newer");
         Find dlg = { g_pid, L"TDialog", nullptr }; EnumWindows(find_top_cb, (LPARAM)&dlg);
         check(!dlg.out && !exists(g_dir + L"Data\\update"), "the check at startup shows no dialog and downloads nothing");
         check(read_file(g_dir + L"Data\\Materia.ini").find(L"LastCheck=") != wstr::npos, "the day of the check is saved");
-        select_tab(main, TAB_ABOUT); HWND ap = shown_page(main); wstr all; HWND sw = child_by_class(ap, L"MateriaSeg");
-        for (HWND c : children(ap, true)) all += get_text(c) + L"\n";
-        check(all.find(L"Materia 9.9.9 is available") != wstr::npos && !dot(), "About says which version is out, and the dot goes", all);
-        shot("about-newer");
         // a new start the same day: no new check, but the version found is still announced
         SetEnvironmentVariableW(L"MATERIA_TEST_NO_AUTO_CHECK", L"1");
         check(close_app(main) && start() && (main = find_top(L"Materia", 30000)) != nullptr, "starts once more");
         SetEnvironmentVariableW(L"MATERIA_TEST_NO_AUTO_CHECK", nullptr);
-        nav = child_by_class(main, L"MateriaNav");
-        for (int t = 0; t < 5000 && !dot(); t += 200) Sleep(200);
-        check(dot(), "the dot is back at the next start, until the update is in");
-        select_tab(main, TAB_ABOUT); ap = shown_page(main); all.clear(); sw = child_by_class(ap, L"MateriaSeg");
+        for (int t = 0; t < 5000 && !newer(); t += 200) Sleep(200);
+        check(newer(), "the button says so again at the next start, until the update is in");
+        for (int t : { TAB_MODS, TAB_SETTINGS, TAB_TOOLS, TAB_OPTIONS, TAB_ABOUT }) {
+            select_tab(main, t); HWND b = update_button(main);
+            check(b && !IsWindowVisible(b), ("the update button is on Setup only, not on tab " + std::to_string(t)).c_str());
+        }
+        HWND ap = shown_page(main), sw = child_by_class(ap, L"MateriaSeg"); wstr all;
         for (HWND c : children(ap, true)) all += get_text(c) + L"\n";
-        check(all.find(L"Materia 9.9.9 is available") != wstr::npos && !dot(), "and so is the line on About", all);
+        check(all.find(L"9.9.9") == wstr::npos, "About doesn't mention the update", all);
+        for (int i = 0; i < 5; ++i) {                                          // every Text size
+            select_tab(main, TAB_OPTIONS); HWND ts = child_by_class(shown_page(main), L"MateriaSlider"); DWORD_PTR q;
+            if (ts) { SendMessageTimeoutW(ts, WM_APP + 41, i, 0, SMTO_ABORTIFHUNG, 10000, &q); pump(800); }
+            const wstr size = ts ? get_text(ts) : L"no slider"; const std::string nm = "Text size " + std::string(size.begin(), size.end());
+            select_tab(main, TAB_SETUP); check_update_button(main, L"Update to 9.9.9", nm);
+            shot(("setup-newer-" + std::to_string(i)).c_str());
+        }
+        select_tab(main, TAB_ABOUT);
         DWORD_PTR r2; if (sw) SendMessageTimeoutW(sw, SEG_PICK, 1, 0, SMTO_ABORTIFHUNG, 5000, &r2);
         check(read_file(g_dir + L"Data\\Materia.ini").find(L"AutoCheck=0") != wstr::npos, "Check at startup Off is saved");
     }
@@ -888,9 +921,15 @@ int wmain(int argc, wchar_t** argv) {
         check(s2 && get_text(s2) == L"150%", "an old 200% Text size shows as 150%", s2 ? get_text(s2) : wstr());
         if (s2) { DWORD_PTR r2; SendMessageTimeoutW(s2, WM_APP + 41, 2, 0, SMTO_ABORTIFHUNG, 10000, &r2); pump(800); }
         check_default_size(main, 100, "back to 100% for the rest of the run");
+        select_tab(main, TAB_SETUP);
+        {   // the same places as before there was an update
+            std::vector<RECT> now = footer(main); bool same = now.size() == footer_before.size();
+            for (size_t i = 0; same && i < now.size(); ++i) same = EqualRect(&now[i], &footer_before[i]);
+            check(same, "nothing moves when an update appears");
+        }
         {   // ---- the DLSS folder link: change the folder or stop using it
             select_tab(main, TAB_MODS);
-            HWND mp = shown_page(main), link = child_by_text(mp, L"DLSS folder\x2026");
+            HWND mp = shown_page(main), link = child_by_text(mp, L"DLSS folder");
             check(link && read_file(g_dir + L"Data\\Materia.ini").find(L"dlssx") != wstr::npos, "a DLSS folder is set for its link");
             if (link) PostMessageW(mp, WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(link), STN_CLICKED), (LPARAM)link);
             wstr q; HWND d = wait_dialog(L"DLSS folder", 10000, &q);
@@ -967,7 +1006,7 @@ int wmain(int argc, wchar_t** argv) {
         check(start(wstr(L"--update-base ") + base) && (main = find_top(L"Materia", 30000)) != nullptr, "the second copy opens");
         if (main) {
             select_tab(main, TAB_OPTIONS);
-            HWND b = child_by_text(shown_page(main), L"Uninstall\x2026");
+            HWND b = child_by_text(shown_page(main), L"Uninstall");
             if (b) PostMessageW(main, WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(b), BN_CLICKED), (LPARAM)b);
             HWND d = wait_dialog(L"Uninstall Materia?", 10000);
             if (d) PostMessageW(d, WM_COMMAND, 602, 0);
@@ -996,7 +1035,7 @@ int wmain(int argc, wchar_t** argv) {
         check(start() && (main = find_top(L"Materia", 30000)) != nullptr, "the third copy opens");
         if (main) {
             select_tab(main, TAB_OPTIONS);
-            HWND b = child_by_text(shown_page(main), L"Uninstall\x2026");
+            HWND b = child_by_text(shown_page(main), L"Uninstall");
             if (b) PostMessageW(main, WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(b), BN_CLICKED), (LPARAM)b);
             HWND d = wait_dialog(L"Uninstall Materia?", 10000);
             if (d) PostMessageW(d, WM_COMMAND, 602, 0);

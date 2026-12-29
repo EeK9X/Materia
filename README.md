@@ -5,7 +5,7 @@ replaces FFVIIHook.
 
 - **Presets and settings:** graphics mode (DX11 or DX12, with or without Luma), frame cap, render scale, field of view with in-game
   hotkeys, shadows, shader cache and more. They're applied through the game's own config files.
-- **Mods, done safely:** each mod row has Download (opens its page), Install… (hand Materia the zip, or drop it on
+- **Mods, done safely:** each mod row has Download (opens its page), Install (hand Materia the zip, or drop it on
   the window) and Enable. Materia puts the download in the right folder, checks it, enables and disables it, and
   restores every file it replaced. Quick setup opens the pages of whatever your graphics mode still needs. It
   bundles no mods and downloads nothing itself.
@@ -46,9 +46,9 @@ The full guide: [docs/GUIDE.md](docs/GUIDE.md).
 **Portable:** everything Materia keeps is in its own `Data` folder. A settings copy in `%APPDATA%\Materia Settings`
 (or a folder you pick) is opt-in.
 **Updates:** at most once a day, when it starts, Materia asks GitHub for the newest version number (GitHub sees your IP
-address). A newer version shows as a dot on About. To turn it off: About, Check at startup. Nothing is downloaded until you
-press Check for updates and then Install update; that comes from this repo's `builds` branch, its SHA-256 is checked, and
-your settings stay.
+address). With a newer version, the button on Setup reads "Update to" and its number. To turn it off: About, Check at
+startup. Nothing is downloaded until you press that button and then Install update; that comes from this repo's `builds`
+branch, its SHA-256 is checked, and your settings stay.
 **Uninstall:** Options, Uninstall. It undoes every change and you choose whether to keep your settings.
 **Admin rights:** Materia runs without them. Windows asks when the game is in a protected folder such as Program Files,
 because Materia has to write there, and when you turn on NVIDIA's DLSS indicator for every game or raise SCSKiller's cache limit.

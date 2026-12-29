@@ -41,7 +41,7 @@ static wstr dialog_text(HWND td) {
 // Install... with this file: the question that comes up, or null. 'slow': the longest the window took to answer.
 static HWND install(HWND main, const wstr& file, DWORD& took, DWORD& slow) {
     took = slow = 0;
-    HWND b = button(main, L"Install\x2026"); if (!b) { printf("  no Install button\n"); return nullptr; }
+    HWND b = button(main, L"Install"); if (!b) { printf("  no Install button\n"); return nullptr; }
     PostMessageW(GetParent(b), WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(b), BN_CLICKED), (LPARAM)b);
     HWND fd = top(L"#32770", 30000), e = nullptr;
     for (int t = 0; fd && !e && t < 10000; t += 100) { Sleep(100); if (HWND c = GetDlgItem(fd, 0x47C)) { e = FindWindowExW(FindWindowExW(c, nullptr, L"ComboBox", nullptr), nullptr, L"Edit", nullptr); if (!e) e = c; } }
@@ -165,13 +165,13 @@ int wmain(int argc, wchar_t** argv) {
         auto answer = [&](int id, int ms) { HWND q = top(L"TDialog", ms); wstr t = q ? dialog_text(q) : L""; if (q) PostMessageW(q, WM_COMMAND, id, 0);
                                             for (int i = 0; i < 50 && q && IsWindow(q); ++i) Sleep(50);
                                             return t; };
-        press(L"Shader cache\x2026");
+        press(L"Shader cache");
         wstr t = answer(101, 10000);                                       // Move back to the default place
         check(t.find(L"moved)") != wstr::npos, "Shader cache: the moved cache is found", t);
         Sleep(500);
         PostMessageW(main, WM_CLOSE, 0, 0); t = answer(IDCANCEL, 3000);
         check(t.find(L"The shader cache is still moving") != wstr::npos && IsWindow(main), "X asks while the shader cache moves; Keep waiting keeps the window", t);
-        press(L"Uninstall\x2026"); t = answer(IDOK, 3000);
+        press(L"Uninstall"); t = answer(IDOK, 3000);
         check(t.find(L"Try again when it's done") != wstr::npos, "Uninstall waits for the shader cache", t);
         t = answer(IDOK, 20000);
         DWORD a = GetFileAttributesW(cache.c_str());

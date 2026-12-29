@@ -1,8 +1,8 @@
-// materia_update.inc -- About, manual update check and install (included by ff7r_configurator.cpp)
+// materia_update.inc -- the update check and install (included by ff7r_configurator.cpp)
 //
-// A check runs when the user clicks About > Check for updates, and at most once a day a few seconds after the window
-// opens (About > Check at startup, on by default). That one is silent: a newer version shows as a line and a dot on
-// About, being offline shows nothing, and it never downloads anything.
+// A check runs when the user clicks Check for updates on the Setup tab, and at most once a day a few seconds after the
+// window opens (About > Check at startup, on by default). That one is silent: a newer version only turns the button
+// solid and names it, being offline shows nothing, and it never downloads anything.
 // Channel: the `builds` branch of APP_REPO holds latest.json {"version","notes","zip","sha256"} and the newest
 // Materia-<version>-portable.zip. Both are read through the GitHub contents API (raw media type, no sign-in: the
 // repo is public); redirects to GitHub's CDN are followed, never from https to http. The API allows 60 requests an hour
@@ -551,15 +551,10 @@ static void answered(const UpdInfo& u) {
     if (u.answered) shared_put(L"Update", L"LastCheck", std::to_wstring(unix_now()).c_str());
     if (u.result != UPD_ERROR) shared_put(L"Update", L"Newest", u.result == UPD_NEWER ? u.version.c_str() : nullptr);
 }
-static void show_newer(const wstr& version) {                               // the line on About
-    set_tone(g_version_line, TONE_INFO);
-    SetWindowTextW(g_version_line, (L"Materia " + version + L" is available. You have " APP_VERSION L".").c_str());
-    InvalidateRect(g_version_line, nullptr, TRUE);
-}
-static void announce_newer(const wstr& version) {                           // the line, and a dot on the About tab
-    show_newer(version);
-    g_about_dot = g_shown != P_ABOUT;
-    InvalidateRect(g_nav, nullptr, FALSE);
+static void show_newer(const wstr& version) {                               // on the button; "" = none. Same size either way
+    SetPropW(g_update_btn, L"MateriaKind", (HANDLE)(INT_PTR)((version.empty() ? BK_NORMAL : BK_PRIMARY) + 1));
+    SetWindowTextW(g_update_btn, version.empty() ? L"Check for updates" : (L"Update to " + version).c_str());
+    InvalidateRect(g_update_btn, nullptr, FALSE);
 }
 static DWORD WINAPI auto_check_thread(LPVOID) {
     SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
@@ -569,7 +564,7 @@ static DWORD WINAPI auto_check_thread(LPVOID) {
 }
 static void schedule_auto_check() {
     wstr known = shared_get(L"Update", L"Newest");                           // found on an earlier start, not installed yet
-    if (auto_check_on() && !version_parts(known).empty() && version_cmp(known, APP_VERSION) > 0) announce_newer(known);
+    if (auto_check_on() && !version_parts(known).empty() && version_cmp(known, APP_VERSION) > 0) show_newer(known);
     if (!test_env(L"MATERIA_TEST_NO_AUTO_CHECK").empty()) return;
     wstr ms = test_env(L"MATERIA_TEST_AUTO_CHECK_DELAY_MS");
     if (auto_check_due()) SetTimer(g_main, TIMER_AUTO_CHECK, ms.empty() ? 10000 : (UINT)_wtoi(ms.c_str()), nullptr);
@@ -615,20 +610,20 @@ static int task_dialog(HWND h, const wchar_t* main, const wstr& content, const T
 static void on_update_msg(HWND h, UpdMsg* m) {
     if (m->kind == 2) {
         answered(m->info);
-        if (m->info.result == UPD_NEWER && !g_upd_busy) announce_newer(m->info.version);
+        if (m->info.result != UPD_ERROR && !g_upd_busy) show_newer(m->info.result == UPD_NEWER ? m->info.version : L"");
     } else if (m->kind == 0) {
         g_upd_busy = false;
         const UpdInfo& u = m->info;
         answered(u);
-        if (u.result == UPD_NEWER) show_newer(u.version);
+        if (u.result != UPD_ERROR) show_newer(u.result == UPD_NEWER ? u.version : L"");
         if (u.result == UPD_CURRENT) {
-            set_status(L"Materia " APP_VERSION L" is up to date.");
+            set_status(L"This is the newest version.");
             task_dialog(h, L"Materia is up to date.", L"Version " APP_VERSION L".", nullptr, 0, TDCBF_OK_BUTTON, TD_INFORMATION_ICON);
         } else if (u.result == UPD_ERROR) {
             set_status(L"Update check: " + u.err);
             task_dialog(h, L"Couldn't check for updates.", u.err, nullptr, 0, TDCBF_OK_BUTTON, TD_WARNING_ICON);
         } else {
-            set_status(L"Materia " + u.version + L" is available.");
+            set_status(L"Version " + u.version + L" is available.");
             wstr body = L"You have " APP_VERSION L"." + (u.notes.empty() ? wstr() : L"\r\n\r\n" + u.notes);
             TASKDIALOG_BUTTON b[] = { { 310, L"Install update" }, { 311, L"Not now" } };
             wstr title = L"Materia " + u.version + L" is available.";
@@ -639,7 +634,7 @@ static void on_update_msg(HWND h, UpdMsg* m) {
                 }
                 UpdMsg* d = new UpdMsg(); d->info = u;
                 g_upd_busy = true;
-                set_status(L"Downloading Materia " + u.version + L"...");
+                set_status(L"Downloading version " + u.version + L"...");
                 HANDLE t = CreateThread(nullptr, 0, update_download_thread, d, 0, nullptr);
                 if (t) CloseHandle(t); else { delete d; g_upd_busy = false; set_status(L"Could not start the download."); }
             } else set_status(L"Update not installed.");
@@ -648,7 +643,7 @@ static void on_update_msg(HWND h, UpdMsg* m) {
         g_upd_busy = false;
         wstr err = m->err;
         if (m->ok) {
-            set_status(L"Installing Materia " + m->st.version + L"...");
+            set_status(L"Installing version " + m->st.version + L"...");
             wstr args = L"--dir \"" + g_game + L".\" --tab " + std::to_wstring(g_shown);
             if (update_swap_and_start(m->st, args, err)) { g_dirty = false; DestroyWindow(h); delete m; return; }
         }

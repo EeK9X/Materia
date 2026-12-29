@@ -24,6 +24,9 @@ report "no all-rights-reserved notice" "$(files ':!:src/minhook/**' ':!:src/resh
 # Windows' own programs are started by full path (system_file), never by name alone: a name is looked up in other folders too.
 report "Windows programs by full path" "$(files 'src/configurator/*' | xargs -r grep -nE 'L"(cmd|notepad|tar|ping|explorer|reg|powershell|rundll32|msiexec)\.exe"' 2>/dev/null | grep -v 'system_file(L"')"
 
+# No ellipsis on buttons, also not on ones that show progress (APP_RULES).
+report "no ellipsis on buttons" "$(files 'src/configurator/*' | xargs -r grep -nE '(mk_btn\(|SetWindowTextW\(g_[a-z_]*btn|TASKDIALOG_BUTTON|\{ [0-9]{3}, L").*(\\x2026|…|\.\.\.)"' 2>/dev/null)"
+
 # No dead control ids in Materia (simplify-pass gardener): every ID_ in the enum is used somewhere else.
 C=src/configurator
 report "no unused control ids" "$(for id in $(sed -n '/^enum {$/,/^};/p' $C/ff7r_configurator.cpp | grep -o 'ID_[A-Z0-9_]*' | sort -u); do
