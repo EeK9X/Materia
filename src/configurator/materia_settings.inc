@@ -220,7 +220,7 @@ static bool close_other_instances() {
     for (int i = 0; i < 300 && !other_instances().empty(); ++i) Sleep(100);
     return other_instances().empty();
 }
-// Another portable program can sit in the same folder, with a Data folder, a version.dll or a LICENSE.txt of its own:
+// Another portable program can sit in the same folder, with a Data folder, a version.dll or license files of its own:
 // only what Materia made there goes.
 static void remove_own_data() {
     const wstr d = data_dir();
@@ -252,7 +252,7 @@ static bool full_uninstall(const UninstallPlan& p, wstr& summary) {
     else if (p.delete_mods) recycle(nullptr, mods, true);
     g_uninstalled = true;                                                    // from here on nothing writes Data\\Materia.ini again
     remove_own_data();
-    for (const wchar_t* f : { L"Materia.ini", L"materia_cli.log", L"Materia README.txt", L"version.dll", L"Materia.old.exe", L"LICENSE.txt" }) {
+    for (const wchar_t* f : { L"Materia.ini", L"materia_cli.log", L"Materia README.txt", L"version.dll", L"Materia.old.exe", L"LICENSE.txt", NOTICES }) {
         wstr q = g_self_dir + f;
         if (others_file(f)) continue;
         SetFileAttributesW(q.c_str(), FILE_ATTRIBUTE_NORMAL); DeleteFileW(q.c_str());

@@ -51,7 +51,7 @@ static const Opt OPTS[] = {
         { L"Ultra Performance (33%)", "r.DynamicRes.OperationMode 2\nr.DynamicRes.PausingDenied 1\nr.DynamicRes.MinScreenPercentage 33\nr.DynamicRes.MaxScreenPercentage 33\nr.DynamicRes.CPUBoundScreenPercentage 33\nr.ScreenPercentage 100\n" },
         { L"Custom (box below)", "{SCALE}" } } },
     { L"DLSSPreset", P_DISPLAY, L"DLSS model (Luma)",
-      L"Also sets Luma's. Auto: K, M at Performance, L at Ultra Performance. L and M need DLSS 310.5+; newer letters need newer NVIDIA files.",
+      L"Also sets Luma's. Auto picks K, M or L by render scale. L and M need DLSS 310.5 or newer.",
       T_MOD, M_LUMA, { 0, 1 }, {
         { L"DLL default", "preset 0" },
         { L"Auto (for the render scale)", "preset auto" },
@@ -82,7 +82,7 @@ static const Opt OPTS[] = {
         { L"120 fps (max, for 144 Hz+ VRR)", "t.MaxFPS 120\n" },
         { L"116 fps (120 Hz VRR displays)", "t.MaxFPS 116\n" } } },
     { L"VSync", P_DISPLAY, L"V-Sync",
-      L"Keep it on, also with G-Sync/FreeSync: with a cap under the refresh rate it stops all tearing. Off = lowest latency.",
+      L"Keep it on, also with G-Sync/FreeSync: a cap under the refresh rate then stops tearing. Off: lowest latency.",
       T_RUN, M_ALL, { 0, 2 }, {
         { L"Use the in-game setting", "" },
         { L"Off (lowest latency, tears)", "r.VSync 0\n" },
@@ -103,7 +103,7 @@ static const Opt OPTS[] = {
         { L"Borderless (game default)", "Features.ExclusiveFullscreen=0\n" },
         { L"Exclusive fullscreen", "Features.ExclusiveFullscreen=1\n" } } },
     { L"Resolution", P_DISPLAY, L"Resolution override",
-      L"Locks the resolution at startup, for sizes the menu lacks (5K, ultrawide). Ultrawide needs FF7RemakeFix. Keep the render size at 4096 px or less.",
+      L"Locks the resolution at startup. Ultrawide needs FF7RemakeFix. Keep the render size at 4096 px or less.",
       T_RUN, M_ALL, { 0, 0 }, {
         { L"Use the in-game setting", "" },
         { L"2560 x 1440", "once: r.SetRes 2560x1440{MODE}\n" },
@@ -195,7 +195,7 @@ static const Opt OPTS[] = {
 
     // ---------------- Quality
     { L"GameMenu", P_QUALITY, L"In-game options",
-      L"Writes the game's own Graphics options: Borderless, native resolution, High textures and shadows, 120 fps, 10 characters. HDR options are left alone.",
+      L"Sets Borderless, native resolution, High textures and shadows, 120 fps and 10 characters in the game. HDR stays as is.",
       T_GAME, M_ALL, { 0, 1 }, {
         { L"Leave as they are", "" },
         { L"Set recommended", "" } } },

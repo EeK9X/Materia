@@ -617,7 +617,7 @@ PY
 }
 latest() { printf '{\n  "version": "%s",\n  "notes": "New: \\"faster\\"\\nFixed: things",\n  "zip": "%s",\n  "sha256": "%s"\n}\n' "$2" "$3" "$4" > $1/latest.json; }
 printf 'readme 9.9.9' > $T/readme-next.txt
-mkzip $U/Materia-9.9.9-portable.zip "Materia.exe=$T/Materia-next.exe" "version.dll=$M/version.dll" "Materia README.txt=$T/readme-next.txt" "Materia.ini=$T/readme-next.txt"
+mkzip $U/Materia-9.9.9-portable.zip "Materia.exe=$T/Materia-next.exe" "version.dll=$M/version.dll" "Materia README.txt=$T/readme-next.txt" "Materia.ini=$T/readme-next.txt" "THIRD-PARTY-NOTICES.txt=$ROOT/third_party/THIRD-PARTY-NOTICES.txt"
 SHA=$(sha256sum $U/Materia-9.9.9-portable.zip | cut -c1-64)
 cp $U/Materia-9.9.9-portable.zip $T/Materia-9.9.9-good.zip
 python3 -I "$(dirname "$0")/update_server.py" $U 18431 & S1=$!
@@ -700,22 +700,22 @@ for i in $(seq 1 60); do [ ! -e $M/Materia.old.exe ] && grep -q "^updated:" $M/m
 tr -d '\r' < $M/materia_cli.log > $T/cli.log
 check "T26 new version in place, old one gone" 'cmp -s $M/Materia.exe $T/Materia-next.exe && [ ! -e $M/Materia.old.exe -a ! -e $M/Data/update ]'
 check "T26 new copy confirms the version" 'grep -q "^updated: Updated to 9.9.9." $T/cli.log'
-check "T26 other files replaced, settings and Mods kept" '[ "$(cat "$M/Materia README.txt")" = "readme 9.9.9" ] && [ "$(md5sum < $M/Data/Materia.ini)" = "$INI_BEFORE" ] && [ -f $MD/Luma/keep.txt ]'
+check "T26 other files replaced, settings and Mods kept" '[ "$(cat "$M/Materia README.txt")" = "readme 9.9.9" ] && cmp -s "$M/THIRD-PARTY-NOTICES.txt" "$ROOT/third_party/THIRD-PARTY-NOTICES.txt" && [ "$(md5sum < $M/Data/Materia.ini)" = "$INI_BEFORE" ] && [ -f $MD/Luma/keep.txt ]'
 check "T26 settings backed up" '[ -f $M/Data/settings.pre-update.Materia.ini ]'
 kill $S1 $S2 2>/dev/null; wait $S1 $S2 2>/dev/null
 cp $T/Materia-cur.exe $M/Materia.exe; rm -f $MD/Luma/keep.txt; rm -rf $M/Data/settings.pre-update.*
 
 echo "== T28 full uninstall: keep settings, delete everything"
 G4=$T/game4/End/Binaries/Win64; mkdir -p $G4; cp $G2/ff7remake_.exe $G4/; G4W="$("$WINE" winepath -w $G4 | tr -d '\r')"
-M6="$T/Materia keep"; mkdir -p "$M6"; cp $M/Materia.exe $M/version.dll "$M6/"; printf r > "$M6/Materia README.txt"; cp "$ROOT/LICENSE" "$M6/LICENSE.txt"
+M6="$T/Materia keep"; mkdir -p "$M6"; cp $M/Materia.exe $M/version.dll "$M6/"; printf r > "$M6/Materia README.txt"; cp "$ROOT/LICENSE" "$M6/LICENSE.txt"; cp "$ROOT/third_party/THIRD-PARTY-NOTICES.txt" "$M6/"
 SC6="$T/copy6"; export MATERIA_SETTINGS_COPY="$("$WINE" winepath -w "$SC6" | tr -d '\r')"
 m6(){ ( cd "$M6" && timeout 120 "$WINE" "$M6/Materia.exe" --docs "$DW" "$@" ); RC=$?; tr -d '\r' < "$M6/materia_cli.log" > $T/cli.log; }
 m6 --dir "$G4W" --apply --stack DX11 --save-preset "Keep me"
 m6 --dir "$G4W" --uninstall keep
 check "T28 keep: game cleaned" '[ $RC -eq 0 ] && grep -q "^full-uninstall: OK" $T/cli.log && [ ! -e $G4/ff7r_loader.ini -a ! -e $G4/xinput1_3.dll ]'
 check "T28 keep: settings saved outside" 'grep -q "Keep me" "$SC6/Materia.ini" && [ -f "$SC6/ff7r_loader.ini" ]'
-check "T28 keep: own files gone" '[ ! -e "$M6/Data" -a ! -e "$M6/version.dll" -a ! -e "$M6/Materia README.txt" -a ! -e "$M6/LICENSE.txt" -a ! -e "$M6/Mods" ]'
-M7="$T/Materia delete"; mkdir -p "$M7"; cp $M/Materia.exe $M/version.dll "$M7/"; printf keep > "$T/unrelated.txt"; printf 'MIT License' > "$M7/LICENSE.txt"
+check "T28 keep: own files gone" '[ ! -e "$M6/Data" -a ! -e "$M6/version.dll" -a ! -e "$M6/Materia README.txt" -a ! -e "$M6/LICENSE.txt" -a ! -e "$M6/THIRD-PARTY-NOTICES.txt" -a ! -e "$M6/Mods" ]'
+M7="$T/Materia delete"; mkdir -p "$M7"; cp $M/Materia.exe $M/version.dll "$M7/"; printf keep > "$T/unrelated.txt"; printf 'MIT License' > "$M7/LICENSE.txt"; printf 'Other app' > "$M7/THIRD-PARTY-NOTICES.txt"
 PM="$T/Picked mods"; mkdir -p "$PM/Holiday" "$PM/empty" "$PM/Async"; printf photo > "$PM/Holiday/a.jpg"; printf tax > "$PM/tax.pdf"; PMW="$("$WINE" winepath -w "$PM" | tr -d '\r')"
 m7(){ ( cd "$M7" && timeout 120 "$WINE" "$M7/Materia.exe" --docs "$DW" "$@" ); RC=$?; tr -d '\r' < "$M7/materia_cli.log" > $T/cli.log; }
 m7 --restore-from "$MATERIA_SETTINGS_COPY" --apply --stack DX11
@@ -724,7 +724,7 @@ m7 --mods-dir "$PMW" --status
 check "T28 picked Mods folder in use" '[ -d "$PM/Luma" -a -d "$PM/Async" ]'
 m7 --uninstall delete
 check "T28 picked Mods folder: the empty mod folders go, everything else stays" '[ $RC -eq 0 -a ! -e "$PM/Luma" -a ! -e "$PM/Async" -a "$(cat "$PM/Holiday/a.jpg")" = photo -a "$(cat "$PM/tax.pdf")" = tax -a -d "$PM/empty" ]'
-check "T28 another program's LICENSE.txt stays" '[ -f "$M7/LICENSE.txt" ]'
+check "T28 another program's license files stay" '[ -f "$M7/LICENSE.txt" -a "$(cat "$M7/THIRD-PARTY-NOTICES.txt")" = "Other app" ]'
 check "T28 delete: settings copy removed too" '[ $RC -eq 0 ] && [ ! -e "$SC6/Materia.ini" -a ! -e "$SC6" -a ! -e "$M7/Data" -a ! -e $G4/ff7r_loader.ini ]'
 check "T28 delete: only Materia's own files" '[ -f "$T/unrelated.txt" ]'
 unset MATERIA_SETTINGS_COPY
@@ -1235,8 +1235,8 @@ check "T64 its version.dll and LICENSE.txt too" '[ "$(cat "$MX/version.dll")" = 
 unset MATERIA_SETTINGS_COPY
 
 echo "== T65 an update leaves another program's files alone, and one cut short is put right"
-fresh t65; mx --apply; UP=$T/upd65; mkdir -p $UP; printf MIT > "$MX/LICENSE.txt"; printf 'GNU GENERAL PUBLIC LICENSE' > $T/gpl; printf 'readme 9.9.9' > $T/readme-next.txt; printf old > "$MX/Materia README.txt"
-mkzip $UP/Materia-9.9.9-portable.zip "Materia.exe=$B/fixtures/update/Materia.exe" "version.dll=$M/version.dll" "Materia README.txt=$T/readme-next.txt" "LICENSE.txt=$T/gpl"
+fresh t65; mx --apply; UP=$T/upd65; mkdir -p $UP; printf MIT > "$MX/LICENSE.txt"; printf Other > "$MX/THIRD-PARTY-NOTICES.txt"; printf 'GNU GENERAL PUBLIC LICENSE' > $T/gpl; printf 'readme 9.9.9' > $T/readme-next.txt; printf old > "$MX/Materia README.txt"
+mkzip $UP/Materia-9.9.9-portable.zip "Materia.exe=$B/fixtures/update/Materia.exe" "version.dll=$M/version.dll" "Materia README.txt=$T/readme-next.txt" "LICENSE.txt=$T/gpl" "THIRD-PARTY-NOTICES.txt=$ROOT/third_party/THIRD-PARTY-NOTICES.txt"
 mkzip $UP/Materia-9.9.8-portable.zip "Materia README.txt=$T/readme-next.txt"
 python3 -I "$(dirname "$0")/update_server.py" $UP 18434 & S4=$!; sleep 1
 upd(){ latest $UP $1 Materia-$1-portable.zip $(sha256sum $UP/Materia-$1-portable.zip | cut -c1-64); mx --install-update --update-base http://127.0.0.1:18434/; }
@@ -1254,7 +1254,7 @@ printf broken > $T/broken.exe; mkzip $UP/Materia-9.9.7-portable.zip "Materia.exe
 check "T65 a new version that doesn't start: the old one is back, whole" '[ $RC -ne 0 ] && grep -q "was put back" $T/cli.log && cmp -s "$MX/Materia.exe" $M/Materia.exe && cmp -s "$MX/version.dll" $M/version.dll && [ "$(cat "$MX/Materia README.txt")" = old -a ! -e "$MX/Materia.old.exe" -a ! -e "$MX/Data/update" ]'
 upd 9.9.9
 for i in $(seq 1 60); do [ ! -e "$MX/Materia.old.exe" ] && grep -q "^updated:" "$MX/materia_cli.log" 2>/dev/null && break; sleep 1; done
-check "T65 updated, the other program's LICENSE.txt is as it was" 'cmp -s "$MX/Materia.exe" $B/fixtures/update/Materia.exe && [ "$(cat "$MX/Materia README.txt")" = "readme 9.9.9" -a "$(cat "$MX/LICENSE.txt")" = MIT ]'
+check "T65 updated, the other program's license files are as they were" 'cmp -s "$MX/Materia.exe" $B/fixtures/update/Materia.exe && [ "$(cat "$MX/Materia README.txt")" = "readme 9.9.9" -a "$(cat "$MX/LICENSE.txt")" = MIT -a "$(cat "$MX/THIRD-PARTY-NOTICES.txt")" = Other ]'
 kill $S4 2>/dev/null; wait $S4 2>/dev/null
 
 echo "== T66 Uninstall keeps a mod file you replaced by hand"

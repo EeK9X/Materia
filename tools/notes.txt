@@ -1,1 +1,1 @@
-- Uninstall, the in-game window and Restart as administrator take more care with your settings
+- License texts ship with Materia, texts are shorter, and every tab has a Guide link

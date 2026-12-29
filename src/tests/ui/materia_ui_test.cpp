@@ -599,7 +599,28 @@ int wmain(int argc, wchar_t** argv) {
         check(all.find(L"Developed by EeK9X") != wstr::npos, "About shows the developer", all);
         check(kofi != nullptr && class_of(kofi) == L"Button", "About shows the Ko-fi link", all);
         check(all.find(L"github.com/EeK9X/Materia") != wstr::npos, "About links the source code", all);
-        check(all.find(L"MinHook") != wstr::npos && all.find(L"ReShade") != wstr::npos, "About shows the credits", all);
+        HWND cr = child_by_text(pg, L"Credits"), lic = child_by_text(pg, L"License texts");
+        check(cr && lic && !IsWindowVisible(lic), "the credits are closed at first", all);
+        if (cr) { DWORD_PTR r; SendMessageTimeoutW(cr, BM_CLICK, 0, 0, SMTO_ABORTIFHUNG, 5000, &r); pump(300); }
+        wstr names; for (HWND c : children(pg, true)) if (get_text(c).find(L"MinHook") != wstr::npos && IsWindowVisible(c)) names = get_text(c);
+        check(lic && IsWindowVisible(lic) && names.find(L"ReShade") != wstr::npos && names.find(L"ProggyClean") != wstr::npos, "Credits opens: the names and the License texts link", names);
+        if (lic) { DWORD_PTR r; SendMessageTimeoutW(lic, BM_CLICK, 0, 0, SMTO_ABORTIFHUNG, 5000, &r); pump(300); }
+        wstr opened = read_file(links);
+        check(opened.find(L"THIRD-PARTY-NOTICES.txt") != wstr::npos, "License texts opens THIRD-PARTY-NOTICES.txt", opened);
+        HWND guide = child_by_text(main, L"Guide");
+        for (int t : { TAB_SETUP, TAB_MODS, TAB_SETTINGS, TAB_TOOLS, TAB_OPTIONS, TAB_ABOUT }) {
+            select_tab(main, t); DeleteFileW(links.c_str());
+            if (guide) { DWORD_PTR r; SendMessageTimeoutW(guide, BM_CLICK, 0, 0, SMTO_ABORTIFHUNG, 5000, &r); pump(200); }
+            opened = read_file(links);
+            check(guide && IsWindowVisible(guide) && opened.find(L"github.com/EeK9X/Materia/blob/main/docs/GUIDE.md") != wstr::npos, ("Guide opens the guide from tab " + std::to_string(t)).c_str(), opened);
+        }
+        if (guide) {
+            RECT g, m; GetWindowRect(guide, &g); GetClientRect(main, &m); MapWindowPoints(nullptr, main, (POINT*)&g, 2);
+            HDC dc = GetDC(guide); HFONT f = (HFONT)SendMessageW(guide, WM_GETFONT, 0, 0); HGDIOBJ of = SelectObject(dc, f); SIZE sz;
+            GetTextExtentPoint32W(dc, L"Guide", 5, &sz); SelectObject(dc, of); ReleaseDC(guide, dc);
+            check(g.right <= m.right && sz.cx <= g.right - g.left, "the Guide link fits at the top right", fmt(L"text %d px, link %d px", sz.cx, g.right - g.left));
+        }
+        DeleteFileW(links.c_str()); select_tab(main, TAB_ABOUT);
         check(upd != nullptr, "About has Check for updates");
         check(all.find(L"GNU GPL v3") != wstr::npos && all.find(L"rights reserved") == wstr::npos, "About shows the GPL license only", all);
         check(fits, "About fits in the window");
