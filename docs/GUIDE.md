@@ -146,7 +146,7 @@ Off by default. Options, Settings copy: keep a copy in `%APPDATA%\Materia Settin
 
 At most once a day, a few seconds after it starts, Materia asks GitHub for the newest version number. With a newer one, Check for updates on the Setup tab turns solid and reads "Update to" with its number; offline, nothing happens. GitHub sees your IP address, as with any website. Turn it off with About, Check at startup. It never downloads anything by itself.
 
-Check for updates, at the bottom of the Setup tab, looks right away. If there is a newer version you see its notes: Install update downloads it, checks its SHA-256, backs up your settings (`Data\settings.pre-update.*`), replaces Materia's files and restarts. Your settings and Mods folder stay. On any failure the old version is put back. Updates come from github.com/EeK9X/Materia; no account needed.
+Check for updates, at the bottom of the Setup tab (on About in 4.17.3 and older), looks right away. If there is a newer version you see its notes: Install update downloads it, checks its SHA-256, backs up your settings (`Data\settings.pre-update.*`), replaces Materia's files and restarts. Your settings and Mods folder stay. On any failure the old version is put back. Updates come from github.com/EeK9X/Materia; no account needed.
 
 About, Send feedback opens a GitHub issue with your Materia and Windows versions filled in; nothing is sent until you submit it there.
 
