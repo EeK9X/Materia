@@ -14,7 +14,7 @@ TOTAL=0
 run_at() {   # run_at <WxH> <dpi> <name>
     local geo=$1 dpi=$2 name=$3 disp
     local T=$B/uitest-$name; rm -rf "$T"; mkdir -p "$T/Materia" "$T/game/End/Binaries/Win64" "$T/docs"
-    cp "$B/Materia.exe" "$B/version.dll" "$T/Materia/"
+    cp "$B/Materia.exe" "$B/version.dll" "$(dirname "$0")/../../third_party/THIRD-PARTY-NOTICES.txt" "$T/Materia/"
     ln "$B/ff7remake_.exe" "$T/game/End/Binaries/Win64/" 2>/dev/null || cp "$B/ff7remake_.exe" "$T/game/End/Binaries/Win64/"
     Xvfb -displayfd 3 -screen 0 ${geo}x24 3>"$T/display" >/dev/null 2>&1 & local XP=$!       # a free display number
     for _ in $(seq 50); do [ -s "$T/display" ] && break; sleep 0.1; done; disp=:$(cat "$T/display")

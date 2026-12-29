@@ -99,6 +99,7 @@ static bool others_file(const wstr& name) {
     const wstr p = g_self_dir + name; str d;
     if (!is_file(p) || !read_file(p, d) || d.empty()) return false;
     if (ieq(name, L"version.dll")) return !is_our_loader(p);
+    if (ieq(name, NOTICES)) return d.compare(0, 7, "Materia") != 0;
     return ieq(name, L"LICENSE.txt") && d.find("GNU GENERAL PUBLIC LICENSE") == str::npos;
 }
 // Data\update\materia.txt: the version that started the update. An update folder without it, or without the zip that 4.17.0

@@ -73,12 +73,14 @@
 #include <functional>
 
 #ifndef APP_VERSION                                // one place for the version (tests build a newer one with -D)
-#define APP_VERSION L"4.17.2"
+#define APP_VERSION L"4.17.3"
 #endif
 #define APP_TITLE   L"Materia " APP_VERSION
 #define APP_REPO    L"EeK9X/Materia"                   // updates (the builds branch) and About's links
 static const wchar_t* const KOFI_TEXT = L"Support me on Ko-fi: ko-fi.com/eek9x";
 static const wchar_t* const KOFI_URL = L"https://ko-fi.com/eek9x";
+static const wchar_t* const GUIDE_URL = L"https://github.com/" APP_REPO L"/blob/main/docs/GUIDE.md";
+static const wchar_t* const NOTICES = L"THIRD-PARTY-NOTICES.txt";     // in the zip; its first line starts with "Materia"
 static const wchar_t* const LICENSE_URL = L"https://github.com/" APP_REPO L"/blob/main/LICENSE";
 
 typedef std::wstring wstr;
@@ -188,7 +190,7 @@ enum {
     ID_T_GAME = 300, ID_T_ENGINEINI, ID_T_LOG, ID_T_COPY, ID_T_USER, ID_T_FIX, ID_T_TEST,
     ID_T_UNINSTALL, ID_T_VANILLA, ID_T_SCS_COMPILE, ID_T_SCS_CACHE, ID_T_SCS_OPEN, ID_T_BACKUP, ID_T_RESTORE, ID_T_DLSSIND,
     ID_T_INGAME, ID_THEME, ID_MODS_LIST, ID_MOD_INSTALL, ID_MOD_FOLDER, ID_MOD_PAGE, ID_T_UPDATE, ID_T_COPYSET, ID_MOD_ADD,
-    ID_TEXTSIZE = 260, ID_SUBNAV0 = 240, ID_MANAGE_MODS = 270, ID_LINK_REPO, ID_LINK_LICENSE, ID_LINK_KOFI, ID_LINK_FEEDBACK, ID_LINK_ADMIN, ID_AUTO_CHECK,
+    ID_TEXTSIZE = 260, ID_SUBNAV0 = 240, ID_MANAGE_MODS = 270, ID_LINK_REPO, ID_LINK_LICENSE, ID_LINK_KOFI, ID_LINK_FEEDBACK, ID_LINK_ADMIN, ID_AUTO_CHECK, ID_CREDITS, ID_LINK_NOTICES, ID_GUIDE,
     ID_RESET_ALL = 220, ID_QUICK_SETUP, ID_MODS_PICK, ID_MODS_REFRESH, ID_DLSS_PICK, ID_SAVE_PRESET, ID_DEL_PRESET, ID_REN_PRESET, ID_PAGE_RESET0 = 230,
     ID_CUSTOM_RES = 400, ID_SCALE_EDIT, ID_SCALE_BAR, ID_KEY0 = 410, ID_COMBO0 = 1000, ID_RESET0 = 2000,
 };
@@ -2300,10 +2302,9 @@ static void refresh_enabled() {
 static int g_help_shown = -2;
 static const wchar_t* const STACK_SHORT[ST_COUNT] = { L"DX11 + Luma", L"DX12 + Async", L"DX12, no mods", L"Game default", L"DX12 + Luma" };
 static const wchar_t* page_note(int p) {
-    if (p == P_IMAGE) return L"Bloom and Vignette also set Luma's and RenoDX's, and Materia's choice wins at each Apply. Sharpness and grain stay in their menus.";
-    if (p == P_PERF) return L"Stutter: compile shaders with SCSKiller (Tools) before playing. In DX12, Async Shader Compile catches the rest. "
-                            L"Don't run SCSKiller's recorder with Async: both use d3d12.dll.";
-    return L"Point at a setting to see what it does. Grayed out: not used in this graphics mode.";
+    if (p == P_IMAGE) return L"Bloom and Vignette also set Luma's and RenoDX's at each Apply.";
+    if (p == P_PERF) return L"Compile shaders with SCSKiller (Tools) before playing to avoid stutter.";
+    return L"Point at a setting for help. Grayed out: not used in this graphics mode.";
 }
 static void show_help(int i) {
     g_help_shown = i;
@@ -2456,7 +2457,6 @@ static void build_option_page(int page) {
     g_subnav[page] = seg_create(pg, 24, 16, 540, 36, ID_SUBNAV0 + page, &PAGE_NAMES[P_DISPLAY], P_FIXES - P_DISPLAY + 1, page - P_DISPLAY);
     g_page_state[page] = mk_text(pg, L"", 572, 16, 248, 36, TONE_DIM, nullptr, SS_RIGHT | SS_CENTERIMAGE | SS_ENDELLIPSIS);
     g_page_reset[page] = mk_btn(pg, L"Reset page", BK_NORMAL, 830, 18, 106, 32, ID_PAGE_RESET0 + page);
-    add_tip(g_page_reset[page], L"Puts every setting on this page back to the preset.");
     ShowWindow(g_page_reset[page], SW_HIDE);
     g_av = V_STRETCH; deco(pg, DECO_CARD, 24, 64, 912, 436); g_av = V_FIX;
     int slots = (int)idx.size() + (page == P_DISPLAY ? 4 : 0);            // custom resolution, scale and 2 FOV key rows
@@ -2520,7 +2520,7 @@ static void build_option_page(int page) {
 }
 static const wchar_t* PRESET_DESC[PR_COUNT] = {
     L"The game's own look, plus the loader's fixes.",
-    L"For high-end PCs (RTX 4080 class and up):\n•  DLSS Quality (Luma) or native, 16x filtering\n•  120 fps cap, V-Sync, Windows HDR at launch\n•  4096 shadows, longer view distance, sharper fog",
+    L"For high-end PCs (RTX 4080 and up): DLSS Quality, 120 fps, V-Sync, HDR, sharper shadows.",
 };
 static bool changed(int i) { return g_sel[i] != pre_val(g_base, i); }
 static int changes() { int n = extra_changes(); for (int i = 0; i < OPT_COUNT; ++i) n += changed(i); return n; }
@@ -2947,7 +2947,7 @@ static const ModDef MODS[] = {
       L"ReShade64.dll|dxgi.dll", L"ReShade64.dll;dxgi.dll" },
     { L"NVIDIA", L"NVIDIA files", L"DLSS and Streamline", M_LUMA | M_DX12, K_FILES, G_SHARED,
       L"https://github.com/NVIDIA-RTX/Streamline/releases",
-      L"the Streamline SDK zip; newer DLSS from NVIDIA's DLSS SDK or DLSSX; DLSS 5 (nvngx_dlssnr.dll) from RHI, the patched one for RTX 20-40",
+      L"the Streamline SDK zip, or DLSS files from NVIDIA or DLSSX",
       L"nvngx_dlss.dll|nvngx_dlssg.dll|nvngx_dlssnr.dll|sl.interposer.dll", L"sl.*.dll;sl.*.json;nvngx_dlss.dll;nvngx_dlssg.dll;nvngx_dlssnr.dll" },
     { L"SCSKiller", L"SCSKiller", L"Compiles shaders ahead", 0, K_INSTALLER, G_EXTRAS,
       L"https://github.com/BlueHeisenberg/SCSKiller/releases/latest", L"SCSKiller-Setup.exe",
@@ -5058,14 +5058,14 @@ static void build_mods_page() {
     g_mod_help = mk_text(pg, L"Pick a mod to see where to get it.", 24, 412, 912, 44, TONE_DIM);
     // In the order a mod is set up: get it, hand it to Materia, put it in the game. Then the folder and Quick setup.
     struct B { const wchar_t* t; int id; int x, w; int kind; const wchar_t* tip; } bs[] = {
-        { L"Download", ID_MOD_PAGE, 24, 136, BK_NORMAL, L"Opens the mod's download page." },
+        { L"Download", ID_MOD_PAGE, 24, 136, BK_NORMAL, nullptr },
         { L"Install\x2026", ID_MOD_ADD, 168, 112, BK_NORMAL, L"Pick what you downloaded (zip, 7z, file). Materia puts it in the mod's folder. Or drop it on this window." },
         { L"Enable", ID_MOD_INSTALL, 288, 112, BK_NORMAL, L"Enable checks the mod's files and puts them in the game; Disable takes them out. Anything they replace comes back." },
-        { L"Open folder", ID_MOD_FOLDER, 646, 130, BK_NORMAL, L"The mod's folder in the Mods folder." },
+        { L"Open folder", ID_MOD_FOLDER, 646, 130, BK_NORMAL, nullptr },
         { L"Quick setup", ID_QUICK_SETUP, 784, 152, BK_PRIMARY, L"Enables the mods this graphics mode needs, if they're downloaded, then opens the download pages of what's still missing." } };
     for (int i = 0; i < 5; ++i) {
         HWND b = mk_btn(pg, bs[i].t, bs[i].kind, bs[i].x, 468, bs[i].w, 32, bs[i].id);
-        add_tip(b, bs[i].tip);
+        if (bs[i].tip) add_tip(b, bs[i].tip);
         if (i < 4) g_mod_buttons[i] = b;
     }
     g_ah = H_FIX; g_av = V_FIX;
@@ -5127,7 +5127,6 @@ static void build_options_page() {
     mk_text(pg, L"Theme", 40, 56, 84, 36, TONE_NONE, nullptr, SS_LEFT | SS_CENTERIMAGE);
     int ts = 0; for (int i = 0; i < 3; ++i) if (THEME_OF_SEG[i] == g_theme_pref) ts = i;
     g_theme_seg = seg_create(pg, 124, 56, 336, 36, ID_THEME, THEME_SEG, 3, ts);
-    add_tip(g_theme_seg, L"Match Windows follows Windows' light or dark mode.");
     deco(pg, DECO_DIVIDER, 40, 102, 420, 1);
     mk_text(pg, L"Text size", 40, 112, 84, 36, TONE_NONE, nullptr, SS_LEFT | SS_CENTERIMAGE);
     g_textsize = slider_create(pg, 124, 112, 336, 36, ID_TEXTSIZE, SIZE_SEG, 5, text_size_index());
@@ -5150,6 +5149,7 @@ static void build_options_page() {
 }
 // About: name, version, developer, update check, links (repo, license, Ko-fi) and credits.
 static bool auto_check_on();
+static HWND g_credits[2];                                           // the names and the License texts link
 static void build_about_page() {
     HWND pg = g_pages[P_ABOUT];
     g_ah = H_PROP; g_av = V_FIX;
@@ -5164,23 +5164,26 @@ static void build_about_page() {
     mk_text(pg, L"Check at startup", 508, 56, 112, 32, TONE_NONE, nullptr, SS_LEFT | SS_CENTERIMAGE);
     g_auto_seg = seg_create(pg, 628, 56, 112, 32, ID_AUTO_CHECK, ONOFF, 2, auto_check_on() ? 0 : 1);
     add_tip(g_auto_seg, L"GitHub sees your IP address, as with any website. Offline, nothing happens.");
-    add_tip(mk_btn(pg, L"Check for updates", BK_PRIMARY, 756, 56, 164, 32, ID_T_UPDATE), L"Looks for a newer Materia now.");
-    mk_text(pg, L"Asks GitHub for the newest version number, once a day at most. Nothing is downloaded until you say so.", 508, 98, 412, 40, TONE_DIM);
+    mk_btn(pg, L"Check for updates", BK_PRIMARY, 756, 56, 164, 32, ID_T_UPDATE);
+    mk_text(pg, L"Asks GitHub for the newest version number, once a day at most.", 508, 98, 412, 40, TONE_DIM);
     deco(pg, DECO_CARD, 24, 168, 452, 200, L"Links");
     struct L { const wchar_t* label; const wchar_t* text; int id; const wchar_t* tip; } links[] = {
-        { L"Source code", L"github.com/" APP_REPO, ID_LINK_REPO, L"Opens github.com/" APP_REPO L" in your browser" },
-        { L"License", L"GNU GPL v3", ID_LINK_LICENSE, L"Opens the license on GitHub in your browser" },
-        { L"Bug or idea", L"Send feedback", ID_LINK_FEEDBACK, L"Opens a new GitHub issue with your Materia and Windows versions filled in. Nothing is sent until you submit it there." },
+        { L"Source code", L"github.com/" APP_REPO, ID_LINK_REPO, nullptr },
+        { L"License", L"GNU GPL v3", ID_LINK_LICENSE, nullptr },
+        { L"Bug or idea", L"Send feedback", ID_LINK_FEEDBACK, L"Opens a GitHub issue with your Materia and Windows versions. Nothing is sent until you submit it." },
         { L"Administrator", L"When Windows asks, and why", ID_LINK_ADMIN, L"Materia runs without administrator rights." } };
     for (int i = 0; i < 4; ++i) {
         mk_text(pg, links[i].label, 40, 206 + i * 31, 120, 28, TONE_DIM, nullptr, SS_LEFT | SS_CENTERIMAGE);
-        add_tip(mk_btn(pg, links[i].text, BK_LINK, 160, 206 + i * 31, 300, 28, links[i].id), links[i].tip);
+        HWND b = mk_btn(pg, links[i].text, BK_LINK, 160, 206 + i * 31, 300, 28, links[i].id);
+        if (links[i].tip) add_tip(b, links[i].tip);
     }
-    add_tip(mk_btn(pg, KOFI_TEXT, BK_LINK, 40, 330, 420, 28, ID_LINK_KOFI), L"Opens ko-fi.com/eek9x in your browser");
-    deco(pg, DECO_CARD, 492, 168, 444, 200, L"Credits");
-    static const wchar_t* const credits[] = { L"MinHook: BSD 2-Clause, Tsuda Kageyu", L"ReShade add-on headers: BSD 3-Clause, Patrick Mours",
-        L"Dear ImGui: MIT, Omar Cornut", L"Mods belong to their authors. Materia bundles none.", L"\x00A9 2026 EeK9X. Free software under the GPL." };
-    for (int i = 0; i < 5; ++i) mk_text(pg, credits[i], 508, 206 + i * 31, 412, 28, TONE_DIM, nullptr, SS_LEFT | SS_CENTERIMAGE | SS_ENDELLIPSIS);
+    mk_btn(pg, KOFI_TEXT, BK_LINK, 40, 330, 420, 28, ID_LINK_KOFI);
+    deco(pg, DECO_CARD, 492, 168, 444, 200, L"License");
+    mk_text(pg, L"\x00A9 2026 EeK9X. Free software under the GPL.", 508, 206, 412, 28, TONE_DIM, nullptr, SS_LEFT | SS_CENTERIMAGE | SS_ENDELLIPSIS);
+    mk_btn(pg, L"Credits", BK_LINK, 508, 237, 412, 28, ID_CREDITS);                 // closed at start: shows and hides the two below
+    g_credits[0] = mk_text(pg, L"MinHook, HDE, ReShade headers, Dear ImGui, stb, ProggyClean, MinGW-w64", 508, 268, 412, 42, TONE_DIM);
+    g_credits[1] = mk_btn(pg, L"License texts", BK_LINK, 508, 314, 412, 28, ID_LINK_NOTICES);
+    for (HWND c : g_credits) ShowWindow(c, SW_HIDE);
     g_ah = H_FIX; g_av = V_FIX;
 }
 // The graphics-mode rows act as one radio group: only the selected row draws as selected and is a Tab stop.
@@ -5496,6 +5499,7 @@ static bool ask_preset_name(HWND owner, wstr& name, bool rename = false) {
 #include "materia_settings.inc"
 static const int WIN_W = 960, WIN_H = 620, MIN_H = 380;      // design size and smallest height, in DU
 static const int NAV_H = 44, FOOT_H = 60;                     // the tab strip and the footer (status, Apply)
+static const int GUIDE_W = 88;                                // the tab strip's right end, for the Guide link
 static_assert(WIN_H - NAV_H - FOOT_H == PG_H && WIN_W == PG_W, "pages fill the window between the tab strip and the footer");
 static const DWORD MAIN_STYLE = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
 // Text size in ppi before the width zoom: 100% = 1 DU per pixel at the Windows scale (body text 14 px, the Windows 11
@@ -5861,22 +5865,26 @@ static LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         case ID_LINK_REPO: open_path(L"https://github.com/" APP_REPO); return 0;
         case ID_LINK_LICENSE: open_path(LICENSE_URL); return 0;
         case ID_LINK_KOFI: open_path(KOFI_URL); return 0;
+        case ID_GUIDE: open_path(GUIDE_URL); return 0;
+        case ID_CREDITS: for (HWND c : g_credits) ShowWindow(c, IsWindowVisible(c) ? SW_HIDE : SW_SHOWNA); return 0;
+        case ID_LINK_NOTICES:
+            if (is_file(g_self_dir + NOTICES) && !others_file(NOTICES)) open_path(g_self_dir + NOTICES);
+            else set_status(L"The license texts are in the Materia zip.");
+            return 0;
         case ID_LINK_FEEDBACK: open_path(feedback_url()); return 0;
         case ID_LINK_ADMIN:
             task_dialog(h, L"Materia runs without administrator rights", L"Windows asks for them only when you:\n"
-                L"\x2022 change a game in a protected folder, such as Program Files\n\x2022 show NVIDIA's DLSS indicator in every game\n\x2022 raise SCSKiller's cache limit\n\n"
-                L"Materia installs no service or driver and never starts with Windows.", nullptr, 0, TDCBF_OK_BUTTON);
+                L"\x2022 change a game in a protected folder, such as Program Files\n\x2022 show NVIDIA's DLSS indicator in every game\n\x2022 raise SCSKiller's cache limit", nullptr, 0, TDCBF_OK_BUTTON);
             return 0;
         case ID_AUTO_CHECK: set_auto_check(seg_value(g_auto_seg) == 0); return 0;
         case ID_T_INGAME:
-            td_message_box(h, L"Quality page, In-game options, Set recommended writes most of these on Apply. The rest go in the game's Options, Graphics:\n\n"
-                           L"\x2022  Display Mode: Borderless Full Screen\n"
-                           L"\x2022  Screen Resolution: your screen's (3840x2160 for 4K)\n"
-                           L"\x2022  Texture Resolution: High\n"
-                           L"\x2022  Shadow Resolution: High\n"
-                           L"\x2022  Framerate: 120 fps (Materia's cap overrides it)\n"
+            td_message_box(h, L"Set these in the game, Options, Graphics:\n\n"
+                           L"\x2022  Borderless Full Screen, your screen's resolution\n"
+                           L"\x2022  Textures and shadows: High\n"
+                           L"\x2022  Framerate: 120 fps\n"
                            L"\x2022  Characters Displayed: 10\n"
-                           L"\x2022  HDR settings: leave them at their defaults", L"In-game settings", MB_ICONINFORMATION);
+                           L"\x2022  HDR: leave the defaults\n\n"
+                           L"Quality's Set recommended does most of this.", L"In-game settings", MB_ICONINFORMATION);
             return 0;
         case ID_MOD_INSTALL: {                                          // Enable or Disable, as the button says
             int m = selected_mod();
@@ -6034,14 +6042,15 @@ static LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         }
         return r;
     }
-    case WM_PAINT: {                                              // the footer: its divider and the size grip
+    case WM_PAINT: {                                              // the footer: its divider and the size grip; the line under the Guide link
         PAINTSTRUCT ps; HDC target = BeginPaint(h, &ps);
         RECT c; GetClientRect(h, &c);
         {
             Buffered b(target, c);
             FillRect(b.dc, &c, g_br_page);
             float y = c.bottom - SF(FOOT_H) + SF(0.5f), one = hair();
-            { Gfx g(b.dc); g.line(SF(24), y, c.right - SF(24), y, col::divider, one); }
+            { Gfx g(b.dc); g.line(SF(24), y, c.right - SF(24), y, col::divider, one);
+              float t = SF(NAV_H) - SF(0.5f); g.line(0, t, (float)c.right, t, col::divider, one); }      // the tab strip's line, on past the Guide link
             paint_grip(b.dc);
         }
         EndPaint(h, &ps);
@@ -6082,7 +6091,8 @@ static void build_ui(int initial_page) {
     g_tip = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX, 0, 0, 0, 0, g_main, nullptr, g_inst, nullptr);
     style_tips();
     g_ah = H_STRETCH; g_av = V_FIX;
-    g_nav = mk(g_main, L"MateriaNav", L"", WS_TABSTOP, 0, 0, W, NAV_H, ID_TAB);
+    g_nav = mk(g_main, L"MateriaNav", L"", WS_TABSTOP, 0, 0, W - GUIDE_W, NAV_H, ID_TAB);
+    g_ah = H_END; mk_btn(g_main, L"Guide", BK_LINK, W - 24 - 44, 6, 44, 32, ID_GUIDE);
     for (int p = 0; p < P_COUNT; ++p)
         g_pages[p] = CreateWindowExW(WS_EX_CONTROLPARENT, L"MateriaPage", L"", WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, 0, S(NAV_H),
                                      S(W), S(H - NAV_H - FOOT_H), g_main, nullptr, g_inst, nullptr);
@@ -6098,7 +6108,6 @@ static void build_ui(int initial_page) {
     g_apply_btn = mk_btn(g_main, L"Apply", BK_NORMAL, W - 24 - 148 - 8 - 104, H - 48, 104, 32, ID_APPLY);
     g_play_btn = mk_btn(g_main, L"Apply and play", BK_PRIMARY, W - 24 - 148, H - 48, 148, 32, ID_APPLY_LAUNCH);
     add_tip(g_apply_btn, L"Saves your choices into the game's files.");
-    add_tip(g_play_btn, L"Saves, then starts the game.");
     g_ah = H_FIX; g_av = V_FIX;
     g_laying = false;
     g_page_base = { PG_W, PG_H };

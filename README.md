@@ -41,7 +41,7 @@ The pictures use made-up sample data: no real PC, account or mod files. To make 
 2. Unzip it to a folder of your own, for example `D:\Materia`. Don't use the game folder.
 3. Run `Materia.exe`. It finds the game. If Windows warns you, see First run on Windows below.
 
-The full guide is `Materia README.txt` in the zip ([docs/Materia README.txt](docs/Materia%20README.txt)).
+The full guide: [docs/GUIDE.md](docs/GUIDE.md).
 
 **Portable:** everything Materia keeps is in its own `Data` folder. A settings copy in `%APPDATA%\Materia Settings`
 (or a folder you pick) is opt-in.
@@ -52,6 +52,7 @@ your settings stay.
 **Uninstall:** Options, Uninstall. It undoes every change and you choose whether to keep your settings.
 **Admin rights:** Materia runs without them. Windows asks when the game is in a protected folder such as Program Files,
 because Materia has to write there, and when you turn on NVIDIA's DLSS indicator for every game or raise SCSKiller's cache limit.
+It installs no service or driver and never starts with Windows.
 **Feedback:** About, Send feedback opens a new GitHub issue with your Materia and Windows versions filled in. You can edit it
 first, and nothing is sent until you submit it.
 
@@ -86,9 +87,7 @@ bash tools/package.sh out                  # Materia-<version>-portable.zip, SHA
 Copyright (c) 2026 EeK9X. Materia and FF7R Loader are free software under the
 [GNU General Public License v3](LICENSE).
 
-Includes [MinHook](https://github.com/TsudaKageyu/minhook) (BSD 2-Clause), the
-[ReShade](https://github.com/crosire/reshade) add-on API headers (BSD 3-Clause) and
-[Dear ImGui](https://github.com/ocornut/imgui) (MIT). Their license files are in `src/` and `third_party/`.
+Licenses of the code it includes: [THIRD-PARTY-NOTICES.txt](third_party/THIRD-PARTY-NOTICES.txt).
 
 FINAL FANTASY VII REMAKE is a trademark of Square Enix. This project isn't affiliated with Square Enix or with the
 authors of the mods it manages.

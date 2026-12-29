@@ -88,3 +88,6 @@ What "works" means for Materia, one test per line. Started with 4.17.0; older be
 - Uninstall keeps a settings file you put in place of one of Materia's (T71)
 - The in-game window never starts a settings file with one option in it: it says to Apply (loader "none is written")
 - Choices not applied yet are still there after Restart as administrator (UI "the new window shows the choices")
+- The license texts of the code Materia includes come with the download and with an update, and Uninstall removes them; another program's file with that name stays (T26, T28, T65, package.sh)
+- About: Credits is closed at first and opens the names and the License texts link (UI "the credits are closed at first")
+- Every tab has the Guide link at the top right (UI "Guide opens the guide from tab")
