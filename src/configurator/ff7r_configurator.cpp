@@ -21,7 +21,7 @@
 //   --delete-preset <name> remove a preset saved with Save as preset (Materia.ini)
 //   --rename-preset <old> <new> rename a saved preset
 //   --mod-install <id>  --mod-remove <id>  [--allow-unverified]   Enable or Disable one mod from Mods\<id> (ids: see MODS[])
-//   --add <download>       Install...: a download into its mod's folder   --quick-setup   Quick setup (logs the pages it would open)
+//   --add <download>       Install: a download into its mod's folder   --quick-setup   Quick setup (logs the pages it would open)
 //   --status               write each mod's folder check and state to the log
 //   --mods-dir <folder>|""  use that Mods folder ("" = Materia's own)   --move-mods <folder>  move the downloads there and use it
 //   --restore-vanilla      take every Materia file out of the game (Apply puts them back)
@@ -29,7 +29,7 @@
 //   --uninstall-game       undo everything Materia did in the game only (tests)
 //   --settings-copy <folder>|appdata|off   --restore-from <folder>
 //   --hdr-restore          (internal) wait for the game to close, then turn Windows HDR off
-//   --check-update  --install-update  [--update-base <url>]   update check and install (tests; the window: Tools > About)
+//   --check-update  --install-update  [--update-base <url>]   update check and install (tests; the window: Setup)
 //   /updated <old pid> <version> [args]   (internal) first start after an update: finish it, then run with args
 //
 // Build: see ../build.sh (MinGW-w64, static). Tests: ../tests/configurator_tests.sh.
@@ -97,7 +97,7 @@ static const wchar_t* const MODE_FILES[] = {
 
 // ---------------------------------------------------------------- globals
 static HINSTANCE g_inst;
-static HWND  g_main, g_nav, g_status, g_tip, g_play_btn, g_help_pg[16], g_subnav[16], g_mods_head, g_mod_help, g_copy_state, g_theme_seg, g_auto_seg, g_version_line;
+static HWND  g_main, g_nav, g_status, g_tip, g_play_btn, g_help_pg[16], g_subnav[16], g_mods_head, g_mod_help, g_copy_state, g_theme_seg, g_auto_seg;
 static HWND  g_pages[P_COUNT];
 static HWND  g_combo[64], g_label[64];
 static HWND  g_radio[ST_COUNT];
@@ -127,7 +127,7 @@ static const wchar_t* const FOV_KEY_IDS[4] = { L"KeyDown", L"KeyUp", L"KeyToggle
 static const wchar_t* const FOV_KEY_DEF[4] = { L"F7", L"F8", L"F9", L"F10" };
 static HWND  g_key[4];
 static wstr  g_key_cli[4];
-static HWND  g_mods_list, g_preset_desc, g_textsize, g_apply_btn, g_mod_buttons[4];
+static HWND  g_mods_list, g_preset_desc, g_textsize, g_apply_btn, g_update_btn, g_mod_buttons[4];
 static bool  g_dirty = false;          // choices changed since the last Apply or load
 static bool  g_scale_sync = false;     // the slider is writing the scale box
 static HFONT g_font, g_bold, g_small, g_head, g_title, g_link;
@@ -176,6 +176,7 @@ enum { V_FIX, V_END, V_STRETCH };
 enum { F_TEXT, F_BOLD, F_SMALL, F_HEAD, F_TITLE };
 struct Lay { HWND h, parent; RECT r; int ah, av, font; };
 static std::vector<Lay> g_lay;
+static const int STATUS_R = 676;             // footer: where the status line ends and Apply starts, in DU. On Setup, Check for updates (164 wide) sits left of it
 static bool g_laying = false;                // recording while build_ui runs
 static int  g_ah = H_FIX, g_av = V_FIX;      // rules for controls made now
 static SIZE g_page_base;                     // page client size in DU at the design size
@@ -1445,8 +1446,6 @@ enum { TAB_SETUP, TAB_MODS, TAB_SETTINGS, TAB_TOOLS, TAB_OPTIONS, TAB_ABOUT, TAB
 static const wchar_t* const TAB_NAMES[TAB_COUNT] = { L"Setup", L"Mods", L"Settings", L"Tools", L"Options", L"About" };
 static int g_nav_sel = 0, g_nav_hot = -1, g_nav_paints = 0;
 static const UINT NAV_PAINTS = WM_APP + 42;          // tests: how often the strip has painted (hover must not repaint it)
-static const UINT NAV_DOT = WM_APP + 43;             // tests: 1 while the About tab has its dot (a newer Materia is out)
-static bool g_about_dot = false;
 // Tab i's rectangle. Measured once per font, scale and strip height (hover and paint only look them up).
 static RECT nav_item(HWND h, int i) {
     static RECT r[TAB_COUNT]; static HFONT font; static int scale = -1, height = -1;
@@ -1472,7 +1471,6 @@ static LRESULT CALLBACK nav_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
     case TCM_GETITEMCOUNT: return TAB_COUNT;
     case NAV_PAINTS: return g_nav_paints;
-    case NAV_DOT: return g_about_dot;
     case TCM_GETCURSEL: return g_nav_sel;
     case TCM_SETCURSEL: { int was = g_nav_sel; nav_select(h, (int)w, false); return was; }
     case TCM_SETCURFOCUS: if ((int)w != g_nav_sel) nav_select(h, (int)w, true); return 0;
@@ -1510,7 +1508,6 @@ static LRESULT CALLBACK nav_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
                     RECT r = nav_item(h, i);
                     if (i == g_nav_hot && i != g_nav_sel) { RECT in = { r.left + S(4), r.top + S(6), r.right - S(4), r.bottom - S(6) }; g.fill(in, SF(6), col::hover); }
                     if (i == g_nav_sel) { RECT bar = { r.left + S(14), r.bottom - S(3), r.right - S(14), r.bottom }; g.fill(bar, SF(1.5f), col::accent); }
-                    if (i == TAB_ABOUT && g_about_dot) { RECT dot = { r.right - S(14), r.top + S(13), r.right - S(7), r.top + S(20) }; g.fill(dot, SF(3.5f), col::accent); }
                     if (i == g_nav_sel && GetFocus() == h && keyboard_cues(h)) { RECT f = { r.left + S(4), r.top + S(5), r.right - S(4), r.bottom - S(5) }; focus_ring(g, f, SF(6)); }
                 }
             }
@@ -2125,12 +2122,12 @@ static wstr loader_note() {
     auto num = [&](const char* key) { size_t p = sum.find(key); return p == str::npos ? 0 : atoi(sum.c_str() + p + strlen(key)); };
     if (num(" safe=")) {
         bool kept = false; for (const wstr& f : loader_state_files()) kept = kept || is_file(f);
-        return kept ? L"The game failed to start with the loader (game update?), so the loader's features are off. Check for updates (About) or Apply to retry."
+        return kept ? L"The game failed to start with the loader (game update?), so the loader's features are off. Check for updates (Setup) or Apply to retry."
                     : L"";
     }
     int off = num(" off=");
     if (sum.find("build=unlisted") == str::npos || off <= 0) return L"";
-    return fmt(L"Materia doesn't know this game version (game update?): %d loader feature%ls off. Check for updates (About)%ls", off,
+    return fmt(L"Materia doesn't know this game version (game update?): %d loader feature%ls off. Check for updates (Setup)%ls", off,
                off == 1 ? L" is" : L"s are", num(" held=") ? L", or try After a game update (Fixes)." : L".");
 }
 // Steam's own launch options for the game ("" = none): userdata\<id>\config\localconfig.vdf, newest account first.
@@ -2341,8 +2338,14 @@ static void select_page(int p) {
     if (p >= P_DISPLAY && p <= P_FIXES) refresh_enabled();              // a mod installed or removed since may change what is Luma's
     if (p == P_TOOLS && g_report_edit) SetWindowTextW(g_report_edit, log_report().c_str());
     bool about = p == P_ABOUT;                                          // About has nothing to apply
-    if (about && g_about_dot) { g_about_dot = false; InvalidateRect(g_nav, nullptr, FALSE); }   // seen
     for (HWND b : { g_apply_btn, g_play_btn }) if (b) ShowWindow(b, about ? SW_HIDE : SW_SHOW);
+    if (g_update_btn) {                                                 // Setup only; the status line gets its room on the other tabs
+        ShowWindow(g_update_btn, p == P_SETUP ? SW_SHOW : SW_HIDE);
+        for (Lay& l : g_lay) if (l.h == g_status) {
+            const int right = p == P_SETUP ? STATUS_R - 172 : STATUS_R;
+            if (l.r.right != right) { l.r.right = right; relayout(); }
+        }
+    }
     show_help(-1);
 }
 static void select_tab(int t) {
@@ -2607,10 +2610,10 @@ static void build_setup_page() {
     add_tip(g_preset, L"Any change makes it Custom. Save as preset keeps your settings under a name.");
     g_preset_desc = mk_text(pg, L"", 508, 132, 412, 120);
     g_preset_state = mk_text(pg, L"", 508, 98, 412, 24, TONE_GOOD, g_bold, SS_LEFT | SS_CENTERIMAGE | SS_ENDELLIPSIS);
-    g_save_link = mk_btn(pg, L"Save as preset\x2026", BK_NORMAL, 508, 292, 148, 32, ID_SAVE_PRESET);
+    g_save_link = mk_btn(pg, L"Save as preset", BK_NORMAL, 508, 292, 148, 32, ID_SAVE_PRESET);
     g_reset_all = mk_btn(pg, L"Reset all", BK_NORMAL, 664, 292, 104, 32, ID_RESET_ALL);   // when changed
-    g_ren_link = mk_btn(pg, L"Rename\x2026", BK_NORMAL, 664, 292, 104, 32, ID_REN_PRESET);   // a saved preset, unchanged
-    g_del_link = mk_btn(pg, L"Delete\x2026", BK_DANGER, 776, 292, 104, 32, ID_DEL_PRESET);
+    g_ren_link = mk_btn(pg, L"Rename", BK_NORMAL, 664, 292, 104, 32, ID_REN_PRESET);   // a saved preset, unchanged
+    g_del_link = mk_btn(pg, L"Delete", BK_DANGER, 776, 292, 104, 32, ID_DEL_PRESET);
     ShowWindow(g_del_link, SW_HIDE); ShowWindow(g_ren_link, SW_HIDE);
     add_tip(g_save_link, L"Saves every setting, the graphics mode and the custom boxes under a name.");
     add_tip(g_reset_all, L"Puts every setting back to this preset.");
@@ -3398,7 +3401,7 @@ static ModScan scan_dir(int m, const wstr& dir, bool library) {
         }
     }
     if (srcs.empty() && outside.empty()) return s;
-    // The ReShade-based Luma (GitHub, Nexus 2231): retired. Its row says so and Install... takes Luma 3.x.
+    // The ReShade-based Luma (GitHub, Nexus 2231): retired. Its row says so and Install takes Luma 3.x.
     if (ieq(d.id, L"Luma") && !inner) {
         bool addon = false, bin = false;
         for (const wstr& r : all) { if (wild(L"Luma*.addon*", file_part(r).c_str())) addon = true; if (wild(L"Luma\\Bin\\*", r.c_str())) bin = true; }
@@ -3660,7 +3663,7 @@ static std::vector<Want> wanted(int stack, bool vanilla, wstr& notes, std::vecto
         if (sc[rs].state == SC_READY) for (const ModItem& it : sc[rs].items) if (ieq(it.dest, L"G\\dxgi.dll")) src = it.src;
         int has = owner(L"G\\dxgi.dll");                                     // one that stays without its download
         if (!src.empty()) put(L"G\\dxgi.dll", src, mod_on(rs) ? rs : reno);
-        else if (!(has == rs && mod_on(rs)) && !(has == reno && sc[reno].state != SC_READY)) say(notes, L"RenoDX needs ReShade, and none is in the Mods folder. Get it with Download, then Install\x2026 (ReShade row).");
+        else if (!(has == rs && mod_on(rs)) && !(has == reno && sc[reno].state != SC_READY)) say(notes, L"RenoDX needs ReShade, and none is in the Mods folder. Get it with Download, then Install (ReShade row).");
     }
     if (scs_recorder()) {                                                     // SCSKiller's recorder owns d3d12/d3d11.dll
         for (size_t i = 0; i < w.size(); ++i)
@@ -4105,13 +4108,13 @@ static wstr modes_text(int m) {
 static wstr scan_problem(int m, const ModScan& s) {
     wstr f = mod_label(m);
     switch (s.state) {
-    case SC_EMPTY:   return f + L" is empty. Get " + MODS[m].get + L" with Download, then use Install\x2026 with it.";
-    case SC_ZIP:     return L"Unzip " + s.archive + L" here, or use Install\x2026 with it.";
+    case SC_EMPTY:   return f + L" is empty. Get " + MODS[m].get + L" with Download, then use Install with it.";
+    case SC_ZIP:     return L"Unzip " + s.archive + L" here, or use Install with it.";
     case SC_MISSING:
         if (!s.loose.empty()) return f + L" needs " + list_text(s.loose) + L", which is loose in the Mods folder. Enable moves it in.";
         return f + L" has no " + s.missing + L". Check the download: " + MODS[m].get + L".";
     case SC_WRONG:   { int o = mod_index(s.other); return f + L" holds " + MODS[o].name + L" files. Enable moves them to Mods\\" + s.other + L"."; }
-    case SC_OLD:     return f + L" holds the old, ReShade-based Luma, which Materia no longer uses. Get Luma 3.x with Download, then Install\x2026.";
+    case SC_OLD:     return f + L" holds the old, ReShade-based Luma, which Materia no longer uses. Get Luma 3.x with Download, then Install.";
     }
     return wstr();
 }
@@ -4334,7 +4337,7 @@ static void show_mod_help(int m) {
     wstr t;
     if (d.kind == K_STATUS) t = L"FF7R Loader comes with Materia. Apply installs it; Restore vanilla takes it out.";
     else {
-        t = wstr(d.name) + L": get " + d.get + L" with Download, then Install\x2026 it (or drop it on this window).";
+        t = wstr(d.name) + L": get " + d.get + L" with Download, then Install it (or drop it on this window).";
         if (!g_super[m].empty()) t = wstr(d.name) + L": not used now (" + g_super[m] + L").";
         if (const Newest* n = newer_build(d.id, s.build)) t += L" You have " + s.build + L"; newer: " + n->where + L" (Download).";
         if (ieq(mod_dir(m), mods_dir() + d.id + L"\\") == false) t += L" Found in " + mod_label(m) + L".";
@@ -4345,7 +4348,7 @@ static void show_mod_help(int m) {
     }
     SetWindowTextW(g_mod_help, t.c_str());
 }
-// Download (needs a mod with a page), Install... (always), Enable or Disable (the selected mod), Open folder.
+// Download (needs a mod with a page), Install (always), Enable or Disable (the selected mod), Open folder.
 static void refresh_mod_buttons() {
     int m = selected_mod();
     bool files = m >= 0 && MODS[m].kind != K_STATUS;
@@ -4461,7 +4464,7 @@ static bool mod_remove(int m, wstr& msg) {
     msg = wstr(d.name) + L" disabled." + notes;
     return true;
 }
-// ---- Install...: a downloaded archive (zip, 7z, rar; ReShade's setup is a zip inside an exe), a single mod file or
+// ---- Install: a downloaded archive (zip, 7z, rar; ReShade's setup is a zip inside an exe), a single mod file or
 // an unzipped folder goes into the Mods folder of the mod it holds, without the files the game has no use for. Archives
 // are opened with Windows' own tar.exe: zip on every Windows 10 and 11, 7z and rar on newer Windows 11. Only the newest
 // download of a mod is kept: what was in its folder before goes to the Recycle Bin (the app asks first, and says when
@@ -4630,7 +4633,7 @@ static bool open_download(Download& a) {
     if (!a.dir && name.find_last_of(L'.') != wstr::npos) a.stem = name.substr(0, name.find_last_of(L'.'));
     a.box = a.work + a.stem + L"\\"; a.at = a.dir ? a.work + a.stem : a.box + name;
     if (exists(a.work) && !recycle(g_main, a.work)) {                          // a run that stopped half way left a download there
-        a.msg = L"Couldn't clear Mods\\_adding, left from an interrupted Install\x2026. Move or delete that folder, then try again."; return false;
+        a.msg = L"Couldn't clear Mods\\_adding, left from an interrupted Install. Move or delete that folder, then try again."; return false;
     }
     if (a.dir) {                                                              // looked at before anything is copied
         wstr d = with_slash(path);
@@ -4738,7 +4741,7 @@ static int add_download(const wstr& path, wstr& msg, HWND ask = nullptr) {
     return ok ? a.m : -1;
 }
 static void ui_mod_result(bool ok, const wstr& msg);
-// Install..., from the button or files dropped on the window: each goes to its folder. A mod in use is updated in the
+// Install, from the button or files dropped on the window: each goes to its folder. A mod in use is updated in the
 // game right away; for another one Materia asks.
 static void ui_add_downloads(HWND h, const std::vector<wstr>& paths) {
     if (g_adding || g_busy || paths.empty()) return;
@@ -4819,7 +4822,7 @@ static wstr mods_text() {
     return s;
 }
 // Quick setup: enables every mod this mode can use whose download is ready, then lists the needed mods still
-// missing and opens their Download pages in order (the user then uses Install...). Materia downloads nothing itself.
+// missing and opens their Download pages in order (the user then uses Install). Materia downloads nothing itself.
 static std::vector<int> quick_missing() {
     std::vector<int> v;
     for (int m = 0; m < MOD_COUNT; ++m) {
@@ -4850,7 +4853,7 @@ static bool quick_setup(HWND owner, wstr& msg) {
     if (g_cli) { for (int m : miss) cli_log(L"quick setup: open " + wstr(MODS[m].page)); return ok; }
     wstr q = wstr(STACK_SHORT[g_stack]) + L" still needs:\n\n";
     for (int m : miss) q += L"\x2022  " + wstr(MODS[m].name) + L": " + MODS[m].get + L"\n";
-    q += L"\nOpen " + wstr(miss.size() > 1 ? L"their download pages" : L"its download page") + L"? Then use Install\x2026 with each download.";
+    q += L"\nOpen " + wstr(miss.size() > 1 ? L"their download pages" : L"its download page") + L"? Then use Install with each download.";
     if (td_message_box(owner, q.c_str(), L"Quick setup", MB_YESNO | MB_ICONQUESTION) == IDYES)
         for (int m : miss) open_path(MODS[m].page);
     return ok;
@@ -5035,9 +5038,9 @@ static void build_mods_page() {
     HWND pg = g_pages[P_MODS];
     g_ah = H_PROP; g_av = V_FIX;
     g_mods_head = mk_text(pg, L"", 24, 16, 470, 32, TONE_GOOD, g_head, SS_LEFT | SS_CENTERIMAGE | SS_ENDELLIPSIS);
-    add_tip(mk_btn(pg, L"DLSS folder\x2026", BK_NORMAL, 610, 16, 140, 32, ID_DLSS_PICK),
+    add_tip(mk_btn(pg, L"DLSS folder", BK_NORMAL, 610, 16, 140, 32, ID_DLSS_PICK),
             L"A folder of NVIDIA DLSS files you share between games, like DLSSX's output.");
-    add_tip(mk_btn(pg, L"Change Mods folder\x2026", BK_NORMAL, 758, 16, 178, 32, ID_MODS_PICK),
+    add_tip(mk_btn(pg, L"Change Mods folder", BK_NORMAL, 758, 16, 178, 32, ID_MODS_PICK),
             L"Any folder for your mod downloads. Every Materia copy on this PC uses it.");
     add_tip(mk_btn(pg, L"Refresh", BK_NORMAL, 502, 16, 100, 32, ID_MODS_REFRESH),
             L"Looks at the Mods folder again, after you add or remove files.");
@@ -5059,7 +5062,7 @@ static void build_mods_page() {
     // In the order a mod is set up: get it, hand it to Materia, put it in the game. Then the folder and Quick setup.
     struct B { const wchar_t* t; int id; int x, w; int kind; const wchar_t* tip; } bs[] = {
         { L"Download", ID_MOD_PAGE, 24, 136, BK_NORMAL, nullptr },
-        { L"Install\x2026", ID_MOD_ADD, 168, 112, BK_NORMAL, L"Pick what you downloaded (zip, 7z, file). Materia puts it in the mod's folder. Or drop it on this window." },
+        { L"Install", ID_MOD_ADD, 168, 112, BK_NORMAL, L"Pick what you downloaded (zip, 7z, file). Materia puts it in the mod's folder. Or drop it on this window." },
         { L"Enable", ID_MOD_INSTALL, 288, 112, BK_NORMAL, L"Enable checks the mod's files and puts them in the game; Disable takes them out. Anything they replace comes back." },
         { L"Open folder", ID_MOD_FOLDER, 646, 130, BK_NORMAL, nullptr },
         { L"Quick setup", ID_QUICK_SETUP, 784, 152, BK_PRIMARY, L"Enables the mods this graphics mode needs, if they're downloaded, then opens the download pages of what's still missing." } };
@@ -5085,7 +5088,7 @@ static void build_tools_page() {
     g_ah = H_PROP; g_av = V_FIX;
     static const B shaders[] = {
         { L"Compile shaders", ID_T_SCS_COMPILE, L"SCSKiller compiles the game's shaders so they don't stutter. Again after game or driver updates." },
-        { L"Shader cache\x2026", ID_T_SCS_CACHE, L"Where compiled shaders are saved. Move them to another drive, or raise the size limit." },
+        { L"Shader cache", ID_T_SCS_CACHE, L"Where compiled shaders are saved. Move them to another drive, or raise the size limit." },
         { L"Frame times", ID_T_SCS_OPEN, L"Opens SCSKiller: frame times of the last session." } };
     static const B help[] = {
         { L"Copy report", ID_T_COPY, L"PC details, mods and the loader report, ready to paste." },
@@ -5132,22 +5135,22 @@ static void build_options_page() {
     g_textsize = slider_create(pg, 124, 112, 336, 36, ID_TEXTSIZE, SIZE_SEG, 5, text_size_index());
     add_tip(g_textsize, L"Makes all text and controls larger. Dragging the window wider does too, until you reopen it.");
     deco(pg, DECO_CARD, 492, 16, 444, 148, L"Your settings");
-    add_tip(mk_btn(pg, L"Back up settings\x2026", BK_NORMAL, 508, 56, 202, 32, ID_T_BACKUP), L"Saves Materia's and the game's settings to a folder.");
-    add_tip(mk_btn(pg, L"Restore settings\x2026", BK_NORMAL, 718, 56, 202, 32, ID_T_RESTORE), L"Restores a backup or settings copy, then restarts Materia.");
-    add_tip(mk_btn(pg, L"Settings copy\x2026", BK_NORMAL, 508, 112, 202, 32, ID_T_COPYSET), L"Keep a copy of your settings outside Materia's folder.");
+    add_tip(mk_btn(pg, L"Back up settings", BK_NORMAL, 508, 56, 202, 32, ID_T_BACKUP), L"Saves Materia's and the game's settings to a folder.");
+    add_tip(mk_btn(pg, L"Restore settings", BK_NORMAL, 718, 56, 202, 32, ID_T_RESTORE), L"Restores a backup or settings copy, then restarts Materia.");
+    add_tip(mk_btn(pg, L"Settings copy", BK_NORMAL, 508, 112, 202, 32, ID_T_COPYSET), L"Keep a copy of your settings outside Materia's folder.");
     deco(pg, DECO_DIVIDER, 508, 102, 412, 1);
     g_copy_state = mk_text(pg, L"", 718, 112, 202, 32, TONE_DIM, nullptr, SS_LEFT | SS_CENTERIMAGE | SS_ENDELLIPSIS | SS_PATHELLIPSIS);
     deco(pg, DECO_CARD, 24, 180, 912, 180, L"Undo");
     mk_text(pg, L"Restore vanilla", 40, 228, 600, 22, TONE_NONE, g_bold);
     mk_text(pg, L"Takes every mod and the loader out of the game. Apply puts them back.", 40, 250, 660, 22, TONE_DIM);
-    mk_btn(pg, L"Restore vanilla\x2026", BK_NORMAL, 724, 232, 196, 32, ID_T_VANILLA);
+    mk_btn(pg, L"Restore vanilla", BK_NORMAL, 724, 232, 196, 32, ID_T_VANILLA);
     deco(pg, DECO_DIVIDER, 40, 284, 880, 1);
     mk_text(pg, L"Uninstall Materia", 40, 296, 600, 22, TONE_NONE, g_bold);
     mk_text(pg, L"Undoes every change, then deletes Materia. You choose whether to keep your settings.", 40, 318, 660, 22, TONE_DIM);
-    mk_btn(pg, L"Uninstall\x2026", BK_DANGER, 724, 300, 196, 32, ID_T_UNINSTALL);
+    mk_btn(pg, L"Uninstall", BK_DANGER, 724, 300, 196, 32, ID_T_UNINSTALL);
     g_ah = H_FIX; g_av = V_FIX;
 }
-// About: name, version, developer, update check, links (repo, license, Ko-fi) and credits.
+// About: name, version, developer, Check at startup, links (repo, license, Ko-fi) and credits.
 static bool auto_check_on();
 static HWND g_credits[2];                                           // the names and the License texts link
 static void build_about_page() {
@@ -5156,7 +5159,7 @@ static void build_about_page() {
     deco(pg, DECO_CARD, 24, 16, 452, 136);
     deco(pg, DECO_ICON, 40, 32, 48, 48);
     mk_text(pg, L"Materia", 104, 22, 356, 36, TONE_NONE, g_title, SS_LEFT | SS_CENTERIMAGE);
-    g_version_line = mk_text(pg, L"Version " APP_VERSION, 104, 60, 356, 20, TONE_DIM);
+    mk_text(pg, L"Version " APP_VERSION, 104, 60, 356, 20, TONE_DIM);
     mk_text(pg, L"Settings and mod manager for FINAL FANTASY VII REMAKE INTERGRADE.", 104, 82, 356, 40, TONE_DIM);
     mk_text(pg, L"Developed by EeK9X", 104, 124, 356, 20, TONE_DIM);
     deco(pg, DECO_CARD, 492, 16, 444, 136, L"Updates");
@@ -5164,7 +5167,6 @@ static void build_about_page() {
     mk_text(pg, L"Check at startup", 508, 56, 112, 32, TONE_NONE, nullptr, SS_LEFT | SS_CENTERIMAGE);
     g_auto_seg = seg_create(pg, 628, 56, 112, 32, ID_AUTO_CHECK, ONOFF, 2, auto_check_on() ? 0 : 1);
     add_tip(g_auto_seg, L"GitHub sees your IP address, as with any website. Offline, nothing happens.");
-    mk_btn(pg, L"Check for updates", BK_PRIMARY, 756, 56, 164, 32, ID_T_UPDATE);
     mk_text(pg, L"Asks GitHub for the newest version number, once a day at most.", 508, 98, 412, 40, TONE_DIM);
     deco(pg, DECO_CARD, 24, 168, 452, 200, L"Links");
     struct L { const wchar_t* label; const wchar_t* text; int id; const wchar_t* tip; } links[] = {
@@ -5254,7 +5256,7 @@ static void pick_mods_folder(HWND h) {
 }
 static void pick_dlss_folder(HWND h) {
     if (!g_dlss_cfg.empty()) {
-        TASKDIALOG_BUTTON b[] = { { 320, L"Change\x2026" }, { 321, L"Stop using it" }, { IDCANCEL, L"Cancel" } };
+        TASKDIALOG_BUTTON b[] = { { 320, L"Change" }, { 321, L"Stop using it" }, { IDCANCEL, L"Cancel" } };
         int a = task_dialog(h, L"DLSS folder", g_dlss_cfg + L"\n\nNVIDIA files also takes DLSS files from this folder.", b, 3, 0, nullptr, 320);
         if (a == 321) { set_dlss_folder(L""); refresh_info(); set_status(L"No DLSS folder: NVIDIA files come from the Mods folder only."); }
         if (a != 320) return;
@@ -5317,7 +5319,7 @@ static bool switch_dlss_indicator(HWND h, bool on) {
 }
 static bool dlss_indicator_here() { return ini_get(L"Features", L"DLSSIndicator", L"0") == L"1"; }
 static wstr dlss_indicator_label() {
-    return wstr(L"DLSS indicator: ") + (dlss_indicator_global() ? L"Every game\x2026" : dlss_indicator_here() ? L"This game\x2026" : L"Off\x2026");
+    return wstr(L"DLSS indicator: ") + (dlss_indicator_global() ? L"Every game" : dlss_indicator_here() ? L"This game" : L"Off");
 }
 static void dlss_indicator_dialog(HWND h) {
     enum { B_HERE = 100, B_ALL, B_OFF };
@@ -5497,6 +5499,7 @@ static bool ask_preset_name(HWND owner, wstr& name, bool rename = false) {
 }
 #include "materia_update.inc"
 #include "materia_settings.inc"
+static_assert(STATUS_R == 960 - 284, "the status line ends where Apply starts");
 static const int WIN_W = 960, WIN_H = 620, MIN_H = 380;      // design size and smallest height, in DU
 static const int NAV_H = 44, FOOT_H = 60;                     // the tab strip and the footer (status, Apply)
 static const int GUIDE_W = 88;                                // the tab strip's right end, for the Guide link
@@ -5706,7 +5709,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (g_busy || g_adding || (g_cache_moving && ((UpdMsg*)l)->kind == 1)) { g_upd_held.push_back((UpdMsg*)l); SetTimer(h, TIMER_HELD, 250, nullptr); }
         else on_update_msg(h, (UpdMsg*)l);
         return 0;
-    case WM_COPYDATA: {                       // paths sent by another program (the UI tests): Install…, as if dropped
+    case WM_COPYDATA: {                       // paths sent by another program (the UI tests): Install, as if dropped
         const COPYDATASTRUCT* cd = (const COPYDATASTRUCT*)l;
         if (test_env(L"MATERIA_TEST_ADD").empty() || !cd || cd->dwData != COPY_ADD_DOWNLOADS || g_adding || g_busy) return FALSE;
         std::vector<wstr>* paths = new std::vector<wstr>;
@@ -5721,7 +5724,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         delete paths;
         return 0;
     }
-    case WM_DROPFILES: {                                                  // downloads dropped on the window: Install…
+    case WM_DROPFILES: {                                                  // downloads dropped on the window: Install
         HDROP d = (HDROP)w;
         std::vector<wstr> paths;
         for (UINT i = 0, n = DragQueryFileW(d, 0xFFFFFFFF, nullptr, 0); i < n; ++i) {
@@ -6103,9 +6106,10 @@ static void build_ui(int initial_page) {
     build_options_page();
     build_about_page();
     g_ah = H_STRETCH; g_av = V_END;                                  // the footer stays at the bottom
-    g_status = mk(g_main, L"STATIC", L"", SS_OWNERDRAW | SS_NOPREFIX, 24, H - 52, W - 24 - 284, 44, ID_STATUS);
+    g_status = mk(g_main, L"STATIC", L"", SS_OWNERDRAW | SS_NOPREFIX, 24, H - 52, STATUS_R - 24, 44, ID_STATUS);
     g_ah = H_END;                                                    // 16 DU below the buttons for the size grip
     g_apply_btn = mk_btn(g_main, L"Apply", BK_NORMAL, W - 24 - 148 - 8 - 104, H - 48, 104, 32, ID_APPLY);
+    g_update_btn = mk_btn(g_main, L"Check for updates", BK_NORMAL, STATUS_R - 172, H - 48, 164, 32, ID_T_UPDATE);   // before Apply in Tab order too
     g_play_btn = mk_btn(g_main, L"Apply and play", BK_PRIMARY, W - 24 - 148, H - 48, 148, 32, ID_APPLY_LAUNCH);
     add_tip(g_apply_btn, L"Saves your choices into the game's files.");
     g_ah = H_FIX; g_av = V_FIX;
@@ -6238,7 +6242,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         else if (a == L"--custom" && i + 1 < argc) g_custom_cli = argv[++i];
         else if (a == L"--scale" && i + 1 < argc) g_scale_cli = argv[++i];
         else if (a == L"--mod-install" && i + 1 < argc) mod_add = argv[++i];
-        else if (a == L"--add" && i + 1 < argc) adds.push_back(argv[++i]);   // Install... (a download into its Mods folder)
+        else if (a == L"--add" && i + 1 < argc) adds.push_back(argv[++i]);   // Install (a download into its Mods folder)
         else if (a == L"--quick-setup") quick = true;
         else if (a == L"--mod-remove" && i + 1 < argc) mod_del = argv[++i];
         else if (a == L"--mods-dir" && i + 1 < argc) mods_arg = argv[++i];   // "" = Materia's own Mods folder

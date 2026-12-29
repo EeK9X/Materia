@@ -25,7 +25,7 @@ Administrator rights: Materia runs without them. Windows asks when the game is i
 The Mods tab lists every supported mod by job: Main, Shared files, Extras. For each one you want:
 
 1. Select it and press Download. Its page opens; get the file named under the list.
-2. Press Install... and pick what you downloaded (zip, 7z, rar or a single file), or drop it or its unzipped folder on the window. Materia finds which mod it is and puts the files the game needs in that mod's folder in Mods. If you already have that mod, Materia says whether the download is newer, older or the same version and asks before replacing yours; the old files go to the Recycle Bin. NVIDIA downloads stay side by side: only the older copies of the same files go. 7z and rar need a recent Windows 11; otherwise extract them first and add the folder.
+2. Press Install and pick what you downloaded (zip, 7z, rar or a single file), or drop it or its unzipped folder on the window. Materia finds which mod it is and puts the files the game needs in that mod's folder in Mods. If you already have that mod, Materia says whether the download is newer, older or the same version and asks before replacing yours; the old files go to the Recycle Bin. NVIDIA downloads stay side by side: only the older copies of the same files go. 7z and rar need a recent Windows 11; otherwise extract them first and add the folder.
 3. Press Enable when Materia asks (or later, on the Mods tab). Disable takes it out of the game again. A mod you already use is updated in the game right away.
 
 Quick setup enables the downloaded mods the selected graphics mode needs and opens the pages of what's missing.
@@ -47,7 +47,7 @@ DLSS folder: keep NVIDIA's DLSS files in one folder for all games (e.g. DLSSX's 
 | RenoDX | github.com/clshortfuse/renodx/wiki/Mods, FF7 Remake snapshot (HDR only; DLAA, frame generation and DLSS 5: RenoDX Discord build) | `Mods\RenoDX` |
 | Async Shader | nexusmods.com/finalfantasy7remake/mods/2130, main file | `Mods\Async` |
 | **Shared files** | | |
-| ReShade | reshade.me, setup "with full add-on support"; don't run it: Install... takes ReShade64.dll out of it | `Mods\ReShade` |
+| ReShade | reshade.me, setup "with full add-on support"; don't run it: Install takes ReShade64.dll out of it | `Mods\ReShade` |
 | NVIDIA files | github.com/NVIDIA-RTX/Streamline/releases (SDK zip), DLSS files (github.com/NVIDIA/DLSS/releases, or DLSSX), nvngx_dlssnr.dll (from RHI) | `Mods\NVIDIA` |
 | **Extras** | | |
 | SCSKiller | github.com/BlueHeisenberg/SCSKiller/releases, setup .exe | `Mods\SCSKiller` |
@@ -144,9 +144,9 @@ Off by default. Options, Settings copy: keep a copy in `%APPDATA%\Materia Settin
 
 ## Updates
 
-At most once a day, a few seconds after it starts, Materia asks GitHub for the newest version number. A newer one shows as a dot on About and a line there; offline, nothing happens. GitHub sees your IP address, as with any website. Turn it off with About, Check at startup. It never downloads anything by itself.
+At most once a day, a few seconds after it starts, Materia asks GitHub for the newest version number. With a newer one, Check for updates on the Setup tab turns solid and reads "Update to" with its number; offline, nothing happens. GitHub sees your IP address, as with any website. Turn it off with About, Check at startup. It never downloads anything by itself.
 
-About, Check for updates looks right away. If there is a newer version you see its notes: Install update downloads it, checks its SHA-256, backs up your settings (`Data\settings.pre-update.*`), replaces Materia's files and restarts. Your settings and Mods folder stay. On any failure the old version is put back. Updates come from github.com/EeK9X/Materia; no account needed.
+Check for updates, at the bottom of the Setup tab, looks right away. If there is a newer version you see its notes: Install update downloads it, checks its SHA-256, backs up your settings (`Data\settings.pre-update.*`), replaces Materia's files and restarts. Your settings and Mods folder stay. On any failure the old version is put back. Updates come from github.com/EeK9X/Materia; no account needed.
 
 About, Send feedback opens a GitHub issue with your Materia and Windows versions filled in; nothing is sent until you submit it there.
 

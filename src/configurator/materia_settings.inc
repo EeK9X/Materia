@@ -93,7 +93,7 @@ static void ask_settings_copy(HWND h) {
     TdButton b[] = { { 500, appdata.c_str(), L"It survives deleting Materia's folder; a new copy offers to restore it.", TD_NORMAL | TD_TAG },
                      { 501, L"Keep a copy in a folder I choose", L"Any folder outside Materia's folder.", TD_NORMAL },
                      { 502, L"No copy", L"Everything stays in Materia's folder.", TD_NORMAL },
-                     { 503, L"Restore from a folder...", L"A settings copy or backup.", TD_NORMAL },
+                     { 503, L"Restore from a folder", L"A settings copy or backup.", TD_NORMAL },
                      { IDCANCEL, L"Cancel", nullptr, TD_NORMAL } };
     wstr content = L"Now: " + (cur.empty() ? wstr(L"no copy") : short_path(cur));
     int btn = td_show(h, APP_TITLE, L"Keep a copy of your settings outside Materia's folder?", content.c_str(), b, 5, 500, IDCANCEL);
@@ -269,7 +269,7 @@ static bool full_uninstall(const UninstallPlan& p, wstr& summary) {
 static bool uninstall_ui(HWND h) {
     wstr dest = copy_dir().empty() ? default_copy_dir() : copy_dir();
     wstr keep = L"Uninstall and keep my settings\nSaved to " + dest.substr(0, dest.size() - 1) + L".";
-    TASKDIALOG_BUTTON b[] = { { 600, keep.c_str() }, { 601, L"Keep my settings in another folder..." },
+    TASKDIALOG_BUTTON b[] = { { 600, keep.c_str() }, { 601, L"Keep my settings in another folder" },
                               { 602, L"Uninstall and delete everything\nAlso deletes the settings copy." } };
     TASKDIALOGCONFIG tc = { sizeof(tc) };
     tc.hwndParent = h; tc.dwFlags = TDF_USE_COMMAND_LINKS | TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW;
