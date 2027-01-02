@@ -91,4 +91,4 @@ What "works" means for Materia, one test per line. Started with 4.17.0; older be
 - Choices not applied yet are still there after Restart as administrator (UI "the new window shows the choices")
 - The license texts of the code Materia includes come with the download and with an update, and Uninstall removes them; another program's file with that name stays (T26, T28, T65, package.sh)
 - About: Credits is closed at first and opens the names and the License texts link (UI "the credits are closed at first")
-- Every tab has the Guide link at the top right (UI "Guide opens the guide from tab")
+- The Guide link is in About and on no other tab (UI "the Guide link in About opens the guide", "no Guide link on tab")
