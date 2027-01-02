@@ -5168,19 +5168,20 @@ static void build_about_page() {
     g_auto_seg = seg_create(pg, 628, 56, 112, 32, ID_AUTO_CHECK, ONOFF, 2, auto_check_on() ? 0 : 1);
     add_tip(g_auto_seg, L"GitHub sees your IP address, as with any website. Offline, nothing happens.");
     mk_text(pg, L"Asks GitHub for the newest version number, once a day at most.", 508, 98, 412, 40, TONE_DIM);
-    deco(pg, DECO_CARD, 24, 168, 452, 200, L"Links");
+    deco(pg, DECO_CARD, 24, 168, 452, 231, L"Links");
     struct L { const wchar_t* label; const wchar_t* text; int id; const wchar_t* tip; } links[] = {
+        { L"Guide", L"How everything works", ID_GUIDE, nullptr },
         { L"Source code", L"github.com/" APP_REPO, ID_LINK_REPO, nullptr },
         { L"License", L"GNU GPL v3", ID_LINK_LICENSE, nullptr },
         { L"Bug or idea", L"Send feedback", ID_LINK_FEEDBACK, L"Opens a GitHub issue with your Materia and Windows versions. Nothing is sent until you submit it." },
         { L"Administrator", L"When Windows asks, and why", ID_LINK_ADMIN, L"Materia runs without administrator rights." } };
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < (int)ARRAYSIZE(links); ++i) {
         mk_text(pg, links[i].label, 40, 206 + i * 31, 120, 28, TONE_DIM, nullptr, SS_LEFT | SS_CENTERIMAGE);
         HWND b = mk_btn(pg, links[i].text, BK_LINK, 160, 206 + i * 31, 300, 28, links[i].id);
         if (links[i].tip) add_tip(b, links[i].tip);
     }
-    mk_btn(pg, KOFI_TEXT, BK_LINK, 40, 330, 420, 28, ID_LINK_KOFI);
-    deco(pg, DECO_CARD, 492, 168, 444, 200, L"License");
+    mk_btn(pg, KOFI_TEXT, BK_LINK, 40, 361, 420, 28, ID_LINK_KOFI);
+    deco(pg, DECO_CARD, 492, 168, 444, 231, L"License");
     mk_text(pg, L"\x00A9 2026 EeK9X. Free software under the GPL.", 508, 206, 412, 28, TONE_DIM, nullptr, SS_LEFT | SS_CENTERIMAGE | SS_ENDELLIPSIS);
     mk_btn(pg, L"Credits", BK_LINK, 508, 237, 412, 28, ID_CREDITS);                 // closed at start: shows and hides the two below
     g_credits[0] = mk_text(pg, L"MinHook, HDE, ReShade headers, Dear ImGui, stb, ProggyClean, MinGW-w64", 508, 268, 412, 42, TONE_DIM);
@@ -5502,7 +5503,6 @@ static bool ask_preset_name(HWND owner, wstr& name, bool rename = false) {
 static_assert(STATUS_R == 960 - 284, "the status line ends where Apply starts");
 static const int WIN_W = 960, WIN_H = 620, MIN_H = 380;      // design size and smallest height, in DU
 static const int NAV_H = 44, FOOT_H = 60;                     // the tab strip and the footer (status, Apply)
-static const int GUIDE_W = 88;                                // the tab strip's right end, for the Guide link
 static_assert(WIN_H - NAV_H - FOOT_H == PG_H && WIN_W == PG_W, "pages fill the window between the tab strip and the footer");
 static const DWORD MAIN_STYLE = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
 // Text size in ppi before the width zoom: 100% = 1 DU per pixel at the Windows scale (body text 14 px, the Windows 11
@@ -6094,8 +6094,7 @@ static void build_ui(int initial_page) {
     g_tip = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX, 0, 0, 0, 0, g_main, nullptr, g_inst, nullptr);
     style_tips();
     g_ah = H_STRETCH; g_av = V_FIX;
-    g_nav = mk(g_main, L"MateriaNav", L"", WS_TABSTOP, 0, 0, W - GUIDE_W, NAV_H, ID_TAB);
-    g_ah = H_END; mk_btn(g_main, L"Guide", BK_LINK, W - 24 - 44, 6, 44, 32, ID_GUIDE);
+    g_nav = mk(g_main, L"MateriaNav", L"", WS_TABSTOP, 0, 0, W, NAV_H, ID_TAB);
     for (int p = 0; p < P_COUNT; ++p)
         g_pages[p] = CreateWindowExW(WS_EX_CONTROLPARENT, L"MateriaPage", L"", WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, 0, S(NAV_H),
                                      S(W), S(H - NAV_H - FOOT_H), g_main, nullptr, g_inst, nullptr);
